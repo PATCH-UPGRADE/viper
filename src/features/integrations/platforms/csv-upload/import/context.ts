@@ -4,6 +4,7 @@ import {
   getAssetDeviceTypeLabel,
   getAssetDisplayName,
 } from "@/features/assets/utils";
+import { macSpellings } from "@/features/integrations/core/sync/mac-address";
 import type { Prisma } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { displayNameFor } from "../../../core/registry";
@@ -13,7 +14,6 @@ import {
   type NameDecision,
   type NameDecisions,
 } from "../contract";
-import { macSpellings } from "../validate";
 import type { ContextAsset, MatchContext } from "./match-rows";
 
 export interface CanonicalNames {

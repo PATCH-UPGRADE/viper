@@ -1,3 +1,4 @@
+import { isValidMac } from "../../../core/sync/mac-address";
 import {
   ASSET_IMPORT_FIELDS,
   type AssetImportField,
@@ -6,7 +7,6 @@ import {
 import {
   type ColumnIssue,
   isValidIp,
-  isValidMac,
   type RowIssue,
   type RowIssueKind,
 } from "../validate";

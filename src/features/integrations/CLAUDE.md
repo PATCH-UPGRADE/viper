@@ -265,7 +265,7 @@ sync, or a field you send again overwrites an edit once.
 
 Integrations have no user. A row that an integration creates has a null owner (`userId`,
 `creatorId`). To learn who created or wrote an entity, read its observations (`attachSources`,
-or the `CREATE`, as `fleetCreatedEquipmentKeys` does), never an owner column.
+or the `CREATE`, as `createdAssetExternalIds` does), never an owner column.
 
 Values that an LLM extracts from a source record are a `PATCH` with `sourceRecordOrigin`, never a
 `SNAPSHOT`. A `SNAPSHOT` would become the integration's newest one, and its next sync would

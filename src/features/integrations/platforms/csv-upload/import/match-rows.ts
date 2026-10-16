@@ -1,6 +1,6 @@
 import type { AssetStatus } from "@/generated/prisma";
+import { isValidMac, normalizeMac } from "../../../core/sync/mac-address";
 import type { MatchKeysRow, RowOutcome } from "../contract";
-import { isValidMac, normalizeMac } from "../validate";
 
 export interface ContextAsset {
   id: string;

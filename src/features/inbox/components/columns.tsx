@@ -127,8 +127,8 @@ export const notificationColumns: ColumnDef<NotificationWithRelations>[] = [
     header: "Assets",
     cell: ({ row }) => {
       const { deviceGroupsMatchings } = row.original;
-      const visibleMatchings = deviceGroupsMatchings.filter(
-        (m) => m.assetCount > 0,
+      const visibleMatchings = deviceGroupsMatchings.flatMap((m) =>
+        m.assetCount ? [{ ...m, assetCount: m.assetCount }] : [],
       );
       if (visibleMatchings.length === 0) {
         return <span className="text-muted-foreground text-sm">—</span>;

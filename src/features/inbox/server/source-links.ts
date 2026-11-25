@@ -206,3 +206,57 @@ export async function rejectLinkedMapping(
     });
   }
 }
+
+/**
+ * The notifications that link one entity: a record of the notification names
+ * it, and no record of the notification rejects it. This is `collectMappings`
+ * as a `where`, so a page of notifications can be read straight from the
+ * database. `record` builds the mapping clause, with the rejection added to
+ * the row when the second clause asks for it.
+ */
+function notificationWhereLinking(
+  record: (rejected: {
+    confidence?: "Rejected";
+  }) => Prisma.SourceRecordWhereInput,
+): Prisma.NotificationWhereInput {
+  return {
+    AND: [
+      { sourceLinks: { some: { sourceRecord: record({}) } } },
+      {
+        sourceLinks: {
+          none: { sourceRecord: record({ confidence: "Rejected" }) },
+        },
+      },
+    ],
+  };
+}
+
+export const notificationWhereForVulnerability = (
+  vulnerabilityId: string,
+): Prisma.NotificationWhereInput =>
+  notificationWhereLinking((rejected) => ({
+    vulnerabilities: { some: { vulnerabilityId, ...rejected } },
+  }));
+
+/**
+ * The notifications that link an asset, by name or through a device group
+ * matching that applies to it. `matchingIds` come from
+ * `findStrictMatchingIdsForDevice`.
+ * A rejected matching hides only itself: the asset still shows when another
+ * matching of the notification applies to it.
+ */
+export const notificationWhereForAsset = (
+  assetId: string,
+  matchingIds: string[],
+): Prisma.NotificationWhereInput => ({
+  OR: [
+    notificationWhereLinking((rejected) => ({
+      assets: { some: { assetId, ...rejected } },
+    })),
+    ...matchingIds.map((deviceGroupMatchingId) =>
+      notificationWhereLinking((rejected) => ({
+        deviceGroupMatchings: { some: { deviceGroupMatchingId, ...rejected } },
+      })),
+    ),
+  ],
+});

@@ -98,7 +98,8 @@ export type NotificationWithRelations = Omit<
     NotificationBasePayload["sourceLinks"][number]
   >[];
   deviceGroupsMatchings: (NotificationSourceRecord["deviceGroupMatchings"][number] & {
-    assetCount: number;
+    /** Null when the list asked for no asset counts. */
+    assetCount: number | null;
   })[];
 };
 export type NotificationSource =

@@ -46,6 +46,8 @@ async function fileAcceptedTicket(
     ticket.platformPayload,
   );
   if (!checked.ok) {
+    // TODO VW-605 (PR 11): through updateIgnoredFields. It sets only ignored
+    // submission columns.
     await prisma.workOrderTicket.update({
       where: { id: ticket.id },
       data: {

@@ -153,7 +153,6 @@ export const assetResponseSchema = z.object({
   notes: z.array(scopedNoteSchema).optional(),
   affectedIssueCounts: affectedIssueCountsSchema.optional(),
 });
-export type AssetResponse = z.infer<typeof assetResponseSchema>;
 
 export const assetArrayResponseSchema = z.array(assetResponseSchema);
 

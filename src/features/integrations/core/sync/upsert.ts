@@ -10,7 +10,6 @@ import {
   PrismaClientValidationError,
 } from "@/generated/prisma/runtime/library";
 import prisma from "@/lib/db";
-import type { TrackedEntityType } from "@/lib/provenance/entities";
 import type { IntegrationOrigin } from "@/lib/provenance/types";
 import {
   type ArtifactWrapperParentFieldOptions,
@@ -19,6 +18,7 @@ import {
 import type { IntegrationResponse } from "@/lib/schemas";
 import {
   type MappingData,
+  type SyncedEntityType,
   type SyncStore,
   type TrackedWrite,
   trackedStore,
@@ -122,7 +122,7 @@ export interface UntrackedSyncConfig<TInputItem>
 }
 
 /** A sync of a tracked model, through the provenance functions. */
-export interface TrackedSyncConfig<TInputItem, E extends TrackedEntityType>
+export interface TrackedSyncConfig<TInputItem, E extends SyncedEntityType>
   extends BaseSyncConfig {
   entityType: E;
   transformInputItem: (item: TInputItem) => Promise<TrackedWrite<E>>;
@@ -131,8 +131,8 @@ export interface TrackedSyncConfig<TInputItem, E extends TrackedEntityType>
 export type SyncConfig<TInputItem> =
   | UntrackedSyncConfig<TInputItem>
   | {
-      [E in TrackedEntityType]: TrackedSyncConfig<TInputItem, E>;
-    }[TrackedEntityType];
+      [E in SyncedEntityType]: TrackedSyncConfig<TInputItem, E>;
+    }[SyncedEntityType];
 
 interface SyncItem {
   externalId: string;

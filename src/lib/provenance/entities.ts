@@ -1,25 +1,36 @@
 import "server-only";
 import type { ProvenanceEntityType } from "@/generated/prisma";
 import { type AssetInput, assetEntity } from "./asset";
-import type { EntityDefinition, FieldWithMark } from "./types";
-import { type WorkOrderInput, workOrderEntity } from "./work-order";
+import { type NotificationInput, notificationEntity } from "./notification";
+import type { EntityDefinition, FieldWithMark, ModelScalars } from "./types";
+import {
+  type WorkOrderInput,
+  type WorkOrderSets,
+  workOrderEntity,
+} from "./work-order";
 
-// TODO VW-605 (PR 9): NOTIFICATION gets its field map. Then every
-// ProvenanceEntityType has one, and the Partial goes.
 export const ENTITIES = {
   ASSET: assetEntity,
   WORK_ORDER: workOrderEntity,
-} as const satisfies Partial<
+  NOTIFICATION: notificationEntity,
+} as const satisfies Record<
+  ProvenanceEntityType,
   // biome-ignore lint/suspicious/noExplicitAny: each entity is for its own model
-  Record<ProvenanceEntityType, EntityDefinition<any>>
+  EntityDefinition<any>
 >;
 
 export type TrackedEntityType = keyof typeof ENTITIES;
 
-/** What a write states about an entity. */
+/** What a write states about an entity's columns. */
 export interface EntityInputs {
   ASSET: AssetInput;
   WORK_ORDER: WorkOrderInput;
+  NOTIFICATION: NotificationInput;
+}
+
+/** What creating an entity states: its columns, and the members of its sets. */
+export interface CreateInputs extends EntityInputs {
+  WORK_ORDER: WorkOrderInput & WorkOrderSets;
 }
 
 type Definition<E extends TrackedEntityType> = (typeof ENTITIES)[E];
@@ -38,7 +49,10 @@ export type ApplyUnit<E extends TrackedEntityType> = E extends TrackedEntityType
   ? Extract<
       | keyof Groups<E>
       | Exclude<
-          FieldWithMark<Definition<E>["fields"], "tracked">,
+          Extract<
+            FieldWithMark<Definition<E>["fields"], "tracked">,
+            keyof ModelScalars<Definition<E>["model"]>
+          >,
           GroupedField<E>
         >,
       string

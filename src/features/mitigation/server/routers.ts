@@ -4,7 +4,10 @@ import { z } from "zod";
 import { generateBriefing } from "@/features/inbox/agent/briefing";
 import { persistBriefing } from "@/features/inbox/agent/briefing/persist";
 import { briefingSchema } from "@/features/inbox/agent/briefing/schema";
-import { attachMatchingAssets } from "@/features/tracking/server/asset-tickets";
+import {
+  attachMatchingAssets,
+  CREATE_TRANSACTION_TIMEOUT_MS,
+} from "@/features/tracking/server/asset-tickets";
 import { validatePlatformPayload } from "@/features/work-orders/server/payload";
 import { dispatchSubmission } from "@/features/work-orders/server/submit";
 import {
@@ -14,6 +17,7 @@ import {
   TicketCategory,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { promoteDraft } from "@/lib/provenance/write";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 
@@ -102,10 +106,9 @@ export const mitigationRouter = createTRPCRouter({
       }),
     ),
 
-  // Accept a plan: apply the user's edits to its draft work orders, mark it
-  // accepted (and every other plan for the notification un-accepted — only one
-  // may be accepted), and promote its drafts into real tickets by clearing
-  // isDraft.
+  // Accept a plan: mark it accepted (and every other plan for the
+  // notification un-accepted — only one may be accepted), promote its drafts
+  // into real tickets, and apply the user's edits to them.
   accept: protectedProcedure
     .input(
       z.object({
@@ -134,24 +137,68 @@ export const mitigationRouter = createTRPCRouter({
         throw new TRPCError({ code: "NOT_FOUND", message: "Plan not found" });
       }
 
-      const { targeted } = await prisma.$transaction(async (tx) => {
-        if (input.edits.length > 0) {
-          // Never trust the ids the client sends — an edit may only touch a
-          // work order belonging to the plan being accepted.
-          const owned = await tx.workOrderTicket.findMany({
-            where: {
-              id: { in: input.edits.map((e) => e.id) },
-              mitigationPlanId: plan.id,
-            },
-            select: { id: true },
-          });
-          if (owned.length !== input.edits.length) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: "Edited work order does not belong to this plan",
+      const origin = {
+        source: "AUTOMATION",
+        actorUserId: ctx.auth.user.id,
+      } as const;
+      const { targeted } = await prisma.$transaction(
+        async (tx) => {
+          if (input.edits.length > 0) {
+            // Never trust the ids the client sends — an edit may only touch a
+            // work order belonging to the plan being accepted.
+            const owned = await tx.workOrderTicket.findMany({
+              where: {
+                id: { in: input.edits.map((e) => e.id) },
+                mitigationPlanId: plan.id,
+              },
+              select: { id: true },
             });
+            if (owned.length !== input.edits.length) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "Edited work order does not belong to this plan",
+              });
+            }
           }
 
+          await tx.mitigationPlan.updateMany({
+            where: { notificationId: plan.notificationId },
+            data: { isAccepted: false },
+          });
+          await tx.mitigationPlan.update({
+            where: { id: plan.id },
+            data: { isAccepted: true },
+          });
+          // TODO VW-605 (PR 11): through updateIgnoredFields. A ticket that was
+          // promoted stays tracked as a draft.
+          await tx.workOrderTicket.updateMany({
+            where: {
+              notificationId: plan.notificationId,
+              mitigationPlanId: { not: plan.id },
+            },
+            data: { isDraft: true },
+          });
+          // isDraft: true excludes tickets an earlier accept call on this same
+          // plan already promoted, so a repeated accept doesn't re-run asset
+          // matching (and re-record ASSET_ATTACHED activity) for them.
+          const promoted = await tx.workOrderTicket.findMany({
+            where: { mitigationPlanId: plan.id, isDraft: true },
+            select: {
+              id: true,
+              targetIntegrationId: true,
+              platformPayload: true,
+              deviceGroups: { select: { deviceGroupMatchingId: true } },
+            },
+          });
+
+          // The order matters. The CREATE holds the draft as it was proposed,
+          // the person's edits come after it, and the sub-tickets come last,
+          // because they copy the edited parent.
+          for (const ticket of promoted) {
+            await promoteDraft(tx, { ticketId: ticket.id, origin });
+          }
+
+          // TODO VW-605 (PR 11): a MANUAL PATCH, so the edits have a history.
           for (const edit of input.edits) {
             await tx.workOrderTicket.update({
               where: { id: edit.id },
@@ -169,56 +216,29 @@ export const mitigationRouter = createTRPCRouter({
               },
             });
           }
-        }
 
-        await tx.mitigationPlan.updateMany({
-          where: { notificationId: plan.notificationId },
-          data: { isAccepted: false },
-        });
-        await tx.mitigationPlan.update({
-          where: { id: plan.id },
-          data: { isAccepted: true },
-        });
-        await tx.workOrderTicket.updateMany({
-          where: {
-            notificationId: plan.notificationId,
-            mitigationPlanId: { not: plan.id },
-          },
-          data: { isDraft: true },
-        });
-        // isDraft: true excludes tickets an earlier accept call on this same
-        // plan already promoted, so a repeated accept doesn't re-run asset
-        // matching (and re-record ASSET_ATTACHED activity) for them.
-        const promoted = await tx.workOrderTicket.findMany({
-          where: { mitigationPlanId: plan.id, isDraft: true },
-          select: {
-            id: true,
-            targetIntegrationId: true,
-            platformPayload: true,
-            deviceGroups: { select: { deviceGroupMatchingId: true } },
-          },
-        });
-        await tx.workOrderTicket.updateMany({
-          where: { mitigationPlanId: plan.id },
-          data: { isDraft: false },
-        });
-        for (const ticket of promoted) {
-          await attachMatchingAssets(tx, {
-            parentTicketId: ticket.id,
-            matchingIds: ticket.deviceGroups.map(
-              (group) => group.deviceGroupMatchingId,
+          // Each sub-ticket gets its own CREATE.
+          // TODO VW-605 (PR 10): and the parent a PATCH of its assets.
+          for (const ticket of promoted) {
+            await attachMatchingAssets(tx, {
+              parentTicketId: ticket.id,
+              matchingIds: ticket.deviceGroups.map(
+                (group) => group.deviceGroupMatchingId,
+              ),
+              origin,
+              actorId: ctx.auth.user.id,
+            });
+          }
+
+          return {
+            targeted: promoted.filter(
+              (t): t is typeof t & { targetIntegrationId: string } =>
+                t.targetIntegrationId !== null,
             ),
-            actorId: ctx.auth.user.id,
-          });
-        }
-
-        return {
-          targeted: promoted.filter(
-            (t): t is typeof t & { targetIntegrationId: string } =>
-              t.targetIntegrationId !== null,
-          ),
-        };
-      });
+          };
+        },
+        { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
+      );
 
       const filings = await Promise.allSettled(
         targeted.map((ticket) => fileAcceptedTicket(ticket, ctx.auth.user.id)),

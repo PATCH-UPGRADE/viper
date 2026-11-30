@@ -1,5 +1,7 @@
 import { addDays, addMinutes, startOfWeek } from "date-fns";
+import { CREATE_TRANSACTION_TIMEOUT_MS } from "@/features/tracking/server/asset-tickets";
 import prisma from "@/lib/db";
+import { createWithObservation } from "@/lib/provenance/write";
 import { SEED_USER_DEPARTMENT } from "./departments";
 
 // [day (0 = Sunday), start, minutes, devices, summary, day the last device moves to]
@@ -33,35 +35,66 @@ export async function seedCalendarWorkOrders(userId: string) {
     select: { id: true },
   });
 
+  const origin = { source: "MANUAL", actorUserId: userId } as const;
   let next = 0;
   for (const [day, start, minutes, devices, summary, movedTo] of DEMO) {
     const scheduledAt = timeOf(day, start);
-    const base = {
-      summary,
-      scheduledAt,
-      creatorId: userId,
-      category: "MAINTENANCE",
-    } as const;
-    const owner = await prisma.workOrderTicket.create({
-      data: { ...base, scheduledEndTime: addMinutes(scheduledAt, minutes) },
-    });
-    for (let i = 0; i < devices; i++) {
-      const moved = movedTo !== undefined && i === devices - 1;
-      const child = await prisma.workOrderTicket.create({
-        data: {
-          ...base,
-          scheduledAt: moved ? timeOf(movedTo, start) : scheduledAt,
-          parentId: owner.id,
-        },
-      });
-      await prisma.assetTicket.create({
-        data: {
-          assetId: assets[next++ % assets.length].id,
-          parentTicketId: owner.id,
-          ticketId: child.id,
-        },
-      });
-    }
+    const base = { summary, scheduledAt, category: "MAINTENANCE" } as const;
+    const deviceIds = Array.from(
+      { length: devices },
+      () => assets[next++ % assets.length].id,
+    );
+
+    // The devices are created with the work order, so its CREATE states them
+    // as its assets. Each device gets its own CREATE too.
+    await prisma.$transaction(
+      (tx) =>
+        createWithObservation(
+          tx,
+          {
+            entityType: "WORK_ORDER",
+            fields: {
+              ...base,
+              scheduledEndTime: addMinutes(scheduledAt, minutes),
+              assets: deviceIds,
+            },
+            origin,
+          },
+          async (raw) => {
+            const owner = await raw.workOrderTicket.create({
+              data: {
+                ...base,
+                creatorId: userId,
+                scheduledEndTime: addMinutes(scheduledAt, minutes),
+              },
+              select: { id: true },
+            });
+            for (const [i, assetId] of deviceIds.entries()) {
+              const moved = movedTo !== undefined && i === devices - 1;
+              const device = {
+                ...base,
+                scheduledAt: moved ? timeOf(movedTo, start) : scheduledAt,
+              };
+              await createWithObservation(
+                tx,
+                { entityType: "WORK_ORDER", fields: device, origin },
+                (raw) =>
+                  raw.workOrderTicket.create({
+                    data: {
+                      ...device,
+                      creatorId: userId,
+                      parentId: owner.id,
+                      ticket: { create: { assetId, parentTicketId: owner.id } },
+                    },
+                    select: { id: true },
+                  }),
+              );
+            }
+            return owner;
+          },
+        ),
+      { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
+    );
   }
 
   console.log(`✅ Seeded ${DEMO.length} calendar work orders`);

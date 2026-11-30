@@ -36,6 +36,12 @@ Not every field needs a provenance history, so every field on a tracked entity i
 | `WorkOrderTicket` | `sourceLabel`, `suggestedAssignee`, `priorityReasonWhy` | `ignored` | Nobody can edit them |
 | `WorkOrderTicket` | `creatorId` | `ignored` | The `CREATE` says who made it |
 | `WorkOrderTicket` | `submissionState` | `ignored` | Internal state of the submission job |
+| `WorkOrderTicket` | `isDraft` | `ignored` | A draft has no history until it is promoted, see "rules" |
+| `Notification` | `type`, `title`, `summary`, `priority` | `tracked` | A source, the classifier or a person states them |
+| `Notification` | `priorityReasonWhy` | `ignored` | It becomes `FieldChange.reason` |
+| `Notification` | `hospitalImpact` | `ignored` | LLM output that triage rewrites as a whole |
+| `Notification` | `details` | `ignored` | Nothing writes it |
+| `Notification` | `sourceLinks` | `ignored` | The `CREATE`'s `sourceRecordId` says which record created it |
 
 For example, if a sync changes an asset's `location`, Prisma also bumps `updatedAt`, but only `location`
 gets a `FieldChange`.
@@ -124,10 +130,12 @@ field on every sync.
 * **A draft work order isn't tracked until it is promoted.** Regenerating mitigation plans deletes and
   recreates drafts, so tracking them would add a lot of history that nobody reads. The
   provenance functions create, update and delete a draft without writing any rows, so deleting a draft that
-  was never promoted writes no `TOMBSTONE`. Promotion calls `createWithObservation`, whose callback clears
-  `isDraft` instead of creating a row, and it writes the `CREATE` observation from the draft's values. A promoted ticket that
-  becomes a draft again, because another plan was accepted, stays tracked. Promoting it again
-  only changes `isDraft`, which is `ignored`, so it doesn't write a second `CREATE`.
+  was never promoted writes no `TOMBSTONE`. A draft is untracked while it has `isDraft` and no `CREATE`. Promotion
+  (`promoteDraft`) calls `createWithObservation`, whose callback clears `isDraft` instead of creating a row, and it
+  writes the `CREATE` observation from the draft's values, so its column defaults and sets count as stated. A promoted
+  ticket that becomes a draft again, because another plan was accepted, stays tracked. Promoting it again
+  only changes `isDraft`, which is `ignored`, so it doesn't write a second `CREATE`. `promoteDraft` locks the ticket
+  before it looks for a `CREATE`, so two approvals at once write one.
 * **Observations store every `tracked` field a source stated, even values that aren't applied.**
   `applyObservation` takes everything the source said, plus a separate list of the fields it may apply, so existing write
   rules don't shape the observation. For example, `ingestFleetAssets` doesn't apply the device on an
@@ -150,7 +158,9 @@ field on every sync.
   row is deleted (the reason `TicketActivity.data` snapshots names today). Only the `id` is
   compared, so renaming a product isn't a change to its assets.
 * **Set-valued fields get one `FieldChange` per member.** `newValue` only means attached, and
-  `oldValue` only means detached. This covers ticket assets, children, links and departments.
+  `oldValue` only means detached. This covers ticket assets, children, links and departments. Links are two
+  relations, `linksAsA` and `linksAsB`, and one history field, `links`. An asset sub-ticket is a member of its parent's
+  `assets`, and not of its `children`.
   `Observation.fields` holds the whole set after the change, as a list of `{ id, label }` that is compared
   without order. Linking two tickets changes both, so it writes one observation per ticket. Attaching a child
   or an asset writes one on the parent.
@@ -585,6 +595,23 @@ writes can be their own PR after it. Each PR makes the doc, `CLAUDE.md` and API 
 * The records router guard ships in PR 6 with the nullable owners. Otherwise `allowUnowned` would let anyone
   edit integration records.
 
+### VW-561
+
+VW-561 isn't part of this stack, but it is expected to land and it changes asset sub-tickets. A sub-ticket stops
+copying `scheduledAt`, `category`, `priority` and `sourceLabel` from its parent: they stay null, and the UI shows the
+parent's value. For provenance:
+
+* **A sub-ticket's `CREATE` states fewer values.** The inherited ones are null on the sub-ticket, so they get no
+  `FieldChange` there, and their history is the parent's. The ticket timeline (PR 12) has to read the parent to say who
+  set an inherited value.
+* **It removes a write that PR 10 would otherwise route:** the `updateMany` in `reschedule.ts` that moves children
+  still on the old time.
+* **It needs a migration,** because `category` and `priority` can't be null today. Landing after the reset is fine:
+  it only changes the schema.
+* **`mitigation.accept` still attaches assets after the person's edits,** because sub-tickets still copy `summary` and
+  `body`.
+* VW-561 and PR 9 both change `createAssetTicket`. Whichever lands second rebases it.
+
 ### temporary behavior
 
 Code that a later PR in this stack will change gets a `TODO VW-605` comment that says what changes and in
@@ -601,9 +628,6 @@ the code.
 
 | Temporary behavior | Added or kept in | Changed in |
 |---|---|---|
-| `NOTIFICATION` has no field map, so the write functions don't accept it | 2 | 9 |
-| The set-valued fields of `WORK_ORDER` are `ignored` | 8 | 9 |
-| The write functions write rows for a draft too. No caller passes one | 8 | 9 |
 | The callbacks of `createWithObservation` and `deleteWithObservation` get `tx` itself, and not `asRaw(tx)` | 2 | 4 |
 | `Asset.userId` and `Asset.user` are in the asset map | 2 | 5 |
 | Asset writes and syncs still set `Asset.userId` | 3, 4 | 5 |
@@ -615,6 +639,10 @@ the code.
 | `recordCreationActivity` returns early when `creatorId` is null, so synced tickets show no "created" entry. Those created after the reset get one from their `CREATE` | 6 | 12 |
 | `isAutomationActor` compares with `AUTOMATION_USER_ID` | 7 | 12 |
 | Creating or promoting a ticket writes both a `CREATE` and `TicketActivity` | 9 | 12 |
+| `applyObservation` refuses a set-valued field | 9 | 10 |
+| Attaching an asset to a ticket that exists (`attachAsset`, `mitigation.accept`) writes the sub-ticket's `CREATE`, but no `PATCH` of the parent's `assets`. The demo seeds create children and links the same way | 9 | 10 |
+| `mitigation.accept` applies the person's edits, and returns other plans' tickets to draft, with direct writes | 9 | 11 |
+| The classifier's update of a notification, triage and `inbox.update` write no observation | 9 | 13 |
 | Editing a ticket writes both `FieldChange` and `TicketActivity` | 10, 11 | 12 |
 
 ## TODO
@@ -629,7 +657,7 @@ the code.
       in one helper, so a source for AI writes can be added there later (see "out of scope")
 - [x] Record the values that `enrichAssetIdentifiers` drops today
 - [x] Record the values that `ingestFleetAssets` drops today
-- [ ] Add an exhaustive `tracked` / `ignored` map for each `ProvenanceEntityType`, typed from Prisma's
+- [x] Add an exhaustive `tracked` / `ignored` map for each `ProvenanceEntityType`, typed from Prisma's
       generated field names so a missing or stale key fails to compile. `applyObservation` reads
       this map to decide which fields get a `FieldChange`
 - [x] Add the field groups. Require all `device` fields or none in a write's type. Test that a source changing
@@ -653,7 +681,7 @@ the code.
       and only the fields missing from a matched device may be applied. Test that the rows of one import share
       one `observedAt`
 - [x] Write a `TOMBSTONE` for each ticket `deletePulledWorkOrders` deletes, including asset sub-tickets
-- [ ] Promote drafts with `createWithObservation` (`approveWorkOrder`, `mitigation.accept`), one call per
+- [x] Promote drafts with `createWithObservation` (`approveWorkOrder`, `mitigation.accept`), one call per
       ticket, also for asset sub-tickets. `mitigation.accept` must promote before it applies the person's edits, so the edits
       are a `MANUAL` `PATCH`
 - [ ] Leave `mitigation/persist.ts` without provenance: it only creates drafts, and only deletes ones that
@@ -661,14 +689,14 @@ the code.
       the types don't block nested writes
 - [ ] Route notification writes: `inbox/pipeline.ts`, `triage/persist.ts`, the inbox router,
       `analyze-remediation.ts`
-- [ ] Set `sourceRecordId` on observations for notifications and emailed work orders
+- [x] Set `sourceRecordId` on observations for notifications and emailed work orders
 - [ ] Callers using `updateMany` must read the affected rows first to know the old values
 - [ ] Return the PATCH response from `pushEditToPlatforms` and record it as the integration's `SNAPSHOT`
 - [x] Keep the behavior of `fleetCreatedEquipmentKeys`, reading who created the asset from its `CREATE`
       observation, since `Asset.userId` is gone
 - [x] Make the asset demo seeds write through `createWithObservation` and `applyObservation`, or their rows have
       no provenance after the reset
-- [ ] Do the same for the work order and notification demo seeds
+- [x] Do the same for the work order and notification demo seeds
 - [x] Add the raw SQL CHECK constraint on `Observation`
 - [x] Add the narrowed client types to `db.ts`, `asRaw` in `db-raw.ts`, and the Biome rule. Check that the types
       inferred from `ExtendedPrismaClient["asset"]` don't change
@@ -682,7 +710,7 @@ the code.
       `updateIgnoredFields` with a `tracked` field once it exists
 - [x] Use `asRaw` in the tests and `scripts/` that write assets directly
 - [ ] Do the same for work orders and notifications
-- [ ] Route the notification delete in `dev/fleet-integration.ts` too. The seeds in `prisma/seeds/` have no lint
+- [x] Route the notification delete in `dev/fleet-integration.ts` too. The seeds in `prisma/seeds/` have no lint
       override
 
 ### work orders and SourceRecord

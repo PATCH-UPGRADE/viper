@@ -12,6 +12,18 @@ const { mockPrisma } = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+// The provenance rows are tested in write.test.ts. Here a create only runs its
+// callback.
+vi.mock("@/lib/provenance/write", () => ({
+  createWithObservation: vi.fn(
+    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+    async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
+      create(tx),
+  ),
+}));
+vi.mock("@/lib/provenance/origin", () => ({
+  sourceRecordOrigin: async () => ({ source: "EMAIL", actorUserId: "auto" }),
+}));
 
 const {
   mockClassify,

@@ -7,9 +7,9 @@ import prisma, {
 import { assetColumns } from "@/lib/provenance/asset";
 import {
   type ApplyUnit,
+  type CreateInputs,
   ENTITIES,
   type EntityInputs,
-  type TrackedEntityType,
 } from "@/lib/provenance/entities";
 import type { IntegrationOrigin } from "@/lib/provenance/types";
 import {
@@ -102,6 +102,9 @@ export const untrackedStore = ({
   },
 });
 
+/** The tracked entities that an integration syncs. No sync writes notifications. */
+export type SyncedEntityType = "ASSET" | "WORK_ORDER";
+
 /** What an item must state to be created. */
 interface CreateFields {
   ASSET: EntityInputs["ASSET"];
@@ -119,7 +122,7 @@ interface ItemWhere {
   WORK_ORDER: Prisma.WorkOrderTicketWhereInput;
 }
 
-export interface TrackedWrite<E extends TrackedEntityType> {
+export interface TrackedWrite<E extends SyncedEntityType> {
   /** What the item states when it is new. Null if it may not create one. */
   create: { fields: CreateFields[E]; only?: CreateOnly[E] } | null;
   /** What the item states about an existing one, and what may be applied. */
@@ -133,7 +136,7 @@ export interface TrackedWrite<E extends TrackedEntityType> {
   uniqueFieldConditions: ItemWhere[E][];
 }
 
-interface TrackedModel<E extends TrackedEntityType> {
+interface TrackedModel<E extends SyncedEntityType> {
   findMapping: SyncStore<unknown>["findMapping"];
   findItem(conditions: ItemWhere[E][]): Promise<{ id: string } | null>;
   createItem(
@@ -153,7 +156,7 @@ interface TrackedModel<E extends TrackedEntityType> {
   ): Promise<unknown>;
 }
 
-const TRACKED_MODELS: { [E in TrackedEntityType]: TrackedModel<E> } = {
+const TRACKED_MODELS: { [E in SyncedEntityType]: TrackedModel<E> } = {
   ASSET: {
     findMapping: (integrationId, externalId) =>
       prisma.externalAssetMapping.findFirst({
@@ -201,7 +204,7 @@ const TRACKED_MODELS: { [E in TrackedEntityType]: TrackedModel<E> } = {
  * before the mapping write, because it locks the item: a delete also locks the
  * item before its mappings, so the other order would deadlock with it.
  */
-export function trackedStore<E extends TrackedEntityType>(
+export function trackedStore<E extends SyncedEntityType>(
   entityType: E,
   origin: IntegrationOrigin,
 ): SyncStore<TrackedWrite<E>> {
@@ -232,7 +235,14 @@ export function trackedStore<E extends TrackedEntityType>(
       return prisma.$transaction((tx) =>
         createWithObservation(
           tx,
-          { entityType, fields: create.fields, origin, raw: write.raw },
+          {
+            entityType,
+            // The same type for each synced entity, which TypeScript can't see
+            // through the generic.
+            fields: create.fields as CreateInputs[E],
+            origin,
+            raw: write.raw,
+          },
           (raw) => model.createItem(raw, create, mapping),
         ),
       );

@@ -1,4 +1,5 @@
 import "server-only";
+import { assetNameSelect, getAssetDisplayName } from "@/features/assets/utils";
 import type { Prisma } from "@/generated/prisma";
 import { asRaw } from "@/lib/db-raw";
 import type {
@@ -6,6 +7,7 @@ import type {
   FieldMap,
   FieldWithMark,
   ModelScalars,
+  ProvenanceTransaction,
 } from "./types";
 
 const fields = {
@@ -26,7 +28,7 @@ const fields = {
 
   // The CREATE observation says who made it.
   creatorId: "ignored",
-  // TODO VW-605 (PR 9): the provenance functions write no rows for a draft.
+  // A draft has no history until it is promoted, see `isDraft` below.
   isDraft: "ignored",
 
   // Internal state of the submission job.
@@ -47,12 +49,12 @@ const fields = {
   updatedAt: "ignored",
   lastCommentAt: "ignored",
 
-  // TODO VW-605 (PR 9): track these sets, with one FieldChange per member.
-  departments: "ignored",
-  assets: "ignored",
-  children: "ignored",
-  linksAsA: "ignored",
-  linksAsB: "ignored",
+  // Sets, with one FieldChange per member. See `sets` below.
+  departments: "tracked",
+  assets: "tracked",
+  children: "tracked",
+  linksAsA: "tracked",
+  linksAsB: "tracked",
 
   // Tracked on the parent, as one of its children or assets.
   parentId: "ignored",
@@ -80,15 +82,93 @@ const fields = {
   rescheduleRequests: "ignored",
 } as const satisfies FieldMap<"WorkOrderTicket">;
 
-type TrackedField = FieldWithMark<typeof fields, "tracked">;
+type TrackedColumn = Extract<
+  FieldWithMark<typeof fields, "tracked">,
+  keyof ModelScalars<"WorkOrderTicket">
+>;
 
 const groups = {
   schedule: ["scheduledAt", "scheduledEndTime"],
-} as const satisfies Record<string, readonly TrackedField[]>;
+} as const satisfies Record<string, readonly TrackedColumn[]>;
+
+const ticketSummary = async (tx: ProvenanceTransaction, id: string) =>
+  (
+    await tx.workOrderTicket.findUnique({
+      where: { id },
+      select: { summary: true },
+    })
+  )?.summary;
+
+const sets = {
+  departments: {
+    relations: ["departments"],
+    read: async (tx, id) =>
+      (
+        await tx.department.findMany({
+          where: { tickets: { some: { id } } },
+          select: { id: true },
+        })
+      ).map((department) => department.id),
+    label: async (tx, id) =>
+      (
+        await tx.department.findUnique({
+          where: { id },
+          select: { name: true },
+        })
+      )?.name,
+  },
+  // Members are assets. Attaching one creates a sub-ticket, which is a member
+  // here and not in `children`.
+  assets: {
+    relations: ["assets"],
+    read: async (tx, id) =>
+      (
+        await tx.assetTicket.findMany({
+          where: { parentTicketId: id },
+          select: { assetId: true },
+        })
+      ).map((assetTicket) => assetTicket.assetId),
+    label: async (tx, id) => {
+      const asset = await tx.asset.findUnique({
+        where: { id },
+        select: assetNameSelect,
+      });
+      return asset ? getAssetDisplayName(asset) : undefined;
+    },
+  },
+  children: {
+    relations: ["children"],
+    read: async (tx, id) =>
+      (
+        await tx.workOrderTicket.findMany({
+          where: { parentId: id, ticket: { is: null } },
+          select: { id: true },
+        })
+      ).map((child) => child.id),
+    label: ticketSummary,
+  },
+  // A link is a row with the ticket on either side. Members are the tickets on
+  // the other side.
+  links: {
+    relations: ["linksAsA", "linksAsB"],
+    read: async (tx, id) =>
+      (
+        await tx.workOrderTicketLink.findMany({
+          where: { OR: [{ ticketAId: id }, { ticketBId: id }] },
+          select: { ticketAId: true, ticketBId: true },
+        })
+      ).map((link) =>
+        link.ticketAId === id ? link.ticketBId : link.ticketAId,
+      ),
+    label: ticketSummary,
+  },
+} as const satisfies EntityDefinition<"WorkOrderTicket">["sets"];
 
 export const workOrderEntity = {
   model: "WorkOrderTicket",
   fields,
+  sets,
+  isDraft: (row) => row.isDraft === true,
   groups,
   jsonFields: ["platformPayload"],
   emptyIsNull: ["body"],
@@ -133,6 +213,9 @@ export const workOrderEntity = {
 export type WorkOrderInput = Partial<
   Pick<
     ModelScalars<"WorkOrderTicket">,
-    TrackedField | "sourceLabel" | "suggestedAssignee"
+    TrackedColumn | "sourceLabel" | "suggestedAssignee"
   >
 >;
+
+/** The members of each set that a new ticket states, by id. */
+export type WorkOrderSets = { [S in keyof typeof sets]?: string[] };

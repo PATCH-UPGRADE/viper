@@ -69,6 +69,19 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
+const { mockPromoteDraft } = vi.hoisted(() => ({ mockPromoteDraft: vi.fn() }));
+
+// The provenance rows are tested in write.test.ts. Here a create only runs its
+// callback.
+vi.mock("@/lib/provenance/write", () => ({
+  promoteDraft: mockPromoteDraft,
+  createWithObservation: vi.fn(
+    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+    async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
+      create(tx),
+  ),
+}));
+
 vi.mock("@/lib/auth-utils", () => ({
   getSession: mockGetSession,
   verifyApiKey: vi.fn(),
@@ -2541,6 +2554,7 @@ describe("trackingRouter.approveWorkOrder", () => {
     mockPrisma.workOrderTicket.update.mockResolvedValue(DRAFT);
     mockPrisma.workOrderTicket.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.workOrderTicket.findUniqueOrThrow.mockResolvedValue(DRAFT);
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "t-child" }]);
     mockValidatePayload.mockResolvedValue({ ok: true, payload: {} });
     mockDispatch.mockResolvedValue({ submissionState: "SUBMITTING" });
   });
@@ -2549,13 +2563,16 @@ describe("trackingRouter.approveWorkOrder", () => {
     const result = await setup().approveWorkOrder({ ticketId: "t-draft" });
 
     // Promoted before the job runs: a filing that fails must still leave a
-    // tracked order. The per-asset children are promoted with the parent.
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: {
-        OR: [{ id: "t-draft" }, { parentId: "t-draft" }],
-        isDraft: true,
-      },
-      data: { isDraft: false },
+    // tracked order. The per-asset children are promoted with the parent, each
+    // with its own CREATE.
+    const origin = { source: "AUTOMATION", actorUserId: FAKE_USER_ID };
+    expect(mockPromoteDraft.mock.calls).toEqual([
+      [mockPrisma, { ticketId: "t-draft", origin }],
+      [mockPrisma, { ticketId: "t-child", origin }],
+    ]);
+    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith({
+      where: { parentId: "t-draft", isDraft: true },
+      select: { id: true },
     });
     expect(mockDispatch).toHaveBeenCalledWith("t-draft", FAKE_USER_ID);
     expect(result.submissionState).toBe("SUBMITTING");
@@ -2585,7 +2602,7 @@ describe("trackingRouter.approveWorkOrder", () => {
       setup().approveWorkOrder({ ticketId: "t-draft" }),
     ).rejects.toThrow(/phone call/);
     // Still a draft, so the card can offer Approve again once it is corrected.
-    expect(mockPrisma.workOrderTicket.updateMany).not.toHaveBeenCalled();
+    expect(mockPromoteDraft).not.toHaveBeenCalled();
   });
 
   it("refuses a mitigation-plan ticket, which the plan's accept flow owns", async () => {
@@ -2597,7 +2614,7 @@ describe("trackingRouter.approveWorkOrder", () => {
     await expect(
       setup().approveWorkOrder({ ticketId: "t-draft" }),
     ).rejects.toThrow(/mitigation plan/);
-    expect(mockPrisma.workOrderTicket.updateMany).not.toHaveBeenCalled();
+    expect(mockPromoteDraft).not.toHaveBeenCalled();
   });
 
   // One approver is waiting on the answer, so a failure to queue is theirs to

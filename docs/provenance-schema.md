@@ -171,7 +171,9 @@ field on every sync.
 * **Tickets are locked parent first, and the tickets of one change in id order.** Attaching or detaching an asset locks
   the parent before the sub-ticket, as approval does, and so does a reschedule before the device tickets it moves.
   A link locks both tickets, and moving a child both parents, in id order. Setting a ticket to Done can cascade
-  to its ancestors, so it locks them first, the root first, and the ticket last (`lockWithAncestors`).
+  to its ancestors, so it locks them first, the root first, and the ticket last (`lockWithAncestors`). A ticket
+  without a parent can be moved under one before its own lock, so the chain is read again under that lock, and a new
+  parent throws `CONFLICT` rather than being locked after its child.
 * **A link's `reason` is stored as `FieldChange.reason`, when it is linked and when it is unlinked.** Unlinking
   deletes the `WorkOrderTicketLink` row, so the unlink `FieldChange` is the only place its reason is left, as
   `TICKET_UNLINKED` is today. Each ticket's link write changes only `links`, so the reason applies to nothing else.

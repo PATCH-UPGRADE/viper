@@ -931,6 +931,26 @@ describe("trackingRouter.update — Done cascade", () => {
     ]);
   });
 
+  // A ticket with no parent leaves none when it moves, so another change can
+  // put it under one between the read of its chain and its lock.
+  it("throws CONFLICT for a parent that appears before the ticket's lock", async () => {
+    let locked = false;
+    vi.mocked(lockEntity).mockImplementationOnce(async () => {
+      locked = true;
+    });
+    mockPrisma.workOrderTicket.findUnique.mockImplementation(
+      async ({ where, select }) =>
+        select?.parentId && Object.keys(select).length === 1
+          ? { parentId: where.id === "child-1" && locked ? "parent-1" : null }
+          : makeUpdateBefore({ status: "TO_DO" }),
+    );
+
+    await expect(updateStatus("child-1", "DONE")).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(mockApplyObservation).not.toHaveBeenCalled();
+  });
+
   it("locks only the ticket for another status", async () => {
     await updateStatus("child-1", "IN_PROGRESS");
 

@@ -1,4 +1,5 @@
 import "server-only";
+import { TRPCError } from "@trpc/server";
 import {
   type AssetNameSource,
   assetNameSelect,
@@ -277,6 +278,11 @@ export async function deleteAssetTicket(
  *
  * The chain is read again once it is locked: a move needs the lock of the
  * parent it leaves, so a chain that reads the same after locking stays put.
+ * The ticket's own move is the exception until it is locked: with no parent it
+ * leaves none, so it can go under one between the last read and its lock. Once
+ * it is locked its chain can't change, so it is read a last time, and a parent
+ * that is new throws CONFLICT, since locking it now would lock it after its
+ * child.
  */
 export async function lockWithAncestors(
   tx: ProvenanceTransaction,
@@ -294,6 +300,13 @@ export async function lockWithAncestors(
     }
   }
   await lockEntity(tx, "WORK_ORDER", ticketId);
+  const chain = await ancestorsOf(tx, ticketId);
+  if (chain.some((id) => !locked.has(id))) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "The ticket was moved by another change. Try again.",
+    });
+  }
 }
 
 /** The tickets above a ticket, the root first. */

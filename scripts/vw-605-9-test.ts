@@ -50,7 +50,6 @@ async function main() {
   const auth = { user };
   const tracking = createCallerFactory(trackingRouter)({ auth } as never);
   const mitigation = createCallerFactory(mitigationRouter)({ auth } as never);
-  const automation = { source: "AUTOMATION", actorUserId: user.id };
 
   // ── Propose and approve ───────────────────────────────────────────────
   const unmanaged = await prisma.asset.findMany({
@@ -62,7 +61,11 @@ async function main() {
   const proposeOne = async (assetIds: string[], summary: string) => {
     const out = (await (
       propose.invoke as (a: Record<string, unknown>) => Promise<string>
-    )({ summary: `${TAG} ${summary}`, category: "MAINTENANCE", assetIds })) as string;
+    )({
+      summary: `${TAG} ${summary}`,
+      category: "MAINTENANCE",
+      assetIds,
+    })) as string;
     if (out.startsWith("REJECTED")) throw new Error(out);
     const { ticketId } = JSON.parse(out) as { ticketId: string };
     createdTickets.add(ticketId);
@@ -74,14 +77,19 @@ async function main() {
     "proposal",
   );
   let tree = await ticketTree(proposed);
-  tree.children.forEach((c) => createdTickets.add(c.id));
+  for (const c of tree.children) createdTickets.add(c.id);
   check(
     "propose: a draft parent with a draft child per asset",
-    tree.parent.isDraft && tree.children.length === 2 && tree.children.every((c) => c.isDraft),
+    tree.parent.isDraft &&
+      tree.children.length === 2 &&
+      tree.children.every((c) => c.isDraft),
     tree,
   );
   const ids = () => [tree.parent.id, ...tree.children.map((c) => c.id)];
-  check("propose: no observation for the draft or its children", (await observationsOf(ids())).length === 0);
+  check(
+    "propose: no observation for the draft or its children",
+    (await observationsOf(ids())).length === 0,
+  );
 
   await tracking.approveWorkOrder({ ticketId: proposed });
   tree = await ticketTree(proposed);
@@ -94,7 +102,8 @@ async function main() {
   const fields = parentCreate?.fields as Record<string, unknown> | undefined;
   check(
     "approve: the parent's CREATE is AUTOMATION by the approver",
-    parentCreate?.source === "AUTOMATION" && parentCreate.actorUserId === user.id,
+    parentCreate?.source === "AUTOMATION" &&
+      parentCreate.actorUserId === user.id,
     parentCreate,
   );
   check(
@@ -106,10 +115,15 @@ async function main() {
   );
   check(
     "approve: one FieldChange per asset, with a label",
-    parentCreate?.fieldChanges.filter((c) => c.field === "assets").length === 2 &&
+    parentCreate?.fieldChanges.filter((c) => c.field === "assets").length ===
+      2 &&
       parentCreate.fieldChanges
         .filter((c) => c.field === "assets")
-        .every((c) => typeof (c.newValue as { label?: string })?.label === "string" && c.oldValue === null),
+        .every(
+          (c) =>
+            typeof (c.newValue as { label?: string })?.label === "string" &&
+            c.oldValue === null,
+        ),
     parentCreate?.fieldChanges,
   );
   for (const child of tree.children) {
@@ -121,12 +135,16 @@ async function main() {
     );
   }
   const parentChildren = (fields?.children ?? []) as unknown[];
-  check("approve: asset sub-tickets aren't counted as children", parentChildren.length === 0, fields?.children);
+  check(
+    "approve: asset sub-tickets aren't counted as children",
+    parentChildren.length === 0,
+    fields?.children,
+  );
 
   // ── Two approvals at once ─────────────────────────────────────────────
   const racing = await proposeOne([unmanaged[2].id], "concurrent approvals");
   const raceTree = await ticketTree(racing);
-  raceTree.children.forEach((c) => createdTickets.add(c.id));
+  for (const c of raceTree.children) createdTickets.add(c.id);
   const results = await Promise.allSettled([
     tracking.approveWorkOrder({ ticketId: racing }),
     tracking.approveWorkOrder({ ticketId: racing }),
@@ -136,7 +154,10 @@ async function main() {
     results.every((r) => r.status === "fulfilled"),
     results.map((r) => (r.status === "rejected" ? String(r.reason) : "ok")),
   );
-  check("concurrent approvals: one CREATE on the parent", (await creates(racing)).length === 1);
+  check(
+    "concurrent approvals: one CREATE on the parent",
+    (await creates(racing)).length === 1,
+  );
   check(
     "concurrent approvals: one CREATE on the child",
     (await creates(raceTree.children[0].id)).length === 1,
@@ -163,18 +184,25 @@ async function main() {
   check(
     "notification: CREATE states type, title and an explicit null summary",
     JSON.stringify(notificationCreate?.fields) ===
-      JSON.stringify({ type: "Advisory", title: `${TAG} advisory`, summary: null }),
+      JSON.stringify({
+        type: "Advisory",
+        title: `${TAG} advisory`,
+        summary: null,
+      }),
     notificationCreate?.fields,
   );
   check(
     "notification: FieldChanges only for the values that were set",
-    notificationCreate?.fieldChanges.map((c) => c.field).join() === "type,title",
+    notificationCreate?.fieldChanges.map((c) => c.field).join() ===
+      "type,title",
     notificationCreate?.fieldChanges.map((c) => c.field),
   );
 
   // ── Accept, accept another plan, accept the first again ───────────────
   let matching: { id: string; assets: number } | null = null;
-  for (const m of await prisma.deviceGroupMatching.findMany({ select: { id: true } })) {
+  for (const m of await prisma.deviceGroupMatching.findMany({
+    select: { id: true },
+  })) {
     const assets = await assetsForMatchings(prisma, [m.id]);
     if (assets.length >= 1 && assets.length <= 4) {
       matching = { id: m.id, assets: assets.length };
@@ -224,15 +252,26 @@ async function main() {
     ],
   });
   let aTree = await ticketTree(ticketA);
-  aTree.children.forEach((c) => createdTickets.add(c.id));
+  for (const c of aTree.children) createdTickets.add(c.id);
   const aCreates = await creates(ticketA);
-  check("accept A: one CREATE, AUTOMATION by the accepter", aCreates.length === 1 && aCreates[0].source === "AUTOMATION" && aCreates[0].actorUserId === user.id, aCreates);
+  check(
+    "accept A: one CREATE, AUTOMATION by the accepter",
+    aCreates.length === 1 &&
+      aCreates[0].source === "AUTOMATION" &&
+      aCreates[0].actorUserId === user.id,
+    aCreates,
+  );
   check(
     "accept A: the CREATE holds the unedited draft",
-    (aCreates[0]?.fields as Record<string, unknown>)?.summary === `${TAG} plan A order`,
+    (aCreates[0]?.fields as Record<string, unknown>)?.summary ===
+      `${TAG} plan A order`,
     aCreates[0]?.fields,
   );
-  check("accept A: the edit is applied", aTree.parent.summary === edited, aTree.parent);
+  check(
+    "accept A: the edit is applied",
+    aTree.parent.summary === edited,
+    aTree.parent,
+  );
   check(
     "accept A: a sub-ticket per matched asset, copying the edited summary",
     aTree.children.length === matching.assets &&
@@ -242,17 +281,28 @@ async function main() {
   let subCreates = await Promise.all(aTree.children.map((c) => creates(c.id)));
   check(
     "accept A: each sub-ticket has one CREATE",
-    subCreates.every((list) => list.length === 1 && list[0].source === "AUTOMATION"),
+    subCreates.every(
+      (list) => list.length === 1 && list[0].source === "AUTOMATION",
+    ),
     subCreates.map((l) => l.length),
   );
-  check("accept B's draft is still untracked", (await observationsOf([ticketB])).length === 0);
+  check(
+    "accept B's draft is still untracked",
+    (await observationsOf([ticketB])).length === 0,
+  );
 
   await mitigation.accept({ planId: planB.id });
-  const aAfterB = await prisma.workOrderTicket.findUniqueOrThrow({ where: { id: ticketA }, select: { isDraft: true } });
+  const aAfterB = await prisma.workOrderTicket.findUniqueOrThrow({
+    where: { id: ticketA },
+    select: { isDraft: true },
+  });
   check("accept B: A's order is back in draft", aAfterB.isDraft);
-  check("accept B: B's order gets one CREATE", (await creates(ticketB)).length === 1);
+  check(
+    "accept B: B's order gets one CREATE",
+    (await creates(ticketB)).length === 1,
+  );
   const bTree = await ticketTree(ticketB);
-  bTree.children.forEach((c) => createdTickets.add(c.id));
+  for (const c of bTree.children) createdTickets.add(c.id);
 
   // A re-drafted ticket stays tracked: an edit to it writes a PATCH.
   const { applyObservation } = await import("@/lib/provenance/write");
@@ -266,17 +316,25 @@ async function main() {
     }),
   );
   const aKinds = (await observationsOf([ticketA])).map((o) => o.kind);
-  check("re-drafted A: an edit writes a PATCH", aKinds.join() === "CREATE,PATCH", aKinds);
+  check(
+    "re-drafted A: an edit writes a PATCH",
+    aKinds.join() === "CREATE,PATCH",
+    aKinds,
+  );
 
   await mitigation.accept({ planId: planA.id });
   aTree = await ticketTree(ticketA);
-  aTree.children.forEach((c) => createdTickets.add(c.id));
+  for (const c of aTree.children) createdTickets.add(c.id);
   check("accept A again: A leaves draft", !aTree.parent.isDraft);
-  check("accept A again: still one CREATE", (await creates(ticketA)).length === 1);
+  check(
+    "accept A again: still one CREATE",
+    (await creates(ticketA)).length === 1,
+  );
   subCreates = await Promise.all(aTree.children.map((c) => creates(c.id)));
   check(
     "accept A again: no new sub-tickets or CREATEs",
-    aTree.children.length === matching.assets && subCreates.every((l) => l.length === 1),
+    aTree.children.length === matching.assets &&
+      subCreates.every((l) => l.length === 1),
     subCreates.map((l) => l.length),
   );
 }
@@ -289,12 +347,23 @@ async function cleanup() {
     where: { entityId: { in: ids } },
     select: { id: true },
   });
-  await raw.fieldChange.deleteMany({ where: { observationId: { in: observations.map((o) => o.id) } } });
-  await raw.observation.deleteMany({ where: { id: { in: observations.map((o) => o.id) } } });
-  await raw.workOrderTicket.deleteMany({ where: { id: { in: [...createdTickets] } } });
-  if (notificationId) await raw.notification.delete({ where: { id: notificationId } });
-  const left = await prisma.workOrderTicket.count({ where: { summary: { startsWith: TAG } } });
-  console.log(`cleanup: removed ${createdTickets.size} tickets, ${observations.length} observations; ${left} tagged tickets left`);
+  await raw.fieldChange.deleteMany({
+    where: { observationId: { in: observations.map((o) => o.id) } },
+  });
+  await raw.observation.deleteMany({
+    where: { id: { in: observations.map((o) => o.id) } },
+  });
+  await raw.workOrderTicket.deleteMany({
+    where: { id: { in: [...createdTickets] } },
+  });
+  if (notificationId)
+    await raw.notification.delete({ where: { id: notificationId } });
+  const left = await prisma.workOrderTicket.count({
+    where: { summary: { startsWith: TAG } },
+  });
+  console.log(
+    `cleanup: removed ${createdTickets.size} tickets, ${observations.length} observations; ${left} tagged tickets left`,
+  );
 }
 
 main()
@@ -304,8 +373,9 @@ main()
   })
   .finally(async () => {
     await cleanup().catch((e) => console.error("cleanup failed", e));
-    console.log(failures.length ? `\n${failures.length} FAILED` : "\nALL PASSED");
+    console.log(
+      failures.length ? `\n${failures.length} FAILED` : "\nALL PASSED",
+    );
     await prisma.$disconnect();
     process.exit(failures.length ? 1 : 0);
   });
-

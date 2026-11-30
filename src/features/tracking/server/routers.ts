@@ -30,7 +30,13 @@ import {
   paginationInputSchema,
 } from "@/lib/pagination";
 import { requestOrigin } from "@/lib/provenance/origin";
-import { createWithObservation, promoteDraft } from "@/lib/provenance/write";
+import {
+  applyObservation,
+  createWithObservation,
+  lockEntity,
+  promoteDraft,
+  updateIgnoredFields,
+} from "@/lib/provenance/write";
 import {
   createSortParser,
   fetchPaginated,
@@ -75,6 +81,7 @@ import {
   cascadeDoneStatus,
   createAssetTicket,
   createAssetTickets,
+  deleteAssetTicket,
   parentFieldsSelect,
 } from "./asset-tickets";
 import {
@@ -84,6 +91,12 @@ import {
   getInterruptionList,
 } from "./interruptions";
 import { applyReschedule } from "./reschedule";
+import {
+  linkTickets,
+  moveChild,
+  patchTicketSets,
+  unlinkTickets,
+} from "./ticket-sets";
 
 // A lost create-race (or a retry) surfaces as a P2002 unique violation. Duck-typed
 // on `code` rather than `instanceof`: across Next.js module boundaries the thrown
@@ -279,14 +292,6 @@ const assertTimeRange = (
     });
   }
 };
-
-// Canonical (A < B) ordering so the link table's unique index is
-// direction-agnostic.
-const orderTicketPair = (
-  x: string,
-  y: string,
-): { ticketAId: string; ticketBId: string } =>
-  x < y ? { ticketAId: x, ticketBId: y } : { ticketAId: y, ticketBId: x };
 
 // getMany rows additionally carry the current user's `seenBy` so we can derive
 // the unread-comments indicator.
@@ -870,7 +875,7 @@ export const trackingRouter = createTRPCRouter({
       return prisma.$transaction(async (tx) => {
         // Two partial updates can each set one end of the range. Without the
         // lock, both validate against the same stale snapshot.
-        await tx.$queryRaw`SELECT 1 FROM work_order_ticket WHERE id = ${id} FOR UPDATE`;
+        await lockEntity(tx, "WORK_ORDER", id);
         const before = await snapshotBeforeUpdate(tx, id);
         if (!before) {
           throw new TRPCError({
@@ -881,14 +886,28 @@ export const trackingRouter = createTRPCRouter({
 
         assertTimeRange(before, rest);
 
-        await tx.workOrderTicket.update({
-          where: { id },
-          data: {
-            ...rest,
-            ...(departmentIds !== undefined && {
-              departments: { set: departmentIds.map((dId) => ({ id: dId })) },
-            }),
-          },
+        await applyObservation(tx, {
+          entityType: "WORK_ORDER",
+          entityId: id,
+          kind: "PATCH",
+          origin: requestOrigin(ctx.auth),
+          fields: rest,
+          sets:
+            departmentIds === undefined
+              ? undefined
+              : {
+                  names: ["departments"],
+                  write: (raw) =>
+                    raw.workOrderTicket.update({
+                      where: { id },
+                      data: {
+                        departments: {
+                          set: departmentIds.map((dId) => ({ id: dId })),
+                        },
+                      },
+                      select: { id: true },
+                    }),
+                },
         });
 
         await recordUpdateActivities(tx, id, ctx.auth.user.id, before, input);
@@ -916,7 +935,7 @@ export const trackingRouter = createTRPCRouter({
       }
       const child = await prisma.workOrderTicket.findUnique({
         where: { id: input.childId },
-        select: { ticket: { select: { id: true } } },
+        select: { parentId: true, ticket: { select: { id: true } } },
       });
       if (!child) {
         throw new TRPCError({
@@ -932,9 +951,15 @@ export const trackingRouter = createTRPCRouter({
       }
       return prisma.$transaction(async (tx) => {
         await assertNoTicketCycle(tx, input.parentId, input.childId);
-        const updated = await tx.workOrderTicket.update({
+        // A child that had a parent leaves it, so both parents get a PATCH.
+        await moveChild(tx, {
+          childId: input.childId,
+          from: child.parentId,
+          to: input.parentId,
+          origin: requestOrigin(ctx.auth),
+        });
+        const updated = await tx.workOrderTicket.findUniqueOrThrow({
           where: { id: input.childId },
-          data: { parentId: input.parentId },
         });
         await recordChildActivity(
           tx,
@@ -953,22 +978,30 @@ export const trackingRouter = createTRPCRouter({
       return prisma.$transaction(async (tx) => {
         // Snapshot the parent id BEFORE we null it out, since the activity
         // belongs on the parent's timeline.
-        const child = await tx.workOrderTicket.findUnique({
-          where: { id: input.ticketId },
-          select: { parentId: true, ticket: { select: { id: true } } },
-        });
-        if (child?.ticket) {
+        const child = requireExistence(
+          await tx.workOrderTicket.findUnique({
+            where: { id: input.ticketId },
+            select: { parentId: true, ticket: { select: { id: true } } },
+          }),
+          "Ticket",
+        );
+        if (child.ticket) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
               "Cannot detach an asset-linked ticket here — detach the asset from the Linked Assets tab instead",
           });
         }
-        const updated = await tx.workOrderTicket.update({
-          where: { id: input.ticketId },
-          data: { parentId: null },
+        await moveChild(tx, {
+          childId: input.ticketId,
+          from: child.parentId,
+          to: null,
+          origin: requestOrigin(ctx.auth),
         });
-        if (child?.parentId) {
+        const updated = await tx.workOrderTicket.findUniqueOrThrow({
+          where: { id: input.ticketId },
+        });
+        if (child.parentId) {
           await recordChildActivity(
             tx,
             child.parentId,
@@ -1049,9 +1082,10 @@ export const trackingRouter = createTRPCRouter({
             });
           }
           const reason = input.reason || null;
-          const link = await tx.workOrderTicketLink.create({
-            data: { ...orderTicketPair(self.id, other.id), reason },
-            select: { id: true },
+          const linkId = await linkTickets(tx, {
+            ticketIds: [self.id, other.id],
+            reason,
+            origin: requestOrigin(ctx.auth),
           });
           await recordLinkActivity(
             tx,
@@ -1061,7 +1095,7 @@ export const trackingRouter = createTRPCRouter({
             other,
             reason,
           );
-          return { linkId: link.id, ticketIds: [self.id, other.id] };
+          return { linkId, ticketIds: [self.id, other.id] };
         })
         .catch((error) => {
           if (isUniqueViolation(error)) {
@@ -1089,7 +1123,16 @@ export const trackingRouter = createTRPCRouter({
           }),
           "Link",
         );
-        await tx.workOrderTicketLink.delete({ where: { id: input.linkId } });
+        // Unlinking deletes the reason, so each ticket's PATCH keeps it.
+        await unlinkTickets(tx, {
+          link: {
+            id: input.linkId,
+            ticketAId: link.ticketA.id,
+            ticketBId: link.ticketB.id,
+            reason: link.reason,
+          },
+          origin: requestOrigin(ctx.auth),
+        });
         await recordLinkActivity(
           tx,
           ctx.auth.user.id,
@@ -1150,7 +1193,9 @@ export const trackingRouter = createTRPCRouter({
           // An attach that raced an approval could add a draft child that
           // the approval never saw, which would stay hidden from its asset
           // with no CREATE. As with linkTicket, a draft isn't committed work,
-          // so it takes no assets until it is approved.
+          // so it takes no assets until it is approved. Locked first, so an
+          // approval can't promote it between the check and the attach.
+          await lockEntity(tx, "WORK_ORDER", input.ticketId);
           const parent = await tx.workOrderTicket.findUnique({
             where: { id: input.ticketId },
             select: { isDraft: true },
@@ -1161,12 +1206,18 @@ export const trackingRouter = createTRPCRouter({
               message: "Cannot attach an asset to a draft work order",
             });
           }
-          await createAssetTicket(tx, {
-            parentTicketId: input.ticketId,
-            assetId: input.assetId,
-            origin: requestOrigin(ctx.auth),
-            actorId: ctx.auth.user.id,
-          });
+          const origin = requestOrigin(ctx.auth);
+          await patchTicketSets(
+            tx,
+            { ticketIds: [input.ticketId], set: "assets", origin },
+            () =>
+              createAssetTicket(tx, {
+                parentTicketId: input.ticketId,
+                assetId: input.assetId,
+                origin,
+                actorId: ctx.auth.user.id,
+              }),
+          );
           // Re-fetch so activities and the just-attached asset are in the
           // response.
           const refetched = await tx.workOrderTicket.findUniqueOrThrow({
@@ -1227,8 +1278,10 @@ export const trackingRouter = createTRPCRouter({
           "detached",
           assetTicket.asset,
         );
-        await tx.workOrderTicket.delete({
-          where: { id: assetTicket.ticketId },
+        await deleteAssetTicket(tx, {
+          parentTicketId: input.ticketId,
+          ticketId: assetTicket.ticketId,
+          origin: requestOrigin(ctx.auth),
         });
         const refetched = await tx.workOrderTicket.findUniqueOrThrow({
           where: { id: input.ticketId },
@@ -1347,10 +1400,12 @@ export const trackingRouter = createTRPCRouter({
             },
           },
         });
-        await tx.workOrderTicket.update({
-          where: { id: input.ticketId },
-          data: { lastCommentAt: comment.createdAt },
-        });
+        await updateIgnoredFields(
+          tx,
+          "WORK_ORDER",
+          { id: input.ticketId },
+          { lastCommentAt: comment.createdAt },
+        );
         await tx.ticketSeen.upsert({
           where: {
             userId_ticketId: {
@@ -1497,7 +1552,12 @@ export const trackingRouter = createTRPCRouter({
           throw badRequest("This request was already decided");
         }
         if (approve) {
-          await applyReschedule(tx, request.ticketId, request.proposedAt);
+          await applyReschedule(tx, {
+            ticketId: request.ticketId,
+            scheduledAt: request.proposedAt,
+            origin: requestOrigin(ctx.auth),
+            actorUserId: userId,
+          });
         }
         await tx.ticketActivity.create({
           data: {

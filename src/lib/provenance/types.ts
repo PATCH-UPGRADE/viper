@@ -3,7 +3,7 @@ import type {
   Prisma,
   ProvenanceSource,
 } from "@/generated/prisma";
-import type { TransactionClient } from "@/lib/db";
+import type { ExtendedPrismaClient, TransactionClient } from "@/lib/db";
 
 // ============================================================================
 // Origin
@@ -67,6 +67,9 @@ export interface EntitySources {
 export type ProvenanceTransaction = TransactionClient & {
   $transaction?: never;
 };
+
+/** A client or a transaction, for a write that needs no lock. */
+export type ProvenanceClient = ExtendedPrismaClient | TransactionClient;
 
 // ============================================================================
 // Field maps
@@ -152,4 +155,10 @@ export interface EntityDefinition<M extends Prisma.ModelName> {
     id: string,
     data: Record<string, unknown>,
   ): Promise<unknown>;
+  /** Writes ignored columns only. See `updateIgnoredFields`. */
+  updateMany(
+    client: ProvenanceClient,
+    where: Record<string, unknown>,
+    data: Record<string, unknown>,
+  ): Promise<{ count: number }>;
 }

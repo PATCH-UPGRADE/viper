@@ -1,6 +1,7 @@
 import "server-only";
 import { assetNameSelect, getAssetDisplayName } from "@/features/assets/utils";
 import type { Prisma } from "@/generated/prisma";
+import type { TransactionClient } from "@/lib/db";
 import { asRaw } from "@/lib/db-raw";
 import type {
   EntityDefinition,
@@ -203,6 +204,11 @@ export const workOrderEntity = {
       where: { id },
       data: data as Prisma.WorkOrderTicketUncheckedUpdateInput,
       select: { id: true },
+    }),
+  updateMany: (client, where, data) =>
+    asRaw(client as TransactionClient).workOrderTicket.updateMany({
+      where: where as Prisma.WorkOrderTicketWhereInput,
+      data: data as Prisma.WorkOrderTicketUncheckedUpdateManyInput,
     }),
 } as const satisfies EntityDefinition<"WorkOrderTicket">;
 

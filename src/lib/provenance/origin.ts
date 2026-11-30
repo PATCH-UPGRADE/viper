@@ -16,6 +16,15 @@ export function requestOrigin(auth: {
 }
 
 /**
+ * The origin of a system rule that a person's write triggered, like a parent
+ * that is done once its last child is. It acts for that person.
+ */
+export const ruleOrigin = (actorUserId: string): ObservationOrigin => ({
+  source: "AUTOMATION",
+  actorUserId,
+});
+
+/**
  * The origin of values that an LLM extracted from a source record: whoever sent
  * the record. Call it before a transaction, because it uses its own connection.
  */

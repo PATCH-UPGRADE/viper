@@ -1,5 +1,6 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma";
+import type { TransactionClient } from "@/lib/db";
 import { asRaw } from "@/lib/db-raw";
 import type {
   EntityDefinition,
@@ -98,6 +99,11 @@ export const assetEntity = {
       where: { id },
       data: data as Prisma.AssetUncheckedUpdateInput,
       select: { id: true },
+    }),
+  updateMany: (client, where, data) =>
+    asRaw(client as TransactionClient).asset.updateMany({
+      where: where as Prisma.AssetWhereInput,
+      data: data as Prisma.AssetUncheckedUpdateManyInput,
     }),
 } as const satisfies EntityDefinition<"Asset">;
 

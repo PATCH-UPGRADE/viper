@@ -1,20 +1,45 @@
 import "server-only";
-import type { TransactionClient } from "@/lib/db";
+import { ruleOrigin } from "@/lib/provenance/origin";
+import type {
+  ObservationOrigin,
+  ProvenanceTransaction,
+} from "@/lib/provenance/types";
+import { applyObservation, lockEntity } from "@/lib/provenance/write";
 
 // VW-556 will also update the time on the external platform from here.
 export async function applyReschedule(
-  tx: TransactionClient,
-  ticketId: string,
-  scheduledAt: Date,
+  tx: ProvenanceTransaction,
+  params: {
+    ticketId: string;
+    scheduledAt: Date;
+    /** Whoever approved the request. */
+    origin: ObservationOrigin;
+    actorUserId: string;
+  },
 ): Promise<void> {
+  const { ticketId, scheduledAt, origin, actorUserId } = params;
+  // Locked before the read, so the end and the device tickets move from the
+  // time the ticket has.
+  await lockEntity(tx, "WORK_ORDER", ticketId);
   const ticket = await tx.workOrderTicket.findUniqueOrThrow({
     where: { id: ticketId },
     select: { scheduledAt: true, scheduledEndTime: true },
   });
   const { scheduledAt: from, scheduledEndTime: end } = ticket;
-  await tx.workOrderTicket.update({
-    where: { id: ticketId },
-    data: {
+  // Read first, so each one gets its own PATCH.
+  const devices = await tx.workOrderTicket.findMany({
+    where: { parentId: ticketId, ticket: { isNot: null }, scheduledAt: from },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+
+  // No reason: the RescheduleRequest holds it.
+  await applyObservation(tx, {
+    entityType: "WORK_ORDER",
+    entityId: ticketId,
+    kind: "PATCH",
+    origin,
+    fields: {
       scheduledAt,
       ...(from &&
         end && {
@@ -26,8 +51,13 @@ export async function applyReschedule(
   });
   // Device tickets still on the old time move with it. The calendar shows a
   // device on its own only when its time differs from its work order's.
-  await tx.workOrderTicket.updateMany({
-    where: { parentId: ticketId, ticket: { isNot: null }, scheduledAt: from },
-    data: { scheduledAt },
-  });
+  for (const device of devices) {
+    await applyObservation(tx, {
+      entityType: "WORK_ORDER",
+      entityId: device.id,
+      kind: "PATCH",
+      origin: ruleOrigin(actorUserId),
+      fields: { scheduledAt },
+    });
+  }
 }

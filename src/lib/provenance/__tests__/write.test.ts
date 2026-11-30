@@ -6,6 +6,7 @@ import {
   createWithObservation,
   deleteWithObservation,
   promoteDraft,
+  updateIgnoredFields,
 } from "../write";
 
 vi.mock("server-only", () => ({}));
@@ -24,6 +25,7 @@ const NO_DEVICE = {
 function makeTx() {
   const assets = new Map<string, Row>();
   const tickets = new Map<string, Row>();
+  const links: Row[] = [];
   const observations: Row[] = [];
   const fieldChanges: Row[] = [];
   const names: Record<string, string> = {
@@ -78,6 +80,17 @@ function makeTx() {
         tickets.get(where.id) ?? null,
       update: async ({ where, data }: { where: { id: string }; data: Row }) =>
         Object.assign(tickets.get(where.id)!, data),
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Row;
+      }) => {
+        const row = tickets.get(where.id);
+        if (row) Object.assign(row, data);
+        return { count: row ? 1 : 0 };
+      },
       // The column defaults of `work_order_ticket`. A set is stored on the row
       // as its member ids.
       create: async ({ data }: { data: Row }) => {
@@ -108,7 +121,14 @@ function makeTx() {
         names[where.id] ? { name: names[where.id] } : null,
     },
     assetTicket: { findMany: async () => [] },
-    workOrderTicketLink: { findMany: async () => [] },
+    workOrderTicketLink: {
+      findMany: async ({ where }: { where: { OR: Row[] } }) =>
+        links.filter((link) =>
+          where.OR.some((side) =>
+            Object.entries(side).every(([key, id]) => link[key] === id),
+          ),
+        ),
+    },
     observation: {
       create: async ({ data }: { data: Row }) => {
         const seq = observations.length + 1;
@@ -143,6 +163,7 @@ function makeTx() {
     tx: tx as unknown as Parameters<typeof applyObservation>[0],
     assets,
     tickets,
+    links,
     observations,
     fieldChanges,
     names,
@@ -585,6 +606,130 @@ describe("a set-valued field", () => {
       ["departments", null, radiology],
       ["departments", null, icu],
     ]);
+  });
+});
+
+describe("a set PATCH", () => {
+  const icu = { id: "a", label: "Patch ICU" };
+  const er = { id: "b", label: "Patch ER" };
+  beforeEach(async () => {
+    for (const { id, label } of [icu, er]) {
+      await createWithObservation(
+        db.tx,
+        { entityType: "WORK_ORDER", fields: { summary: label }, origin: user },
+        (raw) =>
+          raw.workOrderTicket.create({
+            data: { id, summary: label } as never,
+          }),
+      );
+    }
+  });
+  const patchLinks = (
+    entityId: string,
+    write: () => Promise<unknown>,
+    reason: string,
+  ) =>
+    applyObservation(db.tx, {
+      entityType: "WORK_ORDER",
+      entityId,
+      kind: "PATCH",
+      origin: user,
+      fields: {},
+      reason,
+      sets: { names: ["links"], write },
+    });
+  // As linkTickets does: one write to the link table, inside a PATCH of each
+  // ticket, so each reads its links before and after it.
+  const onBoth = (write: () => void) =>
+    patchLinks(
+      "a",
+      () => patchLinks("b", async () => write(), "Same outage"),
+      "Same outage",
+    );
+  const linkChanges = (entityId: string) =>
+    db.fieldChanges
+      .filter((c) => c.entityId === entityId && c.field === "links")
+      .map((c) => [c.oldValue, c.newValue, c.reason]);
+
+  it("gives each ticket one FieldChange per member, with the link's reason", async () => {
+    await onBoth(() => db.links.push({ ticketAId: "a", ticketBId: "b" }));
+    await onBoth(() => db.links.pop());
+
+    expect(linkChanges("a")).toEqual([
+      [null, er, "Same outage"],
+      [er, null, "Same outage"],
+    ]);
+    expect(linkChanges("b")).toEqual([
+      [null, icu, "Same outage"],
+      [icu, null, "Same outage"],
+    ]);
+    // Each PATCH stores the whole set after it.
+    expect(
+      db.observations.filter((o) => o.entityId === "a").map((o) => o.fields),
+    ).toEqual([{ summary: "Patch ICU" }, { links: [er] }, { links: [] }]);
+  });
+
+  it("writes columns and sets in one PATCH, and nothing when neither changes", async () => {
+    db.names.d1 = "Radiology";
+    const edit = () =>
+      applyObservation(db.tx, {
+        entityType: "WORK_ORDER",
+        entityId: "a",
+        kind: "PATCH",
+        origin: user,
+        fields: { summary: "Patch ICU now" },
+        sets: {
+          names: ["departments"],
+          write: (raw) =>
+            raw.workOrderTicket.update({
+              where: { id: "a" },
+              data: { departments: ["d1"] } as never,
+            }),
+        },
+      });
+
+    expect(await edit()).toBe(true);
+    expect(last()).toMatchObject({
+      kind: "PATCH",
+      fields: {
+        summary: "Patch ICU now",
+        departments: [{ id: "d1", label: "Radiology" }],
+      },
+    });
+    expect(lastChanges()).toEqual([
+      ["summary", "Patch ICU", "Patch ICU now"],
+      ["departments", null, { id: "d1", label: "Radiology" }],
+    ]);
+
+    const count = db.observations.length;
+    expect(await edit()).toBe(false);
+    expect(db.observations).toHaveLength(count);
+  });
+});
+
+describe("updateIgnoredFields", () => {
+  it("writes ignored fields without rows, and refuses a tracked one", async () => {
+    await createWithObservation(
+      db.tx,
+      { entityType: "WORK_ORDER", fields: { summary: "Patch" }, origin: user },
+      (raw) => raw.workOrderTicket.create({ data: { summary: "Patch" } }),
+    );
+    const at = new Date("2026-11-24T10:00:00Z");
+    const where = { id: "ticket_1" };
+    expect(
+      await updateIgnoredFields(db.tx, "WORK_ORDER", where, {
+        lastCommentAt: at,
+      }),
+    ).toBe(1);
+    expect(db.tickets.get("ticket_1")?.lastCommentAt).toBe(at);
+
+    // A variable gets past the type.
+    const tracked: object = { summary: "Patch now" };
+    await expect(
+      updateIgnoredFields(db.tx, "WORK_ORDER", where, tracked),
+    ).rejects.toThrow("WorkOrderTicket.summary isn't an ignored field");
+    expect(db.tickets.get("ticket_1")?.summary).toBe("Patch");
+    expect(kinds()).toEqual(["CREATE"]);
   });
 });
 

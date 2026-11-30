@@ -1,5 +1,5 @@
 import "server-only";
-import type { ProvenanceEntityType } from "@/generated/prisma";
+import type { Prisma, ProvenanceEntityType } from "@/generated/prisma";
 import { type AssetInput, assetEntity } from "./asset";
 import { type NotificationInput, notificationEntity } from "./notification";
 import type { EntityDefinition, FieldWithMark, ModelScalars } from "./types";
@@ -58,3 +58,28 @@ export type ApplyUnit<E extends TrackedEntityType> = E extends TrackedEntityType
       string
     >
   : never;
+
+/** The name of a set-valued field, like the `assets` of a work order. */
+export type SetName<E extends TrackedEntityType> = Extract<
+  keyof Definition<E>["sets"],
+  string
+>;
+
+type Model<E extends TrackedEntityType> = Definition<E>["model"];
+
+/** The ignored columns of an entity, which a write can change without history. */
+export type IgnoredInput<E extends TrackedEntityType> = Partial<
+  Pick<
+    ModelScalars<Model<E>>,
+    Extract<
+      FieldWithMark<Definition<E>["fields"], "ignored">,
+      keyof ModelScalars<Model<E>>
+    >
+  >
+>;
+
+export interface EntityWhere {
+  ASSET: Prisma.AssetWhereInput;
+  WORK_ORDER: Prisma.WorkOrderTicketWhereInput;
+  NOTIFICATION: Prisma.NotificationWhereInput;
+}

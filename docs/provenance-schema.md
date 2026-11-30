@@ -163,7 +163,18 @@ field on every sync.
   `assets`, and not of its `children`.
   `Observation.fields` holds the whole set after the change, as a list of `{ id, label }` that is compared
   without order. Linking two tickets changes both, so it writes one observation per ticket. Attaching a child
-  or an asset writes one on the parent.
+  or an asset writes one on the parent, and moving a child writes one on its old parent too.
+* **A `PATCH` changes a set through a callback,** because its rows are in other tables. `applyObservation` locks the
+  entity, reads the set, runs the callback, and reads it again. Columns and sets changed by one request share one
+  `PATCH`, like an edit of a ticket's summary and departments. A change to several tickets, like a link, runs its one
+  write inside a `PATCH` of each (`patchTicketSets`).
+* **Tickets are locked parent first, and the tickets of one change in id order.** Attaching or detaching an asset locks
+  the parent before the sub-ticket, as approval does, and so does a reschedule before the device tickets it moves.
+  A link locks both tickets, and moving a child both parents, in id order. The Done cascade still locks a child
+  before its parent, as it did before.
+* **A link's `reason` is stored as `FieldChange.reason`, when it is linked and when it is unlinked.** Unlinking
+  deletes the `WorkOrderTicketLink` row, so the unlink `FieldChange` is the only place its reason is left, as
+  `TICKET_UNLINKED` is today. Each ticket's link write changes only `links`, so the reason applies to nothing else.
 * **Values are compared after normalization, with deep equality.** For example, `patchFor` treats
   `""` and `null` bodies as equal, and JSON columns like `location` can't use `!==`.
 * **All observations from one sync share one `observedAt`,** the time the sync started or its request arrived. Each
@@ -234,6 +245,11 @@ Email isn't an integration and won't become one, so it has its own source.
 | An LLM extracting from a TA4 source record | `API_CLIENT` | Automation user |
 | Work order or values extracted from an email | `EMAIL` | Automation user |
 | Demo seeds | `MANUAL` | Seed user |
+
+A system rule triggered by a person's edit is a separate `AUTOMATION` write: the Done cascade (with reason
+`all-child-tickets-done`), a device ticket moving with its work order, and the sub-tickets that deleting an asset removes.
+The edit that triggered it keeps its own source. An approved reschedule is the approver's `PATCH` of `scheduledAt`, with no
+reason: the `RescheduleRequest` holds it, and the timeline shows it from there.
 
 An LLM is how a value was produced, not where it came from, so there is no LLM source. If an LLM value
 restates what a source said, it takes that source. If the LLM concluded it, it is `AUTOMATION`.
@@ -460,7 +476,7 @@ model FieldChange {
 //   SCHEDULED_AT, SCHEDULED_END, SUMMARY,
 //   DESCRIPTION, DEPARTMENTS _CHANGED     → FieldChange
 //   CHILD, ASSET _ATTACHED / _DETACHED,
-//   TICKET_LINKED / _UNLINKED             → FieldChange, one row per member
+//   TICKET_LINKED / _UNLINKED             → FieldChange, one row per member, with the link's reason
 //   RESCHEDULE_*                          → RescheduleRequest, which already holds who, when and status
 
 // ───────────────────────────── Integrations ─────────────────────────────
@@ -632,16 +648,13 @@ the code.
 | `Asset.userId` and `Asset.user` are in the asset map | 2 | 5 |
 | Asset writes and syncs still set `Asset.userId` | 3, 4 | 5 |
 | `fleetCreatedEquipmentKeys` reads who created an asset from `Asset.userId` | 4 | 5 |
-| `assets.remove` deletes tickets without a `TOMBSTONE` | 3 | 10 |
-| The asset seeds use `applyObservation` to update only `utilization`, and not `updateIgnoredFields` | 3 | 10 |
 | `WorkOrderTicket` isn't narrowed | 4 | 11 |
 | `Notification` isn't narrowed | 4 | 13 |
 | `recordCreationActivity` returns early when `creatorId` is null, so synced tickets show no "created" entry. Those created after the reset get one from their `CREATE` | 6 | 12 |
 | `isAutomationActor` compares with `AUTOMATION_USER_ID` | 7 | 12 |
 | Creating or promoting a ticket writes both a `CREATE` and `TicketActivity` | 9 | 12 |
-| `applyObservation` refuses a set-valued field | 9 | 10 |
-| Attaching an asset to a ticket that exists (`attachAsset`, `mitigation.accept`) writes the sub-ticket's `CREATE`, but no `PATCH` of the parent's `assets`. The demo seeds create children and links the same way | 9 | 10 |
 | `mitigation.accept` applies the person's edits, and returns other plans' tickets to draft, with direct writes | 9 | 11 |
+| `work-orders/submit.ts` and `fileAcceptedTicket` write the submission columns directly, and not with `updateIgnoredFields`. `mitigation/persist.ts` deletes drafts with `deleteMany` | 10 | 11 |
 | The classifier's update of a notification, triage and `inbox.update` write no observation | 9 | 13 |
 | Editing a ticket writes both `FieldChange` and `TicketActivity` | 10, 11 | 12 |
 
@@ -675,7 +688,8 @@ the code.
       does. Test that a missing `device` keeps the asset's device, and that an explicit null clears it
 - [x] Route asset writes: `assets.create`, `createBulk`, `update`, `remove`, `enrichAssetIdentifiers`
 - [ ] Route work order writes: tracking routers, `reschedule.ts`, `asset-tickets.ts`, mitigation
-      routers, `work-orders/submit.ts`, `work-order-tools.ts`, `process-inbox-email`
+      routers, `work-orders/submit.ts`, `work-order-tools.ts`, `process-inbox-email`. Only plan edits, submit and
+      the push-edit response are left (PR 11)
 - [x] Route CSV imports (`csv-upload/import/apply.ts`) with the uploader as the actor and
       `CsvImport.createdAt` as `observedAt` for every row of every chunk. The observation holds the whole row,
       and only the fields missing from a matched device may be applied. Test that the rows of one import share
@@ -690,7 +704,9 @@ the code.
 - [ ] Route notification writes: `inbox/pipeline.ts`, `triage/persist.ts`, the inbox router,
       `analyze-remediation.ts`
 - [x] Set `sourceRecordId` on observations for notifications and emailed work orders
-- [ ] Callers using `updateMany` must read the affected rows first to know the old values
+- [ ] Callers using `updateMany` must read the affected rows first to know the old values. Done for the Done
+      cascade and the reschedule; `mitigation.accept` and `submit.ts` are left (PR 11)
+- [x] Store a link's `reason` as `FieldChange.reason` on both tickets, when it is linked and when it is unlinked
 - [ ] Return the PATCH response from `pushEditToPlatforms` and record it as the integration's `SNAPSHOT`
 - [x] Keep the behavior of `fleetCreatedEquipmentKeys`, reading who created the asset from its `CREATE`
       observation, since `Asset.userId` is gone
@@ -703,7 +719,8 @@ the code.
 - [x] `processIntegrationSync` takes an entity type instead of a delegate for tracked models. Remove the `any`
       clients from that path
 - [ ] Add `updateIgnoredFields` and `deleteDrafts`. Test that `updateIgnoredFields` rejects a `tracked` field at
-      runtime, and that `deleteDrafts` doesn't delete a ticket that isn't a draft
+      runtime, and that `deleteDrafts` doesn't delete a ticket that isn't a draft. `updateIgnoredFields` is done,
+      with its type test; `deleteDrafts` is PR 11
 - [x] Narrow `Asset`
 - [ ] Narrow each other model in the PR that routes its last write. Add type tests with `@ts-expect-error` for each one:
       a write on `prisma`, on `tx` and through a dynamic model name, a delegate passed as a value, and
@@ -766,6 +783,7 @@ the code.
       other writers in `activities.ts`
 - [ ] Move the `cause` in `data` to `FieldChange.reason`
 - [ ] Read `advisoryTitle` and `displayId` live rather than from the `WORK_ORDER_CREATED` snapshot
+- [ ] Show a reschedule's approval (from `RescheduleRequest`) and the `scheduledAt` `PATCH` it causes as one entry
 - [ ] Update `overview/server/routers.ts`, which reads status changes and joins through the
       ticket relation (`isDraft`, `summary`). This becomes a second query
 - [ ] Drop both tables without migrating their rows

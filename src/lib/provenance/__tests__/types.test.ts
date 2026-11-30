@@ -7,7 +7,11 @@ import { asRaw } from "@/lib/db-raw";
 import { assetEntity } from "../asset";
 import type { ApplyUnit } from "../entities";
 import type { FieldMap, ObservationOrigin } from "../types";
-import type { ApplyObservationParams, applyObservation } from "../write";
+import type {
+  ApplyObservationParams,
+  applyObservation,
+  updateIgnoredFields,
+} from "../write";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ default: {} }));
@@ -84,6 +88,13 @@ describe("provenance types", () => {
     ["productId"] satisfies ApplyUnit<"ASSET">[];
     // @ts-expect-error an ignored field is always written
     ["role"] satisfies ApplyUnit<"ASSET">[];
+  });
+
+  it("lets updateIgnoredFields write only ignored fields", () => {
+    type Data = Parameters<typeof updateIgnoredFields<"WORK_ORDER">>[3];
+    ({ lastCommentAt: new Date() }) satisfies Data;
+    // @ts-expect-error a tracked field needs an observation
+    ({ summary: "Patch" }) satisfies Data;
   });
 
   it("takes a transaction and not the client", () => {

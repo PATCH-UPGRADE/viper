@@ -51,6 +51,12 @@ const { mockPromoteDraft } = vi.hoisted(() => ({ mockPromoteDraft: vi.fn() }));
 
 vi.mock("@/lib/provenance/write", () => ({
   promoteDraft: mockPromoteDraft,
+  // A PATCH of the parent's assets only runs the callback that writes them.
+  applyObservation: vi.fn(
+    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+    async (tx: any, params: { sets?: { write: (raw: any) => unknown } }) =>
+      params.sets?.write(tx),
+  ),
   createWithObservation: vi.fn(
     // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
     async (tx: any, _params: unknown, create: (raw: any) => unknown) =>

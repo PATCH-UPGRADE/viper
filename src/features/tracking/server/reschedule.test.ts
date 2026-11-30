@@ -8,9 +8,8 @@ const { mockPrisma } = vi.hoisted(() => {
     user: { findUnique: vi.fn() },
     workOrderTicket: {
       count: vi.fn(),
+      findMany: vi.fn(),
       findUniqueOrThrow: vi.fn(),
-      update: vi.fn(),
-      updateMany: vi.fn(),
     },
     rescheduleRequest: {
       count: vi.fn(),
@@ -28,6 +27,14 @@ const { mockPrisma } = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+// The provenance rows are tested in write.test.ts.
+const { mockApplyObservation } = vi.hoisted(() => ({
+  mockApplyObservation: vi.fn(),
+}));
+vi.mock("@/lib/provenance/write", () => ({
+  applyObservation: mockApplyObservation,
+  lockEntity: vi.fn(),
+}));
 vi.mock("@/features/work-orders/server/payload", () => ({}));
 vi.mock("@/features/work-orders/server/submit", () => ({}));
 vi.mock("@/inngest/client", () => ({ inngest: { send: vi.fn() } }));
@@ -67,6 +74,7 @@ beforeEach(() => {
     scheduledAt: from,
     scheduledEndTime: end,
   });
+  mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
   mockPrisma.rescheduleRequest.count.mockResolvedValue(0);
   mockPrisma.rescheduleRequest.create.mockResolvedValue({ id: "r1" });
   mockPrisma.rescheduleRequest.findUnique.mockResolvedValue(request);
@@ -101,17 +109,33 @@ describe("decideReschedule", () => {
   it("approving moves the ticket, its duration and its devices", async () => {
     await decide("approve");
 
-    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledWith({
-      where: { id: "t1" },
-      data: {
-        scheduledAt: proposedAt,
-        scheduledEndTime: new Date("2099-01-02T14:30:00Z"),
-      },
-    });
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { parentId: "t1", ticket: { isNot: null }, scheduledAt: from },
-      data: { scheduledAt: proposedAt },
-    });
+    // The approver's edit, and then a rule that acts for them.
+    expect(mockApplyObservation.mock.calls.map(([, params]) => params)).toEqual(
+      [
+        {
+          entityType: "WORK_ORDER",
+          entityId: "t1",
+          kind: "PATCH",
+          origin: { source: "MANUAL", actorUserId: "me" },
+          fields: {
+            scheduledAt: proposedAt,
+            scheduledEndTime: new Date("2099-01-02T14:30:00Z"),
+          },
+        },
+        {
+          entityType: "WORK_ORDER",
+          entityId: "device-1",
+          kind: "PATCH",
+          origin: { source: "AUTOMATION", actorUserId: "me" },
+          fields: { scheduledAt: proposedAt },
+        },
+      ],
+    );
+    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { parentId: "t1", ticket: { isNot: null }, scheduledAt: from },
+      }),
+    );
     expect(activity()).toMatchObject({ type: "RESCHEDULE_APPROVED" });
   });
 
@@ -127,7 +151,7 @@ describe("decideReschedule", () => {
       });
       await decide(decision, "Because");
 
-      expect(mockPrisma.workOrderTicket.update).not.toHaveBeenCalled();
+      expect(mockApplyObservation).not.toHaveBeenCalled();
       expect(activity()).toMatchObject({ type, data: { reason: "Because" } });
     },
   );
@@ -160,6 +184,6 @@ describe("decideReschedule", () => {
     await expect(decide("approve")).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
-    expect(mockPrisma.workOrderTicket.update).not.toHaveBeenCalled();
+    expect(mockApplyObservation).not.toHaveBeenCalled();
   });
 });

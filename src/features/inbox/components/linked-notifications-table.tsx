@@ -11,12 +11,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DrawerEmptyState } from "@/components/dashboard-drawers";
 import {
+  FramedTable,
   LoadMoreButton,
   TableErrorRow,
   TableStatusRow,
 } from "@/components/paged-table";
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -25,7 +25,6 @@ import {
 } from "@/components/ui/table";
 import { usePagedRows } from "@/hooks/use-paged-rows";
 import type { LinkedEntity } from "@/lib/linked-entity";
-import { cn } from "@/lib/utils";
 import {
   useLinkedNotifications,
   useMarkNotificationRead,
@@ -40,6 +39,12 @@ const linkedColumns: ColumnDef<NotificationWithRelations>[] = [
   "summary",
   "sources",
 ].flatMap((id) => notificationColumns.filter((column) => column.id === id));
+
+// The summary takes the width the two fixed columns leave.
+const HEADER_CLASS: Record<string, string> = {
+  priority: "w-[120px]",
+  sources: "w-[220px]",
+};
 
 /**
  * The notifications linked to the asset or vulnerability a drawer is open on,
@@ -76,14 +81,14 @@ export function LinkedNotificationsTable({
 
   return (
     <>
-      <Table>
+      <FramedTable>
         <TableHeader>
           {table.getHeaderGroups().map((headerGroup) => (
             <TableRow key={headerGroup.id}>
               {headerGroup.headers.map((header) => (
                 <TableHead
                   key={header.id}
-                  className={header.column.columnDef.meta?.headerClassName}
+                  className={HEADER_CLASS[header.column.id]}
                 >
                   {header.column.columnDef.meta?.title}
                 </TableHead>
@@ -105,10 +110,7 @@ export function LinkedNotificationsTable({
               {row.getVisibleCells().map((cell) => (
                 <TableCell
                   key={cell.id}
-                  className={cn(
-                    "align-top",
-                    cell.column.columnDef.meta?.cellClassName,
-                  )}
+                  className={cell.column.columnDef.meta?.cellClassName}
                 >
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </TableCell>
@@ -129,7 +131,7 @@ export function LinkedNotificationsTable({
             </TableErrorRow>
           )}
         </TableBody>
-      </Table>
+      </FramedTable>
       {data?.hasNextPage && (
         <LoadMoreButton
           loaded={rows.length}

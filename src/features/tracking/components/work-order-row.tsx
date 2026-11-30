@@ -57,7 +57,7 @@ export function WorkOrderRow({
 }) {
   return (
     <TableRow className="hover:bg-muted/40">
-      <TableCell className="max-w-96 whitespace-normal align-top">
+      <TableCell className="max-w-[340px] whitespace-normal align-top">
         <div className="flex flex-col gap-1">
           <Link
             href={`/tracking/${ticket.id}`}

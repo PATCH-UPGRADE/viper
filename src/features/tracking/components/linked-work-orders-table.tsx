@@ -4,11 +4,12 @@ import { ListChecksIcon } from "lucide-react";
 import { type ReactNode, Suspense, useState } from "react";
 import { DrawerEmptyState } from "@/components/dashboard-drawers";
 import {
+  FramedTable,
   LoadMoreButton,
   TableErrorRow,
   TableStatusRow,
 } from "@/components/paged-table";
-import { Table, TableBody, TableHeader } from "@/components/ui/table";
+import { TableBody, TableHeader } from "@/components/ui/table";
 import { CategoryColorProvider } from "@/features/tag-colors/context";
 import { usePagedRows } from "@/hooks/use-paged-rows";
 import type { LinkedEntity } from "@/lib/linked-entity";
@@ -47,7 +48,7 @@ export function LinkedWorkOrdersTable({
     if (!footer) return empty;
     return (
       <>
-        <div className="h-48">{empty}</div>
+        <div className="min-h-60">{empty}</div>
         {footer}
       </>
     );
@@ -96,11 +97,11 @@ export function LinkedWorkOrdersTable({
 
 function WorkOrderTable({ children }: { children: ReactNode }) {
   return (
-    <Table>
+    <FramedTable>
       <TableHeader>
         <WorkOrderHeadRow />
       </TableHeader>
       <TableBody>{children}</TableBody>
-    </Table>
+    </FramedTable>
   );
 }

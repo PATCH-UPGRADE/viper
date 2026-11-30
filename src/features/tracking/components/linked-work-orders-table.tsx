@@ -1,7 +1,7 @@
 "use client";
 
 import { ListChecksIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, Suspense, useState } from "react";
 import { DrawerEmptyState } from "@/components/dashboard-drawers";
 import {
   LoadMoreButton,
@@ -53,31 +53,34 @@ export function LinkedWorkOrdersTable({
     );
   }
 
+  const loadingRow = (
+    <TableStatusRow colSpan={WORK_ORDER_COLUMN_COUNT}>
+      Loading work orders…
+    </TableStatusRow>
+  );
+
   return (
-    <CategoryColorProvider>
-      <Table>
-        <TableHeader>
-          <WorkOrderHeadRow />
-        </TableHeader>
-        <TableBody>
-          {rows.map((ticket) => (
-            <WorkOrderRow key={ticket.id} ticket={ticket} />
-          ))}
-          {isLoading && (
-            <TableStatusRow colSpan={WORK_ORDER_COLUMN_COUNT}>
-              Loading work orders…
-            </TableStatusRow>
-          )}
-          {isError && (
-            <TableErrorRow
-              colSpan={WORK_ORDER_COLUMN_COUNT}
-              onRetry={() => refetch()}
-            >
-              Failed to load work orders.
-            </TableErrorRow>
-          )}
-        </TableBody>
-      </Table>
+    <>
+      {/* The color provider suspends on its first read. Without a boundary here,
+          the drawer falls back to the page's, and the page appears to reload. */}
+      <Suspense fallback={<WorkOrderTable>{loadingRow}</WorkOrderTable>}>
+        <CategoryColorProvider>
+          <WorkOrderTable>
+            {rows.map((ticket) => (
+              <WorkOrderRow key={ticket.id} ticket={ticket} />
+            ))}
+            {isLoading && loadingRow}
+            {isError && (
+              <TableErrorRow
+                colSpan={WORK_ORDER_COLUMN_COUNT}
+                onRetry={() => refetch()}
+              >
+                Failed to load work orders.
+              </TableErrorRow>
+            )}
+          </WorkOrderTable>
+        </CategoryColorProvider>
+      </Suspense>
       {data?.hasNextPage && (
         <LoadMoreButton
           loaded={rows.length}
@@ -87,6 +90,17 @@ export function LinkedWorkOrdersTable({
         />
       )}
       {footer}
-    </CategoryColorProvider>
+    </>
+  );
+}
+
+function WorkOrderTable({ children }: { children: ReactNode }) {
+  return (
+    <Table>
+      <TableHeader>
+        <WorkOrderHeadRow />
+      </TableHeader>
+      <TableBody>{children}</TableBody>
+    </Table>
   );
 }

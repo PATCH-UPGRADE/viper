@@ -31,6 +31,7 @@ const invalidateTicketAssetLinks = (
   queryClient.invalidateQueries(
     trpc.tracking.getOtherAssetWorkOrders.queryFilter(),
   );
+  queryClient.invalidateQueries(trpc.tracking.getManyLinked.queryFilter());
 };
 
 export const useSuspenseTrackingTickets = () => {

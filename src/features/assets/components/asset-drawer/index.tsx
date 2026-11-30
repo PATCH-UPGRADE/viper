@@ -68,7 +68,9 @@ export function AssetDashboardDrawer({
 
   const remediations = securityRemediationsOf(asset.issues);
   // The tab badges read the first page's total. The tables share that page
-  // from the cache. A closed drawer stays mounted, so its badges stop fetching.
+  // from the cache. One drawer serves every row, so a badge shows nothing
+  // while the hook still holds the previous record's page. A closed drawer
+  // stays mounted, so its badges stop fetching.
   const entity = { assetId: asset.id };
   const linkedNotifications = useLinkedNotifications(entity, 1, {
     enabled: open,
@@ -130,7 +132,9 @@ export function AssetDashboardDrawer({
       value: "inbox",
       label: "Inbox",
       icon: InboxIcon,
-      count: linkedNotifications.data?.totalCount,
+      count: linkedNotifications.isPlaceholderData
+        ? undefined
+        : linkedNotifications.data?.totalCount,
       content: (
         <LinkedNotificationsTable
           key={asset.id}
@@ -143,7 +147,9 @@ export function AssetDashboardDrawer({
       value: "work-orders",
       label: "Work Orders",
       icon: ListChecksIcon,
-      count: linkedWorkOrders.data?.totalCount,
+      count: linkedWorkOrders.isPlaceholderData
+        ? undefined
+        : linkedWorkOrders.data?.totalCount,
       content: (
         <LinkedWorkOrdersTable
           key={asset.id}

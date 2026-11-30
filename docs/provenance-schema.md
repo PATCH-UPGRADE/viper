@@ -35,7 +35,7 @@ Not every field needs a provenance history, so every field on a tracked entity i
 | `WorkOrderTicket` | departments, assets, children, links | `tracked` | A user changes them, see "rules" for set-valued fields |
 | `WorkOrderTicket` | `sourceLabel`, `suggestedAssignee`, `priorityReasonWhy` | `ignored` | Nobody can edit them |
 | `WorkOrderTicket` | `creatorId` | `ignored` | The `CREATE` says who made it |
-| `WorkOrderTicket` | `submissionState` | `ignored` | Internal state of the submission job |
+| `WorkOrderTicket` | `targetIntegrationId`, `platformPayload`, `submissionState`, `submissionError`, `submittedAt` | `ignored` | Internal state of the submission job |
 | `WorkOrderTicket` | `isDraft` | `ignored` | A draft has no history until it is promoted, see "rules" |
 | `Notification` | `type`, `title`, `summary`, `priority` | `tracked` | A source, the classifier or a person states them |
 | `Notification` | `priorityReasonWhy` | `ignored` | Triage's `PATCH` of `priority` stores it as `FieldChange.reason` (PR 13). A `CREATE` has no reason, because `reason` covers every field of a write |

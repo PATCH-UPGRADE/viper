@@ -373,6 +373,38 @@ describe("mitigationRouter.accept", () => {
     expect(mockPrisma.mitigationPlan.update).not.toHaveBeenCalled();
   });
 
+  const prismaError = (code: string) =>
+    Object.assign(new Error(`Prisma ${code}`), { code });
+
+  it.each([
+    ["an assignee", "P2003"],
+    ["a department", "P2025"],
+  ])("rejects an edit naming %s that does not exist", async (_, code) => {
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([
+      { id: "wo-1", deviceGroups: [] },
+    ]);
+    mockApplyObservation.mockRejectedValueOnce(prismaError(code));
+
+    await expect(
+      setup().accept({ planId: PLAN_ID, edits: [makeEdit("wo-1")] }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "An assignee or department does not exist",
+    });
+  });
+
+  // Only the edit's write is about an assignee or a department. A plan deleted
+  // mid-accept is a different error.
+  it("does not blame the edits for a record-not-found elsewhere", async () => {
+    mockPrisma.mitigationPlan.update.mockRejectedValueOnce(
+      prismaError("P2025"),
+    );
+
+    await expect(setup().accept({ planId: PLAN_ID })).rejects.toThrow(
+      "Prisma P2025",
+    );
+  });
+
   it("resolves matched assets for a device-group-linked ticket and spawns per-asset children", async () => {
     mockPrisma.workOrderTicket.findMany.mockResolvedValue([
       { id: "wo-dg", deviceGroups: [{ deviceGroupMatchingId: "dgm-1" }] },

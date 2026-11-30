@@ -749,16 +749,17 @@ describe("updateIgnoredFields", () => {
 describe("deleteDrafts", () => {
   it("deletes untracked drafts, and nothing if a match isn't one", async () => {
     db.tickets.set("draft", { id: "draft", isDraft: true });
-    db.tickets.set("ticket", { id: "ticket", isDraft: false });
+    db.tickets.set("promoted", { id: "promoted", isDraft: false });
     const where = (ids: string[]) => ({ id: { in: ids } });
 
+    // The message names the ticket that has a history.
     await expect(
-      deleteDrafts(db.tx, where(["draft", "ticket"])),
-    ).rejects.toThrow("Work order ticket has a history");
+      deleteDrafts(db.tx, where(["draft", "promoted"])),
+    ).rejects.toThrow("Work order promoted has a history");
     expect(db.tickets.size).toBe(2);
 
     expect(await deleteDrafts(db.tx, where(["draft"]))).toBe(1);
-    expect([...db.tickets.keys()]).toEqual(["ticket"]);
+    expect([...db.tickets.keys()]).toEqual(["promoted"]);
     expect(db.observations).toEqual([]);
   });
 });

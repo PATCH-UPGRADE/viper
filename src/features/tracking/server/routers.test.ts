@@ -2108,6 +2108,15 @@ describe("trackingRouter.attachAsset", () => {
     );
   });
 
+  it("refuses a draft, which has no children until it is approved", async () => {
+    mockPrisma.workOrderTicket.findUnique.mockResolvedValue({ isDraft: true });
+
+    await expect(
+      setup().attachAsset({ ticketId: "t1", assetId: "a1" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mockPrisma.workOrderTicket.create).not.toHaveBeenCalled();
+  });
+
   it("maps a lost create-race to CONFLICT instead of a raw 500", async () => {
     const caller = setup();
     mockPrisma.workOrderTicket.create.mockRejectedValueOnce({ code: "P2002" });

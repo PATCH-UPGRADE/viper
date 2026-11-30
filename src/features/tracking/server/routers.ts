@@ -1138,13 +1138,29 @@ export const trackingRouter = createTRPCRouter({
         tags: ["Work Orders"],
         summary: "Attach an asset to a work-order ticket",
         description:
-          "Link an existing asset to the given work-order ticket. Creates a dedicated child ticket for the asset. Returns the updated ticket detail.",
+          "Link an existing asset to the given work-order ticket. Creates a dedicated child ticket for the asset. Returns the updated ticket detail. A draft work order returns 400.",
       },
     })
     .output(workOrderDetailResponseSchema)
     .mutation(async ({ input, ctx }) => {
       return prisma
         .$transaction(async (tx) => {
+          // A draft gets its per-asset children when it is proposed, in the
+          // same transaction, and approval promotes the children it finds.
+          // An attach that raced an approval could add a draft child that
+          // the approval never saw, which would stay hidden from its asset
+          // with no CREATE. As with linkTicket, a draft isn't committed work,
+          // so it takes no assets until it is approved.
+          const parent = await tx.workOrderTicket.findUnique({
+            where: { id: input.ticketId },
+            select: { isDraft: true },
+          });
+          if (requireExistence(parent, "Ticket").isDraft) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Cannot attach an asset to a draft work order",
+            });
+          }
           await createAssetTicket(tx, {
             parentTicketId: input.ticketId,
             assetId: input.assetId,

@@ -68,6 +68,7 @@ export function LinkedNotificationsTable({
     data: rows,
     columns: linkedColumns,
     getCoreRowModel: getCoreRowModel(),
+    meta: { wrapText: true },
   });
 
   if (data && data.totalCount === 0) {

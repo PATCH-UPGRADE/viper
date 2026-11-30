@@ -14,6 +14,7 @@ import {
 import { Pill } from "@/components/ui/pill";
 import { relativeTime } from "@/lib/date-utils";
 import { deviceGroupMatchingLabel } from "@/lib/markdown";
+import { cn } from "@/lib/utils";
 import type { NotificationWithRelations, RawEmailPayload } from "../types";
 import { NotificationTypeBadge } from "./notification-type-badge";
 
@@ -96,16 +97,21 @@ export const notificationColumns: ColumnDef<NotificationWithRelations>[] = [
     id: "summary",
     meta: { title: "Summary" },
     header: "Summary",
-    cell: ({ row }) => {
+    cell: ({ row, table }) => {
       const { title, summary, type, createdAt, updatedAt, reads } =
         row.original;
       const displayText = title ?? summary ?? "—";
       const isUnread = reads.length === 0;
+      const wrap = table.options.meta?.wrapText;
       return (
         <div className="flex flex-col gap-0.5 min-w-0">
           <p
-            className={`truncate max-w-lg text-sm ${isUnread ? "font-semibold" : ""}`}
-            title={displayText}
+            className={cn(
+              "text-sm",
+              wrap ? "whitespace-normal" : "truncate max-w-lg",
+              isUnread && "font-semibold",
+            )}
+            title={wrap ? undefined : displayText}
           >
             {displayText}
           </p>

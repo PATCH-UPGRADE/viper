@@ -806,6 +806,7 @@ export const trackingRouter = createTRPCRouter({
                   },
                   select: { id: true, ...parentFieldsSelect },
                 });
+                // TODO VW-605 (PR 12): the CREATE replaces this.
                 await recordCreationActivity(tx, created.id);
                 await createAssetTickets(tx, {
                   parentTicketId: created.id,
@@ -1608,6 +1609,7 @@ export const trackingRouter = createTRPCRouter({
           },
           { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
         );
+        // TODO VW-605 (PR 12): the CREATE that promoteDraft wrote replaces this.
         try {
           await recordCreationActivity(prisma, ticket.id);
         } catch (error) {

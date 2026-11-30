@@ -14,7 +14,9 @@ const fields = {
   summary: "tracked",
   priority: "tracked",
 
-  // Why the priority is what it is. It becomes the FieldChange's reason.
+  // Why the priority is what it is. Triage's PATCH of `priority` stores it as
+  // the FieldChange's reason. A CREATE has none, because a reason covers
+  // every field of a write.
   priorityReasonWhy: "ignored",
   // LLM output that triage rewrites as a whole.
   hospitalImpact: "ignored",

@@ -38,7 +38,7 @@ Not every field needs a provenance history, so every field on a tracked entity i
 | `WorkOrderTicket` | `submissionState` | `ignored` | Internal state of the submission job |
 | `WorkOrderTicket` | `isDraft` | `ignored` | A draft has no history until it is promoted, see "rules" |
 | `Notification` | `type`, `title`, `summary`, `priority` | `tracked` | A source, the classifier or a person states them |
-| `Notification` | `priorityReasonWhy` | `ignored` | It becomes `FieldChange.reason` |
+| `Notification` | `priorityReasonWhy` | `ignored` | Triage's `PATCH` of `priority` stores it as `FieldChange.reason` (PR 13). A `CREATE` has no reason, because `reason` covers every field of a write |
 | `Notification` | `hospitalImpact` | `ignored` | LLM output that triage rewrites as a whole |
 | `Notification` | `details` | `ignored` | Nothing writes it |
 | `Notification` | `sourceLinks` | `ignored` | The `CREATE`'s `sourceRecordId` says which record created it |

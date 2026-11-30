@@ -447,22 +447,15 @@ async function insertFieldChanges(
     if (isSet(def, field)) {
       // One row per member: newValue only means attached, oldValue detached.
       const { added, removed } = setDelta(before[field], value);
-      const member = async (id: string) =>
-        (await stored.member(field, id)) as Prisma.InputJsonObject;
-      for (const id of added) {
+      const labeled = await stored.members(field, [...added, ...removed]);
+      for (const [index, labeledMember] of labeled.entries()) {
+        const member = labeledMember as Prisma.InputJsonObject;
+        const isAdded = index < added.length;
         data.push({
           ...base,
           field,
-          oldValue: Prisma.DbNull,
-          newValue: await member(id),
-        });
-      }
-      for (const id of removed) {
-        data.push({
-          ...base,
-          field,
-          oldValue: await member(id),
-          newValue: Prisma.DbNull,
+          oldValue: isAdded ? Prisma.DbNull : member,
+          newValue: isAdded ? member : Prisma.DbNull,
         });
       }
       continue;

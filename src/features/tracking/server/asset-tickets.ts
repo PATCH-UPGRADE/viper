@@ -18,6 +18,7 @@ import {
   applyObservation,
   createWithObservation,
   deleteWithObservation,
+  lockEntity,
 } from "@/lib/provenance/write";
 import { recordAssetActivity } from "./activities";
 import { patchTicketSets } from "./ticket-sets";
@@ -268,10 +269,59 @@ export async function deleteAssetTicket(
   );
 }
 
+/**
+ * Locks a ticket and every ticket above it, the root first. Other writes lock
+ * a parent before its children, so a write that can go on to change an
+ * ancestor, like the Done cascade, takes those locks first too. Locking the
+ * child first would deadlock with a detach that holds the parent.
+ *
+ * The chain is read again once it is locked: a move needs the lock of the
+ * parent it leaves, so a chain that reads the same after locking stays put.
+ */
+export async function lockWithAncestors(
+  tx: ProvenanceTransaction,
+  ticketId: string,
+): Promise<void> {
+  const locked = new Set<string>();
+  for (;;) {
+    const unlocked = (await ancestorsOf(tx, ticketId)).filter(
+      (id) => !locked.has(id),
+    );
+    if (unlocked.length === 0) break;
+    for (const id of unlocked) {
+      await lockEntity(tx, "WORK_ORDER", id);
+      locked.add(id);
+    }
+  }
+  await lockEntity(tx, "WORK_ORDER", ticketId);
+}
+
+/** The tickets above a ticket, the root first. */
+async function ancestorsOf(
+  tx: ProvenanceTransaction,
+  ticketId: string,
+): Promise<string[]> {
+  const chain: string[] = [];
+  let id: string | null = ticketId;
+  while (id) {
+    const ticket: { parentId: string | null } | null =
+      await tx.workOrderTicket.findUnique({
+        where: { id },
+        select: { parentId: true },
+      });
+    id = ticket?.parentId ?? null;
+    // A cycle can't be written, but a read must not loop on one.
+    if (id === null || id === ticketId || chain.includes(id)) break;
+    chain.unshift(id);
+  }
+  return chain;
+}
+
 // Walks up the ticket's parent chain: if every child of the parent is now
 // Done, marks the parent Done too and recurses, so a whole tree of per-asset
 // tickets completes as its last asset does. A rule that acts for the user who
-// finished the child.
+// finished the child. Lock the chain with lockWithAncestors before the child
+// changes, so the children read here can't change before the parent's PATCH.
 export async function cascadeDoneStatus(
   tx: ProvenanceTransaction,
   ticketId: string,

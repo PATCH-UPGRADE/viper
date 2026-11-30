@@ -2,6 +2,7 @@
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { assetNameSelect } from "@/features/assets/utils";
+import { lockEntity } from "@/lib/provenance/write";
 
 vi.mock("server-only", () => ({}));
 
@@ -904,6 +905,38 @@ describe("trackingRouter.update — Done cascade", () => {
         data: expect.objectContaining({ ticketId: "parent-1" }),
       }),
     );
+  });
+
+  // A detach locks the parent and then the child, so Done, which can change
+  // the parent, has to lock in that order too or the two deadlock.
+  it("locks the ancestors, the root first, before the ticket", async () => {
+    const parentOf: Record<string, string | null> = {
+      "child-1": "parent-1",
+      "parent-1": "root-1",
+      "root-1": null,
+    };
+    mockPrisma.workOrderTicket.findUnique.mockImplementation(
+      async ({ where, select }) =>
+        select?.parentId && Object.keys(select).length === 1
+          ? { parentId: parentOf[where.id] ?? null }
+          : makeUpdateBefore({ status: "TO_DO" }),
+    );
+
+    await updateStatus("child-1", "DONE");
+
+    expect(vi.mocked(lockEntity).mock.calls.map(([, , id]) => id)).toEqual([
+      "root-1",
+      "parent-1",
+      "child-1",
+    ]);
+  });
+
+  it("locks only the ticket for another status", async () => {
+    await updateStatus("child-1", "IN_PROGRESS");
+
+    expect(vi.mocked(lockEntity).mock.calls.map(([, , id]) => id)).toEqual([
+      "child-1",
+    ]);
   });
 });
 

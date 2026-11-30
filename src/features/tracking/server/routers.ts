@@ -82,6 +82,7 @@ import {
   createAssetTicket,
   createAssetTickets,
   deleteAssetTicket,
+  lockWithAncestors,
   parentFieldsSelect,
 } from "./asset-tickets";
 import {
@@ -874,8 +875,14 @@ export const trackingRouter = createTRPCRouter({
 
       return prisma.$transaction(async (tx) => {
         // Two partial updates can each set one end of the range. Without the
-        // lock, both validate against the same stale snapshot.
-        await lockEntity(tx, "WORK_ORDER", id);
+        // lock, both validate against the same stale snapshot. Done can
+        // cascade to the ancestors, so they are locked first, as other
+        // writes lock a parent before its children.
+        if (rest.status === TicketStatus.DONE) {
+          await lockWithAncestors(tx, id);
+        } else {
+          await lockEntity(tx, "WORK_ORDER", id);
+        }
         const before = await snapshotBeforeUpdate(tx, id);
         if (!before) {
           throw new TRPCError({

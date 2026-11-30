@@ -8,6 +8,7 @@ const { mockPrisma } = vi.hoisted(() => {
     user: { findUnique: vi.fn() },
     workOrderTicket: {
       count: vi.fn(),
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       findUniqueOrThrow: vi.fn(),
     },
@@ -75,6 +76,8 @@ beforeEach(() => {
     scheduledEndTime: end,
   });
   mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
+  // The device is still on the old time once it is locked.
+  mockPrisma.workOrderTicket.findFirst.mockResolvedValue({ id: "device-1" });
   mockPrisma.rescheduleRequest.count.mockResolvedValue(0);
   mockPrisma.rescheduleRequest.create.mockResolvedValue({ id: "r1" });
   mockPrisma.rescheduleRequest.findUnique.mockResolvedValue(request);
@@ -137,6 +140,19 @@ describe("decideReschedule", () => {
       }),
     );
     expect(activity()).toMatchObject({ type: "RESCHEDULE_APPROVED" });
+  });
+
+  it("leaves a device that was moved after the read", async () => {
+    mockPrisma.workOrderTicket.findFirst.mockResolvedValue(null);
+    await decide("approve");
+
+    expect(mockApplyObservation.mock.calls.map(([, p]) => p.entityId)).toEqual([
+      "t1",
+    ]);
+    expect(mockPrisma.workOrderTicket.findFirst).toHaveBeenCalledWith({
+      where: { id: "device-1", scheduledAt: from },
+      select: { id: true },
+    });
   });
 
   it.each([

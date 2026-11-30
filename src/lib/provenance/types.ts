@@ -108,8 +108,11 @@ export interface SetDefinition<M extends Prisma.ModelName> {
   relations: readonly (keyof ModelPayload<M>["objects"])[];
   /** The ids of its members. */
   read(tx: ProvenanceTransaction, id: string): Promise<string[]>;
-  /** The name of a member. */
-  label(tx: ProvenanceTransaction, id: string): Promise<string | undefined>;
+  /** The names of members, by id, in one query. A missing one has none. */
+  labels(
+    tx: ProvenanceTransaction,
+    ids: readonly string[],
+  ): Promise<Map<string, string>>;
 }
 
 /** What the write functions need to know about a tracked model. */

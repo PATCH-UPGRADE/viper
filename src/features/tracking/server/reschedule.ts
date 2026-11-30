@@ -26,7 +26,8 @@ export async function applyReschedule(
     select: { scheduledAt: true, scheduledEndTime: true },
   });
   const { scheduledAt: from, scheduledEndTime: end } = ticket;
-  // Read first, so each one gets its own PATCH.
+  // Read first, so each one gets its own PATCH. Each is locked after the
+  // parent, in id order.
   const devices = await tx.workOrderTicket.findMany({
     where: { parentId: ticketId, ticket: { isNot: null }, scheduledAt: from },
     select: { id: true },
@@ -52,6 +53,14 @@ export async function applyReschedule(
   // Device tickets still on the old time move with it. The calendar shows a
   // device on its own only when its time differs from its work order's.
   for (const device of devices) {
+    // Checked again under its lock: a device moved since the read above keeps
+    // the time it was given.
+    await lockEntity(tx, "WORK_ORDER", device.id);
+    const isOnOldTime = await tx.workOrderTicket.findFirst({
+      where: { id: device.id, scheduledAt: from },
+      select: { id: true },
+    });
+    if (!isOnOldTime) continue;
     await applyObservation(tx, {
       entityType: "WORK_ORDER",
       entityId: device.id,

@@ -110,15 +110,24 @@ function makeTx() {
         tickets.delete(where.id);
         return row;
       },
-      findMany: async () => [],
+      // A set's labels, as `{ id: { in } }`. Other reads find no rows.
+      findMany: async ({ where }: { where: { id?: { in: string[] } } }) =>
+        (where.id?.in ?? []).flatMap((id) => tickets.get(id) ?? []),
     },
     department: {
-      findMany: async ({ where }: { where: { tickets: { some: Row } } }) =>
-        (
-          tickets.get(where.tickets.some.id as string)?.departments as string[]
-        ).map((id) => ({ id })),
-      findUnique: async ({ where }: { where: { id: string } }) =>
-        names[where.id] ? { name: names[where.id] } : null,
+      findMany: async ({
+        where,
+      }: {
+        where: { tickets?: { some: Row }; id?: { in: string[] } };
+      }) =>
+        where.id
+          ? where.id.in
+              .filter((id) => names[id])
+              .map((id) => ({ id, name: names[id] }))
+          : (
+              tickets.get(where.tickets?.some.id as string)
+                ?.departments as string[]
+            ).map((id) => ({ id })),
     },
     assetTicket: { findMany: async () => [] },
     workOrderTicketLink: {

@@ -10,6 +10,7 @@ const {
   mockAssetIdsForMatchings,
   mockResolveDraftTarget,
   mockResolveDepartments,
+  mockDeleteDrafts,
 } = vi.hoisted(() => ({
   mockPrisma: {
     mitigationPlan: {
@@ -17,21 +18,22 @@ const {
       create: vi.fn(),
       deleteMany: vi.fn(),
     },
-    workOrderTicket: { deleteMany: vi.fn() },
     sourceRecordVulnerabilityMapping: { findMany: vi.fn() },
     vulnerability: { findMany: vi.fn() },
     remediation: { findMany: vi.fn() },
     deviceGroupMatching: { findMany: vi.fn() },
-    $transaction: vi.fn(async (ops: unknown[]) => ops),
+    $transaction: vi.fn(),
   },
   mockCreatePlans: vi.fn(),
   mockAutomationUser: vi.fn(),
   mockAssetIdsForMatchings: vi.fn(),
   mockResolveDraftTarget: vi.fn(),
   mockResolveDepartments: vi.fn(),
+  mockDeleteDrafts: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+vi.mock("@/lib/provenance/write", () => ({ deleteDrafts: mockDeleteDrafts }));
 vi.mock("@/lib/automation-user", () => ({
   getAutomationUser: mockAutomationUser,
 }));
@@ -90,6 +92,9 @@ const createdWorkOrder = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockPrisma.$transaction.mockImplementation(async (arg: unknown) =>
+    typeof arg === "function" ? arg(mockPrisma) : arg,
+  );
   mockPrisma.mitigationPlan.count.mockResolvedValue(0);
   mockPrisma.sourceRecordVulnerabilityMapping.findMany.mockResolvedValue([
     { vulnerabilityId: "vuln-1", confidence: "Matched" },
@@ -105,21 +110,19 @@ beforeEach(() => {
 });
 
 describe("persistMitigationPlans cleanup", () => {
-  it("deletes the asset sub-tickets of unaccepted plans before the plans", async () => {
+  it("deletes the drafts of unaccepted plans before the plans", async () => {
     mockCreatePlans.mockResolvedValue({ plans: [] });
 
     await persistMitigationPlans("src-1", "notif-1");
 
     const unaccepted = { notificationId: "notif-1", isAccepted: false };
-    expect(mockPrisma.workOrderTicket.deleteMany).toHaveBeenCalledWith({
-      where: { ticket: { parentTicket: { mitigationPlan: unaccepted } } },
+    expect(mockDeleteDrafts).toHaveBeenCalledWith(mockPrisma, {
+      mitigationPlan: unaccepted,
     });
     expect(mockPrisma.mitigationPlan.deleteMany).toHaveBeenCalledWith({
       where: unaccepted,
     });
-    expect(
-      mockPrisma.workOrderTicket.deleteMany.mock.invocationCallOrder[0],
-    ).toBeLessThan(
+    expect(mockDeleteDrafts.mock.invocationCallOrder[0]).toBeLessThan(
       mockPrisma.mitigationPlan.deleteMany.mock.invocationCallOrder[0],
     );
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);

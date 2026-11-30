@@ -4,6 +4,7 @@ import {
   editableTicketSelect,
   lockedFieldsFor,
   pushEditToPlatforms,
+  recordPushedEdit,
 } from "@/features/work-orders/server/push-edit";
 import { dispatchSubmission } from "@/features/work-orders/server/submit";
 import "server-only";
@@ -40,6 +41,8 @@ import {
 import {
   createSortParser,
   fetchPaginated,
+  hasPrismaCode,
+  isUniqueViolation,
   processIntegrationToken,
 } from "@/lib/router-utils";
 import { integrationResponseSchema } from "@/lib/schemas";
@@ -98,22 +101,6 @@ import {
   patchTicketSets,
   unlinkTickets,
 } from "./ticket-sets";
-
-// A lost create-race (or a retry) surfaces as a P2002 unique violation. Duck-typed
-// on `code` rather than `instanceof`: across Next.js module boundaries the thrown
-// error can be a different copy of PrismaClientKnownRequestError, so `instanceof`
-// is unreliable.
-function hasPrismaCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === code
-  );
-}
-
-const isUniqueViolation = (error: unknown): boolean =>
-  hasPrismaCode(error, "P2002");
 
 async function assertNoTicketCycle(
   tx: TransactionClient,
@@ -871,7 +858,7 @@ export const trackingRouter = createTRPCRouter({
       }
       // Checked here too, so an invalid window never reaches a platform.
       assertTimeRange(current, rest);
-      await pushEditToPlatforms(id, current, rest);
+      const pushed = await pushEditToPlatforms(id, current, rest);
 
       return prisma.$transaction(async (tx) => {
         // Two partial updates can each set one end of the range. Without the
@@ -916,6 +903,7 @@ export const trackingRouter = createTRPCRouter({
                     }),
                 },
         });
+        if (pushed) await recordPushedEdit(tx, id, pushed);
 
         await recordUpdateActivities(tx, id, ctx.auth.user.id, before, input);
         if (rest.status === TicketStatus.DONE) {

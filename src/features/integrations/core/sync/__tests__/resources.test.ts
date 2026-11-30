@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PlatformEnum, ResourceType } from "@/generated/prisma";
 import type {
   AnyConnectorModule,
+  PulledWorkOrder,
   ResourceModule,
   WorkOrderModule,
 } from "../../types";
@@ -15,17 +16,21 @@ import { moduleForResource, resourcesFor } from "../resources";
  * either syncs the wrong resource or silently never syncs at all.
  */
 
-const stubResourceModule = (): ResourceModule<unknown, unknown, unknown> => ({
+const stubResourceModule = <TCanonical = unknown>(): ResourceModule<
+  TCanonical,
+  unknown,
+  unknown
+> => ({
   sync: async () => ({ cursor: null }),
   listChanged: async function* () {},
   get: async () => ({}),
-  toCanonical: (raw) => raw,
+  toCanonical: (raw) => raw as TCanonical,
   defaultSyncEvery: null,
 });
 
 /** A resource that can also be filed into needs the whole push half declared. */
 const stubWorkOrderModule = (): WorkOrderModule => ({
-  ...stubResourceModule(),
+  ...stubResourceModule<PulledWorkOrder>(),
   create: async () => ({ externalId: "x", raw: null }),
   // biome-ignore lint/suspicious/noExplicitAny: schemas are irrelevant here
   payloadSchema: {} as any,

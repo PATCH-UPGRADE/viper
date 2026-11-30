@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma";
 import {
   applyObservation,
   createWithObservation,
+  deleteDrafts,
   deleteWithObservation,
   promoteDraft,
   updateIgnoredFields,
@@ -110,6 +111,9 @@ function makeTx() {
         tickets.delete(where.id);
         return row;
       },
+      deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => ({
+        count: where.id.in.filter((id) => tickets.delete(id)).length,
+      }),
       // A set's labels, as `{ id: { in } }`. Other reads find no rows.
       findMany: async ({ where }: { where: { id?: { in: string[] } } }) =>
         (where.id?.in ?? []).flatMap((id) => tickets.get(id) ?? []),
@@ -739,6 +743,23 @@ describe("updateIgnoredFields", () => {
     ).rejects.toThrow("WorkOrderTicket.summary isn't an ignored field");
     expect(db.tickets.get("ticket_1")?.summary).toBe("Patch");
     expect(kinds()).toEqual(["CREATE"]);
+  });
+});
+
+describe("deleteDrafts", () => {
+  it("deletes untracked drafts, and nothing if a match isn't one", async () => {
+    db.tickets.set("draft", { id: "draft", isDraft: true });
+    db.tickets.set("ticket", { id: "ticket", isDraft: false });
+    const where = (ids: string[]) => ({ id: { in: ids } });
+
+    await expect(
+      deleteDrafts(db.tx, where(["draft", "ticket"])),
+    ).rejects.toThrow("Work order ticket has a history");
+    expect(db.tickets.size).toBe(2);
+
+    expect(await deleteDrafts(db.tx, where(["draft"]))).toBe(1);
+    expect([...db.tickets.keys()]).toEqual(["ticket"]);
+    expect(db.observations).toEqual([]);
   });
 });
 

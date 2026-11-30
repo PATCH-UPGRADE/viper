@@ -210,6 +210,31 @@ Two accepted changes for integration tickets:
   `raw` isn't kept.
 * A ticket deleted upstream and later restored gets a new `entityId`, so its history starts fresh.
 
+### edits pushed to a platform
+
+A person's edit to a synced ticket is sent to its platform before VIPER saves it (`pushEditToPlatforms`). The platform
+answers with the whole record, and VIPER records that answer as the integration's `SNAPSHOT`, with `raw`. Without it,
+the next pull would be compared to the `SNAPSHOT` from before the edit, and would state the pushed values as the
+platform's own change.
+
+* **The `SNAPSHOT` states exactly what a pull would.** `toCanonical` turns the response into a `PulledWorkOrder`, and
+  `pulledWorkOrderFields` maps it onto ticket fields for both, so the next pull is a duplicate of it. It leaves out
+  `sourceLabel`, which is `ignored`.
+* **It is written after the person's `PATCH`, in the same transaction** (`recordPushedEdit`). The `PATCH` has already
+  applied the edited values, so the `SNAPSHOT` writes a `FieldChange` only for what else the platform changed, credited
+  to it.
+* **Its `observedAt` is the time of the response.**
+
+Accepted changes:
+
+* If the save fails after the push, the platform has the value and VIPER doesn't. The next pull brings it back, as an
+  `INTEGRATION` change.
+* A pull that read the record before the push and writes after the `SNAPSHOT` differs from it, so it puts the old
+  values back, credited to the integration. The push changed the record on the platform, so the next pull reads it
+  again and corrects it. Skipping a `SNAPSHOT` with an older `observedAt` than the source's newest one would close
+  this, and isn't done.
+* ServiceNow keeps times to the second. An edit with a finer time gets a `FieldChange` from ServiceNow that rounds it.
+
 ### who can edit
 
 Existing permissions stay the same, except that any authenticated user can edit or delete any asset.
@@ -315,7 +340,9 @@ Two helpers in the provenance module cover the writes that need no observation, 
   returns the count, which `claimForSubmission` needs. Examples are `submissionState`, `lastCommentAt` and
   returning a ticket to draft. It also checks the fields at runtime, because TypeScript accepts an extra field in
   a variable or a spread.
-* `deleteDrafts(client, where)` deletes only drafts. `mitigation/persist.ts` uses it.
+* `deleteDrafts(tx, where)` deletes drafts that were never promoted. It throws, and deletes nothing, if `where`
+  matches any other ticket, because deleting one would leave a history with no `TOMBSTONE`. `mitigation/persist.ts`
+  deletes a plan's tickets with it before the plan, so the plan's cascade can't delete a ticket with a history either.
 
 A model is narrowed in the PR that routes its last write: `Asset` in PR 4, `WorkOrderTicket` in PR 11 and
 `Notification` in PR 13. Narrowing one flags every direct write that is left, including any that were merged in
@@ -650,15 +677,12 @@ the code.
 | `Asset.userId` and `Asset.user` are in the asset map | 2 | 5 |
 | Asset writes and syncs still set `Asset.userId` | 3, 4 | 5 |
 | `fleetCreatedEquipmentKeys` reads who created an asset from `Asset.userId` | 4 | 5 |
-| `WorkOrderTicket` isn't narrowed | 4 | 11 |
 | `Notification` isn't narrowed | 4 | 13 |
 | `recordCreationActivity` returns early when `creatorId` is null, so synced tickets show no "created" entry. Those created after the reset get one from their `CREATE` | 6 | 12 |
 | `isAutomationActor` compares with `AUTOMATION_USER_ID` | 7 | 12 |
 | Creating or promoting a ticket writes both a `CREATE` and `TicketActivity` | 9 | 12 |
-| `mitigation.accept` applies the person's edits, and returns other plans' tickets to draft, with direct writes | 9 | 11 |
-| `work-orders/submit.ts` and `fileAcceptedTicket` write the submission columns directly, and not with `updateIgnoredFields`. `mitigation/persist.ts` deletes drafts with `deleteMany` | 10 | 11 |
 | The classifier's update of a notification, triage and `inbox.update` write no observation | 9 | 13 |
-| Editing a ticket writes both `FieldChange` and `TicketActivity` | 10, 11 | 12 |
+| Editing a ticket in tracking writes both `FieldChange` and `TicketActivity`. The edits in `mitigation.accept` write only `FieldChange` | 10 | 12 |
 
 ## TODO
 
@@ -689,9 +713,8 @@ the code.
 - [x] In `processAssetIntegrationSync`, leave out the device fields when `device` is missing, like `assets.update`
       does. Test that a missing `device` keeps the asset's device, and that an explicit null clears it
 - [x] Route asset writes: `assets.create`, `createBulk`, `update`, `remove`, `enrichAssetIdentifiers`
-- [ ] Route work order writes: tracking routers, `reschedule.ts`, `asset-tickets.ts`, mitigation
-      routers, `work-orders/submit.ts`, `work-order-tools.ts`, `process-inbox-email`. Only plan edits, submit and
-      the push-edit response are left (PR 11)
+- [x] Route work order writes: tracking routers, `reschedule.ts`, `asset-tickets.ts`, mitigation
+      routers, `work-orders/submit.ts`, `work-order-tools.ts`, `process-inbox-email`
 - [x] Route CSV imports (`csv-upload/import/apply.ts`) with the uploader as the actor and
       `CsvImport.createdAt` as `observedAt` for every row of every chunk. The observation holds the whole row,
       and only the fields missing from a matched device may be applied. Test that the rows of one import share
@@ -700,16 +723,17 @@ the code.
 - [x] Promote drafts with `createWithObservation` (`approveWorkOrder`, `mitigation.accept`), one call per
       ticket, also for asset sub-tickets. `mitigation.accept` must promote before it applies the person's edits, so the edits
       are a `MANUAL` `PATCH`
-- [ ] Leave `mitigation/persist.ts` without provenance: it only creates drafts, and only deletes ones that
+- [x] Leave `mitigation/persist.ts` without provenance: it only creates drafts, and only deletes ones that
       were never promoted. Its draft deletion uses `deleteDrafts`. Its nested draft creates need nothing, because
       the types don't block nested writes
 - [ ] Route notification writes: `inbox/pipeline.ts`, `triage/persist.ts`, the inbox router,
       `analyze-remediation.ts`
 - [x] Set `sourceRecordId` on observations for notifications and emailed work orders
-- [ ] Callers using `updateMany` must read the affected rows first to know the old values. Done for the Done
-      cascade and the reschedule; `mitigation.accept` and `submit.ts` are left (PR 11)
+- [x] Callers using `updateMany` must read the affected rows first to know the old values. Done for the Done
+      cascade and the reschedule. `mitigation.accept` and `submit.ts` write only `ignored` columns with it, through
+      `updateIgnoredFields`, which needs no old values
 - [x] Store a link's `reason` as `FieldChange.reason` on both tickets, when it is linked and when it is unlinked
-- [ ] Return the PATCH response from `pushEditToPlatforms` and record it as the integration's `SNAPSHOT`
+- [x] Return the PATCH response from `pushEditToPlatforms` and record it as the integration's `SNAPSHOT`
 - [x] Keep the behavior of `fleetCreatedEquipmentKeys`, reading who created the asset from its `CREATE`
       observation, since `Asset.userId` is gone
 - [x] Make the asset demo seeds write through `createWithObservation` and `applyObservation`, or their rows have
@@ -720,15 +744,15 @@ the code.
       inferred from `ExtendedPrismaClient["asset"]` don't change
 - [x] `processIntegrationSync` takes an entity type instead of a delegate for tracked models. Remove the `any`
       clients from that path
-- [ ] Add `updateIgnoredFields` and `deleteDrafts`. Test that `updateIgnoredFields` rejects a `tracked` field at
-      runtime, and that `deleteDrafts` doesn't delete a ticket that isn't a draft. `updateIgnoredFields` is done,
-      with its type test; `deleteDrafts` is PR 11
+- [x] Add `updateIgnoredFields` and `deleteDrafts`. Test that `updateIgnoredFields` rejects a `tracked` field at
+      runtime, and that `deleteDrafts` doesn't delete a ticket that isn't a draft
 - [x] Narrow `Asset`
 - [ ] Narrow each other model in the PR that routes its last write. Add type tests with `@ts-expect-error` for each one:
       a write on `prisma`, on `tx` and through a dynamic model name, a delegate passed as a value, and
-      `updateIgnoredFields` with a `tracked` field once it exists
+      `updateIgnoredFields` with a `tracked` field once it exists. `WorkOrderTicket` is done; `Notification` is PR 13
 - [x] Use `asRaw` in the tests and `scripts/` that write assets directly
-- [ ] Do the same for work orders and notifications
+- [x] Do the same for work orders
+- [ ] Do the same for notifications (PR 13)
 - [x] Route the notification delete in `dev/fleet-integration.ts` too. The seeds in `prisma/seeds/` have no lint
       override
 

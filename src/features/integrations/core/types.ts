@@ -9,6 +9,7 @@ import type { SourceRecordAdapter } from "@/features/inbox/source-adapter";
 import type {
   PlatformEnum,
   Priority,
+  Prisma,
   ResourceType,
   TicketCategory,
   TicketStatus,
@@ -233,6 +234,26 @@ export const EDITABLE_WORK_ORDER_FIELDS = Object.keys(
 export type WorkOrderPatch = Partial<WorkOrderFieldValues>;
 
 /**
+ * A work order as a platform states it, mapped onto the ticket fields. It is
+ * what `toCanonical` returns, for a pull and for the response to an edit.
+ */
+export interface PulledWorkOrder {
+  externalId: string;
+  /** The exact payload. */
+  raw: Prisma.InputJsonValue;
+  summary: string;
+  body: string;
+  status: TicketStatus;
+  /**
+   * Leave it out if VIPER owns the category. A new ticket then gets the column
+   * default, and a re-sync keeps the category that a user chose.
+   */
+  category?: TicketCategory;
+  scheduledAt: string | null;
+  scheduledEndTime: string | null;
+}
+
+/**
  * A resource module that can also be filed *into* from VIPER.
  *
  * `payloadSchema` is the only part a model fills in, so it holds the platform's
@@ -247,7 +268,7 @@ export interface WorkOrderModule<
   TCreds = unknown,
   TDraft = unknown,
 > extends Omit<
-    ResourceModule<unknown, TRaw, TConfig, TCreds, TDraft>,
+    ResourceModule<PulledWorkOrder, TRaw, TConfig, TCreds, TDraft>,
     "update"
   > {
   /**

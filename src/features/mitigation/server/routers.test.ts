@@ -47,16 +47,22 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
-const { mockPromoteDraft } = vi.hoisted(() => ({ mockPromoteDraft: vi.fn() }));
+const { mockPromoteDraft, mockApplyObservation, mockUpdateIgnoredFields } =
+  vi.hoisted(() => ({
+    mockPromoteDraft: vi.fn(),
+    // A PATCH only runs the callback that writes its sets.
+    mockApplyObservation: vi.fn(
+      // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+      async (tx: any, params: { sets?: { write: (raw: any) => unknown } }) =>
+        params.sets?.write(tx),
+    ),
+    mockUpdateIgnoredFields: vi.fn(async () => 1),
+  }));
 
 vi.mock("@/lib/provenance/write", () => ({
   promoteDraft: mockPromoteDraft,
-  // A PATCH of the parent's assets only runs the callback that writes them.
-  applyObservation: vi.fn(
-    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
-    async (tx: any, params: { sets?: { write: (raw: any) => unknown } }) =>
-      params.sets?.write(tx),
-  ),
+  applyObservation: mockApplyObservation,
+  updateIgnoredFields: mockUpdateIgnoredFields,
   createWithObservation: vi.fn(
     // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
     async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
@@ -194,10 +200,15 @@ describe("mitigationRouter.accept — filing", () => {
     await expect(setup().accept({ planId: PLAN_ID })).resolves.toBeDefined();
 
     expect(mockDispatch).not.toHaveBeenCalled();
-    const [args] = mockPrisma.workOrderTicket.update.mock.calls.at(-1) ?? [];
-    expect(args.where).toEqual({ id: "t-stale" });
-    expect(args.data.targetIntegrationId).toBeNull();
-    expect(args.data.submissionError).toBe("That asset has no equipment key.");
+    expect(mockUpdateIgnoredFields).toHaveBeenLastCalledWith(
+      mockPrisma,
+      "WORK_ORDER",
+      { id: "t-stale" },
+      expect.objectContaining({
+        targetIntegrationId: null,
+        submissionError: "That asset has no equipment key.",
+      }),
+    );
   });
 
   // The claim is taken and the event queued outside the transaction. An event
@@ -281,13 +292,12 @@ describe("mitigationRouter.accept", () => {
       data: { isAccepted: true },
     });
     // Losing plans go back to drafts; this plan's become real tickets.
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: {
-        notificationId: NOTIFICATION_ID,
-        mitigationPlanId: { not: PLAN_ID },
-      },
-      data: { isDraft: true },
-    });
+    expect(mockUpdateIgnoredFields).toHaveBeenCalledWith(
+      mockPrisma,
+      "WORK_ORDER",
+      { notificationId: NOTIFICATION_ID, mitigationPlanId: { not: PLAN_ID } },
+      { isDraft: true },
+    );
     expect(mockPromoteDraft).toHaveBeenCalledExactlyOnceWith(mockPrisma, {
       ticketId: "wo-1",
       origin: { source: "AUTOMATION", actorUserId: FAKE_USER_ID },
@@ -322,26 +332,28 @@ describe("mitigationRouter.accept", () => {
       edits: [makeEdit("wo-1"), makeEdit("wo-2", { assigneeId: null })],
     });
 
-    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledWith({
-      where: { id: "wo-1" },
-      data: {
+    // The person's PATCH, with the departments written through its sets.
+    expect(mockApplyObservation).toHaveBeenCalledWith(mockPrisma, {
+      entityType: "WORK_ORDER",
+      entityId: "wo-1",
+      kind: "PATCH",
+      origin: { source: "MANUAL", actorUserId: FAKE_USER_ID },
+      fields: {
         summary: "Block TCP 32912 at the imaging VLAN boundary",
         body: "Update the boundary ACL on FW-IMG-201.",
         category: "NETWORK_REMEDIATION",
         priority: "High",
-        departments: { set: [{ id: "dept-network" }] },
-        assignee: { connect: { id: "user-net" } },
+        assigneeId: "user-net",
       },
+      sets: expect.objectContaining({ names: ["departments"] }),
     });
-    // A cleared assignee disconnects rather than connecting to nothing.
-    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "wo-2" },
-        data: expect.objectContaining({ assignee: { disconnect: true } }),
-      }),
-    );
+    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledWith({
+      where: { id: "wo-1" },
+      data: { departments: { set: [{ id: "dept-network" }] } },
+      select: { id: true },
+    });
     expect(mockPromoteDraft.mock.invocationCallOrder.at(-1)).toBeLessThan(
-      mockPrisma.workOrderTicket.update.mock.invocationCallOrder[0],
+      mockApplyObservation.mock.invocationCallOrder[0],
     );
   });
 

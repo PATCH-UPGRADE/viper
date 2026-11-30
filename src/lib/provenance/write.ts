@@ -300,6 +300,50 @@ export async function deleteWithObservation<E extends TrackedEntityType, Row>(
   return remove(asRaw(tx));
 }
 
+/**
+ * Deletes draft work orders that were never promoted, which have no history,
+ * and returns how many. Every ticket that `where` matches must be one. A ticket
+ * that isn't a draft, or a draft with a CREATE, makes it throw before it
+ * deletes anything, because deleting it would leave a history with no
+ * TOMBSTONE.
+ */
+export async function deleteDrafts(
+  tx: ProvenanceTransaction,
+  where: EntityWhere["WORK_ORDER"],
+): Promise<number> {
+  const def = ENTITIES.WORK_ORDER;
+  const matches = await tx.workOrderTicket.findMany({
+    where,
+    select: { id: true },
+  });
+  const ids = matches.map((ticket) => ticket.id).sort();
+  if (ids.length === 0) return 0;
+
+  // The lock that DELETE takes, in id order. A promotion waits for it, so a
+  // draft can't get a CREATE between the check and the delete.
+  for (const id of ids) await def.lockForDelete(tx, id);
+  const tickets = await tx.workOrderTicket.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, isDraft: true },
+  });
+  const created = await tx.observation.findFirst({
+    where: { entityType: "WORK_ORDER", entityId: { in: ids }, kind: "CREATE" },
+    select: { entityId: true },
+  });
+  const tracked =
+    tickets.find((ticket) => !ticket.isDraft)?.id ?? created?.entityId;
+  if (tracked) {
+    throw new Error(
+      `Work order ${tracked} has a history, so it isn't deleted as a draft`,
+    );
+  }
+
+  const { count } = await asRaw(tx).workOrderTicket.deleteMany({
+    where: { id: { in: tickets.map((ticket) => ticket.id) } },
+  });
+  return count;
+}
+
 /** One write to one entity: its params, and what they resolve to. */
 type Write = WriteParams & {
   tx: ProvenanceTransaction;

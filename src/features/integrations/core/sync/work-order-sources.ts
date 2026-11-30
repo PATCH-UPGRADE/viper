@@ -1,37 +1,32 @@
 import "server-only";
 import { TRPCError } from "@trpc/server";
-import {
-  type Prisma,
-  ResourceType,
-  type TicketCategory,
-  type TicketStatus,
-} from "@/generated/prisma";
+import { ResourceType } from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
 import type { IntegrationOrigin } from "@/lib/provenance/types";
 import { deleteWithObservation } from "@/lib/provenance/write";
 import type { IntegrationResponse } from "@/lib/schemas";
+import type { PulledWorkOrder } from "../types";
 import {
   integrationOrigin,
   processIntegrationSync,
   type SyncRun,
 } from "./upsert";
 
-/** A work order pulled from a platform, mapped onto the ticket fields. */
-export interface PulledWorkOrder {
-  externalId: string;
-  /** The exact payload. */
-  raw: Prisma.InputJsonValue;
-  summary: string;
-  body: string;
-  status: TicketStatus;
-  /**
-   * Leave it out if VIPER owns the category. A new ticket then gets the column
-   * default, and a re-sync keeps the category that a user chose.
-   */
-  category?: TicketCategory;
-  scheduledAt: string | null;
-  scheduledEndTime: string | null;
-}
+/**
+ * The ticket fields that a platform states. A pull and the response to a pushed
+ * edit both use it, so the response's SNAPSHOT is what the next pull would
+ * state, and that pull is a duplicate of it.
+ */
+export const pulledWorkOrderFields = (item: PulledWorkOrder) => ({
+  summary: item.summary,
+  body: item.body,
+  status: item.status,
+  category: item.category,
+  scheduledAt: item.scheduledAt ? new Date(item.scheduledAt) : null,
+  scheduledEndTime: item.scheduledEndTime
+    ? new Date(item.scheduledEndTime)
+    : null,
+});
 
 /**
  * Upsert pulled work orders as tickets.
@@ -53,17 +48,7 @@ export function ingestPulledWorkOrders(
       // double-counts consecutiveFailures.
       shouldRecordSyncOutcome: false,
       transformInputItem: async (item: PulledWorkOrder) => {
-        const fields = {
-          summary: item.summary,
-          body: item.body,
-          status: item.status,
-          category: item.category,
-          scheduledAt: item.scheduledAt ? new Date(item.scheduledAt) : null,
-          scheduledEndTime: item.scheduledEndTime
-            ? new Date(item.scheduledEndTime)
-            : null,
-          sourceLabel,
-        };
+        const fields = { ...pulledWorkOrderFields(item), sourceLabel };
         return {
           create: { fields },
           update: { fields },

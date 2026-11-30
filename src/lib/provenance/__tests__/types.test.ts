@@ -118,11 +118,25 @@ describe("provenance types", () => {
       // @ts-expect-error a write through a dynamic model name
       tx[model].delete) satisfies unknown;
 
+    ((client: Client) => client.workOrderTicket.findMany()) satisfies unknown;
+    // @ts-expect-error a write on the client
+    ((client: Client) => client.workOrderTicket.update) satisfies unknown;
+    ((tx: TransactionClient) =>
+      // @ts-expect-error a write on a transaction
+      tx.workOrderTicket.deleteMany) satisfies unknown;
+    ((tx: TransactionClient, model: "workOrderTicket" | "issue") =>
+      // @ts-expect-error a write through a dynamic model name
+      tx[model].create) satisfies unknown;
+
     type Writable = { upsert: unknown };
     // @ts-expect-error a delegate that can't write
     ((client: Client): Writable => client.asset) satisfies unknown;
+    // @ts-expect-error a delegate that can't write
+    ((client: Client): Writable => client.workOrderTicket) satisfies unknown;
     ((client: Client): Writable => asRaw(client).asset) satisfies unknown;
     ((tx: TransactionClient): Writable => asRaw(tx).asset) satisfies unknown;
+    ((tx: TransactionClient): Writable =>
+      asRaw(tx).workOrderTicket) satisfies unknown;
   });
 
   it("keeps the types inferred from a narrowed delegate", () => {

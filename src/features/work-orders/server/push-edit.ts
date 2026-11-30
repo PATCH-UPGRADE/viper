@@ -3,12 +3,16 @@ import { TRPCError } from "@trpc/server";
 import { loadIntegrationContext } from "@/features/integrations/core/context";
 import { registry } from "@/features/integrations/core/registry";
 import { openSession } from "@/features/integrations/core/session";
+import { pulledWorkOrderFields } from "@/features/integrations/core/sync/work-order-sources";
 import type {
   EditableWorkOrderField,
+  PulledWorkOrder,
   WorkOrderPatch,
 } from "@/features/integrations/core/types";
 import type { PlatformEnum, Prisma } from "@/generated/prisma";
-import prisma from "@/lib/db";
+import prisma, { type TransactionClient } from "@/lib/db";
+import type { IntegrationOrigin } from "@/lib/provenance/types";
+import { applyObservation } from "@/lib/provenance/write";
 import { type LockedField, lockedFieldMessage } from "../locked-fields";
 
 // Edits to a work order that a platform also holds.
@@ -104,6 +108,9 @@ const pick = (
  * outside the database transaction, so the HTTP request never holds the row
  * lock.
  *
+ * Returns what the platform said after it took the edit, for
+ * `recordPushedEdit`, or null if nothing was pushed.
+ *
  * A disabled integration keeps its locks, and VIPER refuses an edit to a field
  * that it pushes. A pull reads only records that changed on the platform, so a
  * value saved in VIPER only stays different from the platform.
@@ -112,9 +119,9 @@ export async function pushEditToPlatforms(
   ticketId: string,
   current: TicketFields,
   edit: Partial<TicketFields>,
-): Promise<void> {
+): Promise<PushedEdit | null> {
   const patch = patchFor(current, edit);
-  if (Object.keys(patch).length === 0) return;
+  if (Object.keys(patch).length === 0) return null;
 
   const mapping = await prisma.externalWorkOrderMapping.findUnique({
     where: { itemId: ticketId },
@@ -125,7 +132,7 @@ export async function pushEditToPlatforms(
       },
     },
   });
-  if (!mapping) return;
+  if (!mapping) return null;
 
   const lock = lockedFieldsFor(mapping).find((l) => l.field in patch);
   if (lock) {
@@ -137,9 +144,9 @@ export async function pushEditToPlatforms(
 
   const { externalId, integration } = mapping;
   const module = registry[integration.platform]?.workOrders;
-  if (!module?.update) return;
+  if (!module?.update) return null;
   const pushed = pick(patch, module.pushedFields ?? []);
-  if (Object.keys(pushed).length === 0) return;
+  if (Object.keys(pushed).length === 0) return null;
 
   if (!integration.enabled) {
     throw new TRPCError({
@@ -148,6 +155,7 @@ export async function pushEditToPlatforms(
     });
   }
 
+  let response: { raw: unknown; config: unknown };
   try {
     const {
       module: connector,
@@ -159,7 +167,8 @@ export async function pushEditToPlatforms(
       config,
       creds,
     });
-    await module.update(session, externalId, pushed, config);
+    const { raw } = await module.update(session, externalId, pushed, config);
+    response = { raw, config };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new TRPCError({
@@ -168,4 +177,48 @@ export async function pushEditToPlatforms(
       cause: error,
     });
   }
+
+  // The time of the response, and not of the edit.
+  const observedAt = new Date();
+  const item = module.toCanonical?.(response.raw, response.config);
+  if (!item) return null;
+  return {
+    origin: {
+      source: "INTEGRATION",
+      integrationId: integration.id,
+      integrationName: integration.name,
+      observedAt,
+    },
+    item,
+  };
+}
+
+/** What a platform said after it took an edit. */
+export interface PushedEdit {
+  origin: IntegrationOrigin;
+  item: PulledWorkOrder;
+}
+
+/**
+ * Records what the platform said after it took an edit, as its SNAPSHOT. A
+ * pull is compared to the platform's newest SNAPSHOT, so without it the next
+ * pull would state the pushed values as the platform's own change.
+ *
+ * Call it after the person's PATCH, in the same transaction. The PATCH has
+ * already applied the edited values, so only what else the platform changed
+ * gets a FieldChange, credited to the platform.
+ */
+export async function recordPushedEdit(
+  tx: TransactionClient,
+  ticketId: string,
+  { origin, item }: PushedEdit,
+): Promise<void> {
+  await applyObservation(tx, {
+    entityType: "WORK_ORDER",
+    entityId: ticketId,
+    kind: "SNAPSHOT",
+    origin,
+    fields: pulledWorkOrderFields(item),
+    raw: item.raw,
+  });
 }

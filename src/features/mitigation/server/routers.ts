@@ -12,12 +12,18 @@ import { validatePlatformPayload } from "@/features/work-orders/server/payload";
 import { dispatchSubmission } from "@/features/work-orders/server/submit";
 import {
   Priority,
-  Prisma,
+  type Prisma,
   SubmissionState,
   TicketCategory,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
-import { promoteDraft } from "@/lib/provenance/write";
+import { requestOrigin } from "@/lib/provenance/origin";
+import {
+  applyObservation,
+  promoteDraft,
+  updateIgnoredFields,
+} from "@/lib/provenance/write";
+import { hasPrismaCode } from "@/lib/router-utils";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 
@@ -46,17 +52,17 @@ async function fileAcceptedTicket(
     ticket.platformPayload,
   );
   if (!checked.ok) {
-    // TODO VW-605 (PR 11): through updateIgnoredFields. It sets only ignored
-    // submission columns.
-    await prisma.workOrderTicket.update({
-      where: { id: ticket.id },
-      data: {
+    await updateIgnoredFields(
+      prisma,
+      "WORK_ORDER",
+      { id: ticket.id },
+      {
         targetIntegrationId: null,
-        platformPayload: Prisma.DbNull,
+        platformPayload: null,
         submissionState: SubmissionState.NONE,
         submissionError: checked.reason,
       },
-    });
+    );
     return;
   }
 
@@ -143,104 +149,121 @@ export const mitigationRouter = createTRPCRouter({
         source: "AUTOMATION",
         actorUserId: ctx.auth.user.id,
       } as const;
-      const { targeted } = await prisma.$transaction(
-        async (tx) => {
-          if (input.edits.length > 0) {
-            // Never trust the ids the client sends — an edit may only touch a
-            // work order belonging to the plan being accepted.
-            const owned = await tx.workOrderTicket.findMany({
-              where: {
-                id: { in: input.edits.map((e) => e.id) },
-                mitigationPlanId: plan.id,
-              },
-              select: { id: true },
+      const { targeted } = await prisma
+        .$transaction(
+          async (tx) => {
+            if (input.edits.length > 0) {
+              // Never trust the ids the client sends — an edit may only touch a
+              // work order belonging to the plan being accepted.
+              const owned = await tx.workOrderTicket.findMany({
+                where: {
+                  id: { in: input.edits.map((e) => e.id) },
+                  mitigationPlanId: plan.id,
+                },
+                select: { id: true },
+              });
+              if (owned.length !== input.edits.length) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: "Edited work order does not belong to this plan",
+                });
+              }
+            }
+
+            await tx.mitigationPlan.updateMany({
+              where: { notificationId: plan.notificationId },
+              data: { isAccepted: false },
             });
-            if (owned.length !== input.edits.length) {
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message: "Edited work order does not belong to this plan",
+            await tx.mitigationPlan.update({
+              where: { id: plan.id },
+              data: { isAccepted: true },
+            });
+            // A ticket that was promoted stays tracked as a draft.
+            await updateIgnoredFields(
+              tx,
+              "WORK_ORDER",
+              {
+                notificationId: plan.notificationId,
+                mitigationPlanId: { not: plan.id },
+              },
+              { isDraft: true },
+            );
+            // isDraft: true excludes tickets an earlier accept call on this same
+            // plan already promoted, so a repeated accept doesn't re-run asset
+            // matching (and re-record ASSET_ATTACHED activity) for them.
+            const promoted = await tx.workOrderTicket.findMany({
+              where: { mitigationPlanId: plan.id, isDraft: true },
+              select: {
+                id: true,
+                targetIntegrationId: true,
+                platformPayload: true,
+                deviceGroups: { select: { deviceGroupMatchingId: true } },
+              },
+            });
+
+            // The order matters. The CREATE holds the draft as it was proposed,
+            // the person's edits come after it, and the sub-tickets come last,
+            // because they copy the edited parent.
+            for (const ticket of promoted) {
+              await promoteDraft(tx, { ticketId: ticket.id, origin });
+            }
+
+            for (const { id, departmentIds, ...fields } of input.edits) {
+              await applyObservation(tx, {
+                entityType: "WORK_ORDER",
+                entityId: id,
+                kind: "PATCH",
+                origin: requestOrigin(ctx.auth),
+                fields,
+                sets: {
+                  names: ["departments"],
+                  write: (raw) =>
+                    raw.workOrderTicket.update({
+                      where: { id },
+                      data: {
+                        departments: {
+                          set: departmentIds.map((dId) => ({ id: dId })),
+                        },
+                      },
+                      select: { id: true },
+                    }),
+                },
               });
             }
-          }
 
-          await tx.mitigationPlan.updateMany({
-            where: { notificationId: plan.notificationId },
-            data: { isAccepted: false },
-          });
-          await tx.mitigationPlan.update({
-            where: { id: plan.id },
-            data: { isAccepted: true },
-          });
-          // TODO VW-605 (PR 11): through updateIgnoredFields. A ticket that was
-          // promoted stays tracked as a draft.
-          await tx.workOrderTicket.updateMany({
-            where: {
-              notificationId: plan.notificationId,
-              mitigationPlanId: { not: plan.id },
-            },
-            data: { isDraft: true },
-          });
-          // isDraft: true excludes tickets an earlier accept call on this same
-          // plan already promoted, so a repeated accept doesn't re-run asset
-          // matching (and re-record ASSET_ATTACHED activity) for them.
-          const promoted = await tx.workOrderTicket.findMany({
-            where: { mitigationPlanId: plan.id, isDraft: true },
-            select: {
-              id: true,
-              targetIntegrationId: true,
-              platformPayload: true,
-              deviceGroups: { select: { deviceGroupMatchingId: true } },
-            },
-          });
+            // Each sub-ticket gets its own CREATE, and each parent one PATCH of
+            // its assets.
+            for (const ticket of promoted) {
+              await attachMatchingAssets(tx, {
+                parentTicketId: ticket.id,
+                matchingIds: ticket.deviceGroups.map(
+                  (group) => group.deviceGroupMatchingId,
+                ),
+                origin,
+                actorId: ctx.auth.user.id,
+              });
+            }
 
-          // The order matters. The CREATE holds the draft as it was proposed,
-          // the person's edits come after it, and the sub-tickets come last,
-          // because they copy the edited parent.
-          for (const ticket of promoted) {
-            await promoteDraft(tx, { ticketId: ticket.id, origin });
-          }
-
-          // TODO VW-605 (PR 11): a MANUAL PATCH, so the edits have a history.
-          for (const edit of input.edits) {
-            await tx.workOrderTicket.update({
-              where: { id: edit.id },
-              data: {
-                summary: edit.summary,
-                body: edit.body,
-                category: edit.category,
-                priority: edit.priority,
-                departments: {
-                  set: edit.departmentIds.map((id) => ({ id })),
-                },
-                assignee: edit.assigneeId
-                  ? { connect: { id: edit.assigneeId } }
-                  : { disconnect: true },
-              },
-            });
-          }
-
-          // Each sub-ticket gets its own CREATE, and each parent one PATCH of
-          // its assets.
-          for (const ticket of promoted) {
-            await attachMatchingAssets(tx, {
-              parentTicketId: ticket.id,
-              matchingIds: ticket.deviceGroups.map(
-                (group) => group.deviceGroupMatchingId,
+            return {
+              targeted: promoted.filter(
+                (t): t is typeof t & { targetIntegrationId: string } =>
+                  t.targetIntegrationId !== null,
               ),
-              origin,
-              actorId: ctx.auth.user.id,
+            };
+          },
+          { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
+        )
+        .catch((error) => {
+          // A missing department surfaces as a Prisma record-not-found, and a
+          // missing assignee as a foreign-key violation.
+          if (hasPrismaCode(error, "P2025") || hasPrismaCode(error, "P2003")) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "An assignee or department does not exist",
             });
           }
-
-          return {
-            targeted: promoted.filter(
-              (t): t is typeof t & { targetIntegrationId: string } =>
-                t.targetIntegrationId !== null,
-            ),
-          };
-        },
-        { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
-      );
+          throw error;
+        });
 
       const filings = await Promise.allSettled(
         targeted.map((ticket) => fileAcceptedTicket(ticket, ctx.auth.user.id)),

@@ -225,6 +225,11 @@ the edit is saved:
 Declare `pushedFields` together with `update`. `registry.test.ts` fails on one without the other,
 and on a field that is both pushed and locked.
 
+`update` returns the record as the platform has it after the edit. Core turns it into a
+`PulledWorkOrder` with `toCanonical` and records it as the integration's `SNAPSHOT`, so the next
+pull doesn't count the pushed values as a change on the platform. Declare `toCanonical` with
+`update`: `registry.test.ts` fails without it.
+
 
 ## Registering a new platform
 

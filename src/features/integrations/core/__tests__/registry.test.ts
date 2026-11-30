@@ -61,7 +61,8 @@ describe("registry", () => {
 
   // Core sends `update` only the fields in `pushedFields`, so an `update`
   // without them never runs. A field that is both pushed and locked can never
-  // be edited.
+  // be edited. Its response is recorded as a pull states it, with
+  // `toCanonical`.
   it.each(Object.keys(registry) as PlatformEnum[])(
     "%s declares which work order fields its update pushes",
     (platform) => {
@@ -69,6 +70,7 @@ describe("registry", () => {
       if (!workOrders) return;
       const pushed = workOrders.pushedFields ?? [];
       expect(pushed.length > 0).toBe(workOrders.update !== undefined);
+      if (workOrders.update) expect(workOrders.toCanonical).toBeDefined();
       expect(
         pushed.filter((field) => workOrders.lockedFields?.includes(field)),
       ).toEqual([]);

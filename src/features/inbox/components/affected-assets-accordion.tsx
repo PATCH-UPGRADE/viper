@@ -1,7 +1,12 @@
 "use client";
 
 import { Bot } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import {
+  LoadMoreButton,
+  TableErrorRow,
+  TableStatusRow,
+} from "@/components/paged-table";
 import {
   Accordion,
   AccordionContent,
@@ -9,7 +14,6 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Collapsible,
@@ -27,6 +31,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { getAssetDisplayName } from "@/features/assets/utils";
+import { usePagedRows } from "@/hooks/use-paged-rows";
 import {
   deviceGroupMatchingLabel,
   matchingVersionLabel,
@@ -124,8 +129,6 @@ export function MatchingAssetTable({
   variant?: AssetTableVariant;
 }) {
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<ResolvedDeviceGroupAsset[]>([]);
-  const appendedPages = useRef(new Set<number>());
 
   const matching = group.deviceGroupMatching;
   // TODO: confrim if there are unnecessary api calls where DGM with same manufacturer/product
@@ -156,19 +159,7 @@ export function MatchingAssetTable({
       page,
       pageSize: PAGE_SIZE,
     });
-
-  useEffect(() => {
-    if (!data) return;
-    if (data.page === 1) {
-      setRows(data.items);
-      appendedPages.current = new Set([1]);
-      return;
-    }
-    if (!appendedPages.current.has(data.page)) {
-      appendedPages.current.add(data.page);
-      setRows((prev) => [...prev, ...data.items]);
-    }
-  }, [data]);
+  const rows = usePagedRows(data);
 
   const isFull = variant === "full";
 
@@ -275,45 +266,24 @@ export function MatchingAssetTable({
             </TableRow>
           ))}
           {isLoading && rows.length === 0 && (
-            <TableRow>
-              <TableCell
-                colSpan={columnCount}
-                className="text-sm text-muted-foreground"
-              >
-                Loading assets…
-              </TableCell>
-            </TableRow>
+            <TableStatusRow colSpan={columnCount}>
+              Loading assets…
+            </TableStatusRow>
           )}
           {isError && rows.length === 0 && (
-            <TableRow>
-              <TableCell
-                colSpan={columnCount}
-                className="text-sm text-muted-foreground"
-              >
-                <span className="inline-flex items-center gap-2">
-                  Failed to load assets.
-                  <Button variant="outline" size="sm" onClick={() => refetch()}>
-                    Retry
-                  </Button>
-                </span>
-              </TableCell>
-            </TableRow>
+            <TableErrorRow colSpan={columnCount} onRetry={() => refetch()}>
+              Failed to load assets.
+            </TableErrorRow>
           )}
         </TableBody>
       </Table>
       {(data?.hasNextPage ?? false) && (
-        <div className="mt-3 flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={isFetching}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            {isFetching
-              ? "Loading…"
-              : `Load more (${rows.length} of ${group.assetCount})`}
-          </Button>
-        </div>
+        <LoadMoreButton
+          loaded={rows.length}
+          total={group.assetCount}
+          isFetching={isFetching}
+          onClick={() => setPage((p) => p + 1)}
+        />
       )}
     </>
   );

@@ -3,6 +3,8 @@
 import {
   BugIcon,
   FileText,
+  InboxIcon,
+  ListChecksIcon,
   MessageSquare,
   ServerIcon,
   Wrench,
@@ -16,8 +18,12 @@ import {
   SuggestedQuestionsProvider,
 } from "@/features/chat/context/suggested-questions-context";
 import type { UserRole } from "@/features/chat/utils";
+import { LinkedNotificationsTable } from "@/features/inbox/components/linked-notifications-table";
+import { useLinkedNotifications } from "@/features/inbox/hooks/use-notifications";
 import { DrawerIssuesList } from "@/features/issues/components/issue";
 import { RemediationCardList } from "@/features/remediations/components/remediations";
+import { LinkedWorkOrdersTable } from "@/features/tracking/components/linked-work-orders-table";
+import { useLinkedWorkOrders } from "@/features/tracking/hooks/use-tracking";
 import { relativeTime } from "@/lib/date-utils";
 import type { AssetWithIssueRelations } from "../../types";
 import {
@@ -25,6 +31,7 @@ import {
   getAssetTitle,
   securityRemediationsOf,
 } from "../../utils";
+import { TrackWorkOrdersSection } from "../asset-qr-pdf-link";
 import { assetStatusVariant, OverviewSection } from "./overview-section";
 
 interface AssetDashboardDrawerProps {
@@ -60,6 +67,15 @@ export function AssetDashboardDrawer({
   const { userRole } = useChatUI();
 
   const remediations = securityRemediationsOf(asset.issues);
+  // The tab badges read the first page's total. The tables share that page
+  // from the cache. One drawer serves every row, so a badge shows nothing
+  // while the hook still holds the previous record's page. A closed drawer
+  // stays mounted, so its badges stop fetching.
+  const entity = { assetId: asset.id };
+  const linkedNotifications = useLinkedNotifications(entity, 1, {
+    enabled: open,
+  });
+  const linkedWorkOrders = useLinkedWorkOrders(entity, 1, { enabled: open });
 
   const suggestedQuestions: Partial<Record<UserRole, SuggestedQuestion[]>> = {
     CISO: [
@@ -111,6 +127,37 @@ export function AssetDashboardDrawer({
       label: "Overview",
       icon: FileText,
       content: <OverviewSection asset={asset} />,
+    },
+    {
+      value: "inbox",
+      label: "Inbox",
+      icon: InboxIcon,
+      count: linkedNotifications.isPlaceholderData
+        ? undefined
+        : linkedNotifications.data?.totalCount,
+      content: (
+        <LinkedNotificationsTable
+          key={asset.id}
+          entity={entity}
+          emptyMessage="This asset isn't in any inbox items"
+        />
+      ),
+    },
+    {
+      value: "work-orders",
+      label: "Work Orders",
+      icon: ListChecksIcon,
+      count: linkedWorkOrders.isPlaceholderData
+        ? undefined
+        : linkedWorkOrders.data?.totalCount,
+      content: (
+        <LinkedWorkOrdersTable
+          key={asset.id}
+          entity={entity}
+          emptyMessage="This asset isn't in any work orders"
+          footer={<TrackWorkOrdersSection assetId={asset.id} />}
+        />
+      ),
     },
     {
       value: "vulnerabilities",

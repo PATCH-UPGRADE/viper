@@ -626,14 +626,9 @@ export async function findVersionIdentity(
   };
 }
 
-/**
- * Find the ids of DeviceGroupMatchings that apply to the given device
- * (same manufacturer/product, with version exact/range, or manufacturer/product fallback
- * for an unknown-version device). Used to list a device's artifacts and to
- * identify which of an artifact's matchings represent the device itself.
- */
-export async function findMatchingIdsForDevice(
+async function matchingIdsForDevice(
   device: DeviceIdentity,
+  applies: (matching: MatchingLike, device: DeviceIdentity) => boolean,
 ): Promise<string[]> {
   if (!device.manufacturerId) return [];
   const candidates = await prisma.deviceGroupMatching.findMany({
@@ -644,8 +639,31 @@ export async function findMatchingIdsForDevice(
     select: matchingIdentitySelect,
   });
   return candidates
-    .filter((matching) => identityAppliesToDevice(matching, device))
+    .filter((matching) => applies(matching, device))
     .map((matching) => matching.id);
+}
+
+/**
+ * Find the ids of DeviceGroupMatchings that apply to the given device
+ * (same manufacturer/product, with version exact/range, or manufacturer/product fallback
+ * for an unknown-version device). Used to list a device's artifacts and to
+ * identify which of an artifact's matchings represent the device itself.
+ */
+export function findMatchingIdsForDevice(
+  device: DeviceIdentity,
+): Promise<string[]> {
+  return matchingIdsForDevice(device, identityAppliesToDevice);
+}
+
+/**
+ * The ids of the matchings that apply to a device by `matchingAppliesToDevice`,
+ * the rule that decides which issues affect an asset: an unknown-version device
+ * does not match a version-constrained rule.
+ */
+export function findStrictMatchingIdsForDevice(
+  device: DeviceIdentity,
+): Promise<string[]> {
+  return matchingIdsForDevice(device, matchingAppliesToDevice);
 }
 
 /**

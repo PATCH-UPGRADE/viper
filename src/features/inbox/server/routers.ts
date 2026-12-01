@@ -26,9 +26,11 @@ import {
 import {
   assetWhereForMatchings,
   buildUpdatedAtFilter,
+  findStrictMatchingIdsForDevice,
   resolvedAssetCount,
 } from "@/lib/router-utils";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { requireExistence } from "@/trpc/middleware";
 import {
   deviceGroupMappingInclude,
   fieldCorrectionInclude,
@@ -48,6 +50,8 @@ import {
 import {
   linked,
   linkedMatchingIdentitySelect,
+  notificationWhereForAsset,
+  notificationWhereForVulnerability,
   rejectLinkedMapping,
   stripMappings,
 } from "./source-links";
@@ -244,6 +248,37 @@ async function buildMatchingContexts(
   return contexts;
 }
 
+/**
+ * The `where` clauses that keep the notifications linked to one asset or one
+ * vulnerability, after rejections. The asset filter needs the asset's identity
+ * to resolve the matchings that apply to it.
+ */
+async function linkedEntityFilters(input: {
+  assetId?: string;
+  vulnerabilityId?: string;
+}): Promise<Prisma.NotificationWhereInput[]> {
+  const filters: Prisma.NotificationWhereInput[] = [];
+  if (input.vulnerabilityId) {
+    filters.push(notificationWhereForVulnerability(input.vulnerabilityId));
+  }
+  if (input.assetId) {
+    const asset = requireExistence(
+      await prisma.asset.findUnique({
+        where: { id: input.assetId },
+        select: deviceIdentitySelect,
+      }),
+      "Asset",
+    );
+    filters.push(
+      notificationWhereForAsset(
+        asset.id,
+        await findStrictMatchingIdsForDevice(asset),
+      ),
+    );
+  }
+  return filters;
+}
+
 export const notificationsRouter = createTRPCRouter({
   getMany: protectedProcedure
     .input(
@@ -251,17 +286,23 @@ export const notificationsRouter = createTRPCRouter({
         sort: z.string().default("").describe(NOTIFICATION_SORT_DESCRIPTION),
         priority: z.array(z.nativeEnum(Priority)).default([]),
         type: z.array(z.nativeEnum(NotificationType)).default([]),
+        assetId: z.string().optional(),
+        vulnerabilityId: z.string().optional(),
+        // The asset count of a matching costs one query per matching. A list
+        // that does not show the Assets column turns it off.
+        withAssetCounts: z.boolean().default(true),
       }),
     )
     .query(async ({ input, ctx }) => {
-      const { search, sort, priority, type } = input;
+      const { search, sort, priority, type, withAssetCounts } = input;
 
-      const where = {
+      const where: Prisma.NotificationWhereInput = {
         AND: [
           createSearchFilter(search),
           priority.length > 0 ? { priority: { in: priority } } : {},
           type.length > 0 ? { type: { in: type } } : {},
           buildUpdatedAtFilter(input),
+          ...(await linkedEntityFilters(input)),
         ],
       };
 
@@ -300,7 +341,9 @@ export const notificationsRouter = createTRPCRouter({
           deviceGroupsMatchings: await Promise.all(
             linked(n.sourceLinks, "deviceGroupMatchings").map(async (m) => ({
               ...m,
-              assetCount: await resolvedAssetCount(m.deviceGroupMatching),
+              assetCount: withAssetCounts
+                ? await resolvedAssetCount(m.deviceGroupMatching)
+                : null,
             })),
           ),
         })),

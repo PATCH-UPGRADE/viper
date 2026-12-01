@@ -1249,6 +1249,67 @@ describe("trackingRouter.getManyByAssetId", () => {
   });
 });
 
+describe("trackingRouter.getManyLinked", () => {
+  const ticket = {
+    id: "t1",
+    summary: "Ticket",
+    body: null,
+    status: "DONE",
+    category: "OTHER",
+    scheduledAt: null,
+    departments: [],
+    _count: { comments: 2 },
+  };
+
+  it("pages the per-asset sub-tickets of an asset, finished work last", async () => {
+    const caller = setup();
+    mockPrisma.workOrderTicket.count.mockResolvedValue(1);
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([ticket]);
+
+    const result = await caller.getManyLinked({ assetId: "a1", pageSize: 10 });
+
+    expect(result.totalCount).toBe(1);
+    expect(result.items).toEqual([
+      expect.objectContaining({ id: "t1", commentCount: 2 }),
+    ]);
+    expect(result.items[0]).not.toHaveProperty("_count");
+    const args = mockPrisma.workOrderTicket.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ isDraft: false, ticket: { assetId: "a1" } });
+    expect(args.orderBy).toEqual([
+      { status: "asc" },
+      { updatedAt: "desc" },
+      { id: "desc" },
+    ]);
+  });
+
+  it("lists the top-level tickets that name a vulnerability or one of its issues", async () => {
+    const caller = setup();
+    mockPrisma.workOrderTicket.count.mockResolvedValue(0);
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([]);
+
+    await caller.getManyLinked({ vulnerabilityId: "v1" });
+
+    expect(mockPrisma.workOrderTicket.findMany.mock.calls[0][0].where).toEqual({
+      isDraft: false,
+      ticket: null,
+      OR: [
+        { vulnerabilities: { some: { id: "v1" } } },
+        { issues: { some: { vulnerabilityId: "v1" } } },
+      ],
+    });
+  });
+
+  it("requires exactly one of assetId and vulnerabilityId", async () => {
+    const caller = setup();
+
+    await expect(caller.getManyLinked({})).rejects.toThrow(/exactly one/i);
+    await expect(
+      caller.getManyLinked({ assetId: "a1", vulnerabilityId: "v1" }),
+    ).rejects.toThrow(/exactly one/i);
+    expect(mockPrisma.workOrderTicket.findMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("trackingRouter.getOtherAssetWorkOrders", () => {
   const otherTicket = (
     id: string,

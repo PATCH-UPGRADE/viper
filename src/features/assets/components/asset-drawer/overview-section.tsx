@@ -20,7 +20,6 @@ import {
   UNKNOWN_DEVICE_TYPE_STRING,
   VERSION_STATUS_LABELS,
 } from "../../utils";
-import { AssetQrPdfLink } from "../asset-qr-pdf-link";
 import { AssetUtilizationHeatMapGridVertical } from "../asset-utilization-grid";
 import { NetworkFlowSection } from "./network-flow-section";
 
@@ -124,10 +123,6 @@ export function OverviewSection({ asset }: { asset: AssetWithIssueRelations }) {
       </DrawerSection>
 
       <NetworkFlowSection assetId={asset.id} />
-
-      <DrawerSection title="Links">
-        <AssetQrPdfLink assetId={asset.id} />
-      </DrawerSection>
 
       <DrawerSection title="Metadata">
         <DrawerFieldGrid className="sm:grid-cols-1 lg:grid-cols-1">

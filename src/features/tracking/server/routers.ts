@@ -340,6 +340,41 @@ const RESCHEDULE_STATUS = {
   cancel: "CANCELLED",
 } as const;
 
+const linkedWorkOrderSelect = {
+  id: true,
+  summary: true,
+  body: true,
+  status: true,
+  category: true,
+  scheduledAt: true,
+  departments: {
+    select: { id: true, name: true, color: true },
+    orderBy: { name: "asc" },
+  },
+  _count: { select: { comments: true } },
+} satisfies Prisma.WorkOrderTicketSelect;
+
+type LinkedWorkOrder = Prisma.WorkOrderTicketGetPayload<{
+  select: typeof linkedWorkOrderSelect;
+}>;
+
+const withCommentCount = <T extends { _count: { comments: number } }>({
+  _count,
+  ...ticket
+}: T) => ({ ...ticket, commentCount: _count.comments });
+
+const linkedWorkOrdersInputSchema = paginationInputSchema
+  .extend({
+    assetId: z.string().optional(),
+    vulnerabilityId: z.string().optional(),
+  })
+  .refine(
+    (input) => Boolean(input.assetId) !== Boolean(input.vulnerabilityId),
+    {
+      message: "Pass exactly one of assetId and vulnerabilityId",
+    },
+  );
+
 export const trackingRouter = createTRPCRouter({
   getMany: protectedProcedure
     .input(paginationInputSchema)
@@ -447,26 +482,45 @@ export const trackingRouter = createTRPCRouter({
           status: { not: TicketStatus.DONE },
           ticket: { assetId: input.assetId },
         },
-        select: {
-          id: true,
-          summary: true,
-          body: true,
-          status: true,
-          category: true,
-          scheduledAt: true,
-          departments: {
-            select: { id: true, name: true, color: true },
-            orderBy: { name: "asc" },
-          },
-          _count: { select: { comments: true } },
-        },
+        select: linkedWorkOrderSelect,
         orderBy: { updatedAt: "desc" },
       });
 
-      return tickets.map(({ _count, ...ticket }) => ({
-        ...ticket,
-        commentCount: _count.comments,
-      }));
+      return tickets.map(withCommentCount);
+    }),
+
+  // One page of the work orders that the asset and vulnerability drawers list.
+  // An asset lists its per-asset sub-tickets, so each row carries the status
+  // of the work on that asset. A vulnerability lists every other ticket that
+  // names it, directly or through one of its issues, a child ticket included.
+  getManyLinked: protectedProcedure
+    .input(linkedWorkOrdersInputSchema)
+    .query(async ({ input }) => {
+      const where: Prisma.WorkOrderTicketWhereInput = {
+        isDraft: false,
+        ...(input.assetId
+          ? { ticket: { assetId: input.assetId } }
+          : {
+              ticket: null,
+              OR: [
+                { vulnerabilities: { some: { id: input.vulnerabilityId } } },
+                {
+                  issues: { some: { vulnerabilityId: input.vulnerabilityId } },
+                },
+              ],
+            }),
+      };
+      const result = await fetchPaginated(prisma.workOrderTicket, input, {
+        where,
+        select: linkedWorkOrderSelect,
+        // TicketStatus declares DONE last, so ascending status lists finished
+        // work after open work. The id breaks ties, so a page boundary
+        // falls in the same place on every read.
+        orderBy: [{ status: "asc" }, { updatedAt: "desc" }, { id: "desc" }],
+      });
+      // fetchPaginated types its rows as any. The select decides the row.
+      const items: LinkedWorkOrder[] = result.items;
+      return { ...result, items: items.map(withCommentCount) };
     }),
 
   getOtherAssetWorkOrders: protectedProcedure

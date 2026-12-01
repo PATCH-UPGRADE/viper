@@ -10,6 +10,7 @@ import {
   FieldChange,
   type FieldRenderers,
   FieldValueChange,
+  plainFieldRenderer,
   priorityFieldRenderer,
 } from "@/components/field-change";
 import type { NotificationType } from "@/generated/prisma";
@@ -28,6 +29,7 @@ const notificationFieldRenderers: FieldRenderers = {
       <NotificationTypeBadge type={value as NotificationType} />
     ),
   },
+  summary: plainFieldRenderer("Summary"),
 };
 
 const rowBody = (row: NotificationActivityRow) => {

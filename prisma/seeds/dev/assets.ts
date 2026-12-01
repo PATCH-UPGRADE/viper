@@ -5,6 +5,7 @@ import {
   createWithObservation,
   updateIgnoredFields,
 } from "@/lib/provenance/write";
+import { historyCreatedAt } from "./asset-history";
 import { deviceForSampleCpe } from "./device-groups";
 
 // Used to simulate imaging device utilization throughout the week
@@ -470,11 +471,17 @@ export async function seedAssets(userId: string) {
       continue;
     }
     const fields = { ...rest, status: status as AssetStatus, ...device };
+    // An asset with a demo history is created before it.
+    const createdAt = historyCreatedAt(id);
     await prisma.$transaction((tx) =>
       createWithObservation(
         tx,
-        { entityType: "ASSET", fields, origin },
-        (raw) => raw.asset.create({ data: { id, ...fields } }),
+        {
+          entityType: "ASSET",
+          fields,
+          origin: createdAt ? { ...origin, observedAt: createdAt } : origin,
+        },
+        (raw) => raw.asset.create({ data: { id, createdAt, ...fields } }),
       ),
     );
   }

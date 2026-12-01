@@ -190,6 +190,7 @@ export async function pushEditToPlatforms(
       observedAt,
     },
     item,
+    fields: Object.keys(pushed) as EditableWorkOrderField[],
   };
 }
 
@@ -197,6 +198,8 @@ export async function pushEditToPlatforms(
 export interface PushedEdit {
   origin: IntegrationOrigin;
   item: PulledWorkOrder;
+  /** The fields that the edit sent to the platform. */
+  fields: EditableWorkOrderField[];
 }
 
 /**
@@ -207,18 +210,40 @@ export interface PushedEdit {
  * Call it after the person's PATCH, in the same transaction. The PATCH has
  * already applied the edited values, so only what else the platform changed
  * gets a FieldChange, credited to the platform.
+ *
+ * A SNAPSHOT applies only what changed since the platform's last one. A
+ * platform can answer with a value it had before, for a field that it didn't
+ * take or changed back, and the SNAPSHOT wouldn't apply it. So the platform's
+ * value of each field the edit sent is also applied with a PATCH, which is
+ * compared to the ticket, and writes nothing when the platform took the edit.
  */
 export async function recordPushedEdit(
   tx: TransactionClient,
   ticketId: string,
-  { origin, item }: PushedEdit,
+  { origin, item, fields }: PushedEdit,
 ): Promise<void> {
+  const stated = pulledWorkOrderFields(item);
   await applyObservation(tx, {
     entityType: "WORK_ORDER",
     entityId: ticketId,
     kind: "SNAPSHOT",
     origin,
-    fields: pulledWorkOrderFields(item),
+    fields: stated,
     raw: item.raw,
+  });
+
+  const kept = Object.fromEntries(
+    fields.flatMap((field) => {
+      const name = field === "description" ? "body" : field;
+      const value = stated[name as keyof typeof stated];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  ) as Partial<typeof stated>;
+  await applyObservation(tx, {
+    entityType: "WORK_ORDER",
+    entityId: ticketId,
+    kind: "PATCH",
+    origin,
+    fields: kept,
   });
 }

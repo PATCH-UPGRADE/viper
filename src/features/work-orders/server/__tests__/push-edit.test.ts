@@ -140,6 +140,7 @@ describe("pushEditToPlatforms", () => {
         observedAt: expect.any(Date),
       },
       item: { canonical: {} },
+      fields: ["summary"],
     });
   });
 

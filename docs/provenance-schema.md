@@ -223,6 +223,12 @@ platform's own change.
 * **It is written after the person's `PATCH`, in the same transaction** (`recordPushedEdit`). The `PATCH` has already
   applied the edited values, so the `SNAPSHOT` writes a `FieldChange` only for what else the platform changed, credited
   to it.
+* **The platform's value of each pushed field is applied too,** with a `PATCH` from the integration after the
+  `SNAPSHOT`. A `SNAPSHOT` applies only what changed since the platform's last one, so a field the platform didn't take,
+  or changed back, would keep the person's value in VIPER and the old one on the platform. A `PATCH` is compared to the
+  ticket, so it writes nothing when the platform took the edit, and otherwise one `FieldChange` per field, credited to
+  the platform. It holds only the pushed fields, so a `SNAPSHOT` still doesn't overwrite a person's correction to a
+  field the platform keeps stating.
 * **Its `observedAt` is the time of the response.**
 
 Accepted changes:
@@ -233,7 +239,8 @@ Accepted changes:
   values back, credited to the integration. The push changed the record on the platform, so the next pull reads it
   again and corrects it. Skipping a `SNAPSHOT` with an older `observedAt` than the source's newest one would close
   this, and isn't done.
-* ServiceNow keeps times to the second. An edit with a finer time gets a `FieldChange` from ServiceNow that rounds it.
+* ServiceNow keeps times to the second. An edit with a finer time gets a `FieldChange` from ServiceNow that rounds it,
+  from the `PATCH` above.
 
 ### who can edit
 

@@ -299,6 +299,7 @@ async function main() {
         observedAt: new Date(),
       },
       item: toCanonical(response),
+      fields: ["summary"],
     });
   });
   const pushed = await observationsOf(synced);
@@ -324,6 +325,47 @@ async function main() {
     "pull after push: no new observation",
     (await kindsOf(synced)) === "CREATE,PATCH,SNAPSHOT",
     await kindsOf(synced),
+  );
+
+  // ServiceNow answers with the summary it had, as for a field it didn't take.
+  await prisma.$transaction(async (tx) => {
+    await applyObservation(tx, {
+      entityType: "WORK_ORDER",
+      entityId: synced,
+      kind: "PATCH",
+      origin: { source: "MANUAL", actorUserId: user.id },
+      fields: { summary: `${TAG} change, not taken` },
+    });
+    await recordPushedEdit(tx, synced, {
+      origin: {
+        source: "INTEGRATION",
+        integrationId: integration.id,
+        integrationName: integration.name,
+        observedAt: new Date(),
+      },
+      item: toCanonical(response),
+      fields: ["summary"],
+    });
+  });
+  const notTaken = await observationsOf(synced);
+  const fix = notTaken.at(-1);
+  check(
+    "edit not taken: the ticket gets the platform's summary back",
+    (await ticket(synced))?.summary === response.short_description,
+    await ticket(synced),
+  );
+  check(
+    "edit not taken: one PATCH from the integration, for the summary",
+    notTaken.map((o) => o.kind).join() ===
+      "CREATE,PATCH,SNAPSHOT,PATCH,PATCH" &&
+      fix?.source === "INTEGRATION" &&
+      fix.fieldChanges.map((c) => c.field).join() === "summary",
+    notTaken.map((o) => [o.kind, o.source]),
+  );
+  await pull(response);
+  check(
+    "edit not taken: the next pull writes nothing",
+    notTaken.length === (await observationsOf(synced)).length,
   );
 }
 

@@ -24,6 +24,8 @@ import type {
 } from "../../provenance";
 import type { AssetDashboardRow } from "../../types";
 import {
+  ASSET_FIELD_LABELS,
+  type AssetLabeledField,
   getAssetDeviceTypeLabel,
   UNKNOWN_DEVICE_TYPE_STRING,
   VERSION_STATUS_LABELS,
@@ -90,12 +92,11 @@ export function OverviewSection({
    */
   const tracked = (
     field: TrackedAssetField,
-    label: string,
     value: ReactNode,
     fallback?: string,
   ) => (
     <DrawerField
-      label={label}
+      label={ASSET_FIELD_LABELS[field]}
       footer={
         showSources &&
         provenance && (
@@ -111,22 +112,18 @@ export function OverviewSection({
   );
 
   /** A field that is `ignored`, so it has no history to show. */
-  const untracked = (label: string, value: ReactNode) => (
-    <DrawerField label={label}>{value}</DrawerField>
+  const untracked = (field: AssetLabeledField, value: ReactNode) => (
+    <DrawerField label={ASSET_FIELD_LABELS[field]}>{value}</DrawerField>
   );
 
   return (
     <DrawerSections>
       <DrawerSection title="Device Information" action={<ShowSourcesToggle />}>
         <DrawerFieldGrid>
-          {tracked(
-            "manufacturerId",
-            "Manufacturer",
-            asset.manufacturer?.canonicalDisplayName,
-          )}
-          {tracked("productId", "Product", asset.product?.canonicalDisplayName)}
+          {tracked("manufacturerId", asset.manufacturer?.canonicalDisplayName)}
+          {tracked("productId", asset.product?.canonicalDisplayName)}
           <DrawerField
-            label="Device Type"
+            label={ASSET_FIELD_LABELS.deviceType}
             footer={
               showSources &&
               provenance && (
@@ -136,41 +133,35 @@ export function OverviewSection({
           >
             {getAssetDeviceTypeLabel(asset) ?? UNKNOWN_DEVICE_TYPE_STRING}
           </DrawerField>
-          {tracked("versionId", "Version", asset.version?.canonicalDisplayName)}
+          {tracked("versionId", asset.version?.canonicalDisplayName)}
           {tracked(
             "versionStatus",
-            "Version Status",
             VERSION_STATUS_LABELS[asset.versionStatus],
             "Column default",
           )}
-          {untracked("Role", asset.role)}
-          {tracked("serialNumber", "Serial Number", asset.serialNumber)}
+          {untracked("role", asset.role)}
+          {tracked("serialNumber", asset.serialNumber)}
           {untracked(
-            "Status",
+            "status",
             asset.status && (
               <Badge variant={assetStatusVariant(asset.status)}>
                 {asset.status}
               </Badge>
             ),
           )}
-          {tracked("location", "Location", parseLocation(asset.location))}
+          {tracked("location", parseLocation(asset.location))}
         </DrawerFieldGrid>
       </DrawerSection>
 
       <DrawerSection title="Network Information">
         <DrawerFieldGrid>
-          {tracked("hostname", "Hostname", asset.hostname)}
-          {tracked(
-            "ip",
-            "IP Address",
-            asset.ip && <CopyCode>{asset.ip}</CopyCode>,
-          )}
+          {tracked("hostname", asset.hostname)}
+          {tracked("ip", asset.ip && <CopyCode>{asset.ip}</CopyCode>)}
           {tracked(
             "macAddress",
-            "MAC Address",
             asset.macAddress && <CopyCode>{asset.macAddress}</CopyCode>,
           )}
-          {untracked("Network Segment", asset.networkSegment)}
+          {untracked("networkSegment", asset.networkSegment)}
         </DrawerFieldGrid>
       </DrawerSection>
 

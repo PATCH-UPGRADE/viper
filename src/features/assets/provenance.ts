@@ -27,7 +27,11 @@ import {
 } from "@/lib/provenance/display";
 import type { HistoryItem, ObservationItem } from "@/lib/provenance/read";
 import type { EntitySource } from "@/lib/provenance/types";
-import { VERSION_STATUS_LABELS } from "./utils";
+import {
+  ASSET_FIELD_LABELS,
+  type AssetLabeledField,
+  VERSION_STATUS_LABELS,
+} from "./utils";
 
 type Json = Prisma.JsonValue;
 
@@ -52,26 +56,32 @@ export type TrackedAssetField = TrackedAssetColumn;
 // listed here too, and rejects a field that isn't marked.
 
 /**
- * A label for each tracked field of an asset, in the order the drawer shows
- * them. Role, status and network segment are `ignored`, so no source's
- * statement of them is kept.
+ * The tracked fields of an asset. Role, status and network segment are
+ * `ignored`, so no source's statement of them is kept.
  */
-const TRACKED_ASSET_LABELS = {
-  manufacturerId: "Manufacturer",
-  productId: "Product",
-  versionId: "Version",
-  versionStatus: "Version Status",
-  serialNumber: "Serial Number",
-  location: "Location",
-  hostname: "Hostname",
-  ip: "IP Address",
-  macAddress: "MAC Address",
-} as const satisfies Record<TrackedAssetColumn, string>;
+const TRACKED: ReadonlySet<string> = new Set(
+  Object.keys({
+    manufacturerId: true,
+    productId: true,
+    versionId: true,
+    versionStatus: true,
+    serialNumber: true,
+    location: true,
+    hostname: true,
+    ip: true,
+    macAddress: true,
+  } satisfies Record<TrackedAssetColumn, true>),
+);
 
-/** The tracked fields of an asset, in the order the drawer shows them. */
+const isTracked = (field: AssetLabeledField): field is TrackedAssetField =>
+  TRACKED.has(field);
+
+/** The tracked fields of an asset, labeled, in the order the drawer shows them. */
 export const TRACKED_ASSET_FIELDS = (
-  Object.keys(TRACKED_ASSET_LABELS) as TrackedAssetField[]
-).map((field) => ({ field, label: TRACKED_ASSET_LABELS[field] }));
+  Object.keys(ASSET_FIELD_LABELS) as AssetLabeledField[]
+)
+  .filter(isTracked)
+  .map((field) => ({ field, label: ASSET_FIELD_LABELS[field] }));
 
 const FOREIGN_KEYS: ReadonlySet<string> = new Set(
   Object.keys({
@@ -581,7 +591,7 @@ export function fieldsBySource({
       }
       rows.push({
         field: "deviceType",
-        label: "Device Type",
+        label: ASSET_FIELD_LABELS.deviceType,
         currentText: deviceType,
         setter: null,
         isDefault: false,

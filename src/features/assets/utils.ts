@@ -175,6 +175,28 @@ export function getAssetSourceBlocks(asset: AssetSourcesSource): SourceBlock[] {
 export const getAssetSources = (asset: AssetSourcesSource): string[] =>
   getAssetSourceBlocks(asset).map((block) => block.name);
 
+/**
+ * How each field of an asset is labeled, in the order the drawer shows them.
+ * The device type is the product's, and not a field of the asset itself.
+ */
+export const ASSET_FIELD_LABELS = {
+  manufacturerId: "Manufacturer",
+  productId: "Product",
+  deviceType: "Device Type",
+  versionId: "Version",
+  versionStatus: "Version Status",
+  role: "Role",
+  serialNumber: "Serial Number",
+  status: "Status",
+  location: "Location",
+  hostname: "Hostname",
+  ip: "IP Address",
+  macAddress: "MAC Address",
+  networkSegment: "Network Segment",
+} as const;
+
+export type AssetLabeledField = keyof typeof ASSET_FIELD_LABELS;
+
 export const VERSION_STATUS_LABELS: Record<VersionStatus, string> = {
   UNKNOWN: "Unknown",
   NOT_APPLICABLE: "Not applicable",

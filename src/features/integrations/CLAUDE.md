@@ -230,6 +230,46 @@ and on a field that is both pushed and locked.
 pull doesn't count the pushed values as a change on the platform. Declare `toCanonical` with
 `update`: `registry.test.ts` fails without it.
 
+## Writing what a sync returns: provenance
+
+`Asset`, `WorkOrderTicket` and `Notification` are tracked: every write records what its source
+said (`Observation`) and which fields changed (`FieldChange`). `docs/provenance-schema.md` has the
+full design. **A platform never writes a tracked row itself.** The client from `@/lib/db` has no
+write methods for them, and Biome blocks importing `@/lib/db-raw` outside the provenance module.
+
+- **Assets: `processIntegrationSync` with `entityType: "ASSET"`.** It writes through the
+  provenance functions. Untracked models, like remediations, still pass their `model` and
+  `mappingModel` delegates.
+- **Work orders: `ingestPulledWorkOrders` and `deletePulledWorkOrders`**
+  (`core/sync/work-order-sources.ts`), never `processIntegrationSync` directly. Each delete writes
+  a `TOMBSTONE`.
+- **Notifications: no sync writes them.** The inbox pipeline does, from the `SourceRecord`.
+
+A tracked `transformInputItem` returns a `TrackedWrite`:
+
+- `create`: the fields of a new row, or `null` if this source may not create one.
+- `update.fields`: everything the item states, even what may not be applied. The observation keeps
+  it all.
+- `update.apply`: the fields and field groups that may be applied, if not all of them. Fleet
+  applies only `serialNumber` and `location` to an asset it didn't create.
+- `raw`: the exact payload, only for a work order.
+
+Pass `{ integrationId: ctx.integrationId, observedAt: ctx.observedAt }` as the `SyncRun`. Every
+write of one attempt shares that `observedAt`. Only a CSV import sets `actorUserId` (the uploader)
+and `integrationName`.
+
+Each item is the integration's `SNAPSHOT`, compared to what the same integration said last. A
+value it keeps sending doesn't overwrite a user's newer edit. A missing key means the item said
+nothing about that field, and `null` means the field is empty. So send the same fields on every
+sync, or a field you send again overwrites an edit once.
+
+Integrations have no user. A row that an integration creates has a null owner (`userId`,
+`creatorId`). To learn who created or wrote an entity, read its observations (`attachSources`,
+or the `CREATE`, as `fleetCreatedEquipmentKeys` does), never an owner column.
+
+Values that an LLM extracts from a source record are a `PATCH` with `sourceRecordOrigin`, never a
+`SNAPSHOT`. A `SNAPSHOT` would become the integration's newest one, and its next sync would
+overwrite user edits.
 
 ## Registering a new platform
 

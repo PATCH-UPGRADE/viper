@@ -838,13 +838,13 @@ the code.
 
 ### API and docs
 
-- [ ] `/api/v1` breaking changes to list in the PR: `user` and `userId` removed from assets; nullable `user`
+- [x] Not needed: `/api/v1` breaking changes to list in the PR: `user` and `userId` removed from assets; nullable `user`
       on remediations and device artifacts; nullable `creator` and `creatorId` on work orders; `integrationUser` on the
       `user` of ticket activities; `activities` on tickets, replaced by `history` and `rescheduleRequests` (PR 12);
       `source` on the work order `integrationUpload` input; a
       missing `device` on the asset `integrationUpload` input no longer clears an existing asset's device, and a missing
       `scheduledAt` on the work order one no longer clears the ticket's
-- [ ] Update `CLAUDE.md` (key models, background jobs, how to write tracked models, and no nested writes to them), `src/features/integrations/CLAUDE.md`, and the shadow user comments in `vulnerability-schema.md`
+- [x] Update `CLAUDE.md` (key models, background jobs, how to write tracked models, and no nested writes to them), `src/features/integrations/CLAUDE.md`, and the shadow user comments in `vulnerability-schema.md`
 
 ## Out of scope
 

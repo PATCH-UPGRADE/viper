@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { HistoryItem } from "@/lib/provenance/read";
+import { plural } from "@/lib/utils";
 import {
   type ActivityEntry,
   type AssetSourceView,
@@ -83,8 +84,8 @@ function WriteBody({
       {item.kind === "CREATE" && !fieldFiltered ? (
         <details>
           <summary className="cursor-pointer text-foreground">
-            Created this asset with {changes.length} field
-            {changes.length === 1 ? "" : "s"}
+            Created this asset with {changes.length}{" "}
+            {plural("field", changes.length)}
           </summary>
           <div className="mt-1.5 pl-0.5">
             <Changes changes={changes} />
@@ -180,7 +181,7 @@ export function AssetActivitySection({
   return (
     <CollapsibleSectionCard
       title="Activity"
-      meta={entries ? `${count} event${count === 1 ? "" : "s"}` : undefined}
+      meta={entries ? `${count} ${plural("event", count)}` : undefined}
       open={open}
       onOpenChange={setOpen}
       action={open && filters}

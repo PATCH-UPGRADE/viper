@@ -1,6 +1,7 @@
 // How provenance is named and read for display. Safe to import from client
 // components and from the server: no database access, no `server-only`.
 
+import { CSV_UPLOAD_DISPLAY_NAME } from "@/features/integrations/platforms/csv-upload/contract";
 import type { PlatformEnum, ProvenanceSource } from "@/generated/prisma";
 import type { EntitySource } from "./types";
 
@@ -47,6 +48,44 @@ export const SOURCE_ORDER: readonly ProvenanceSource[] = [
 /** The name of the person behind a MANUAL or API_CLIENT write. */
 export const personName = (actor: { name: string } | null): string =>
   actor?.name ?? DELETED_USER_NAME;
+
+/** How a source is labeled: its name, and what kind of source it is. */
+export interface SourceLabel {
+  /** "teamplay Fleet", "Ada Lovelace", "VIPER Automation". */
+  name: string;
+  /** "Integration", "API key", or "Integration (removed)" once it's deleted. */
+  type: string;
+}
+
+/**
+ * A source's name and type, the same on every view that lists sources: the
+ * dashboard's Sources column, the drawer's source list and columns, and the
+ * line under a field that says who set it. Every spreadsheet upload is named
+ * as one source, as `sourceKey` counts them.
+ *
+ * The activity timeline names who made a write with `actorFromObservation`
+ * instead, which shows VIPER's own writes as its AI agent.
+ */
+export function sourceLabel(source: EntitySource): SourceLabel {
+  const type = SOURCE_TYPE_LABELS[source.source];
+  switch (source.source) {
+    case "INTEGRATION":
+      return {
+        name:
+          source.platform === "CSV_UPLOAD"
+            ? CSV_UPLOAD_DISPLAY_NAME
+            : source.name,
+        type: source.integrationId ? type : `${type} (removed)`,
+      };
+    case "MANUAL":
+    case "API_CLIENT":
+      return { name: personName(source.actor), type };
+    case "AUTOMATION":
+      return { name: "VIPER Automation", type };
+    case "EMAIL":
+      return { name: "VIPER Inbox", type };
+  }
+}
 
 /** What `sourceKey` reads to tell one source of an entity from another. */
 export interface SourceIdentity {

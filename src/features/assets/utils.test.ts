@@ -155,7 +155,7 @@ describe("getAssetSourceBlocks", () => {
       ["Grace", "person", "User"],
       ["Blueflow Service", "person", "API key"],
       ["VIPER Automation", "automation", "Automation"],
-      ["Email", "integration", "Email"],
+      ["VIPER Inbox", "integration", "Email"],
     ]);
   });
 
@@ -210,7 +210,7 @@ describe("getAssetSources", () => {
         sources: [{ source: "EMAIL" }, { source: "AUTOMATION" }],
         externalMappings: [],
       }),
-    ).toEqual(["VIPER Automation", "Email"]);
+    ).toEqual(["VIPER Automation", "VIPER Inbox"]);
   });
 });
 

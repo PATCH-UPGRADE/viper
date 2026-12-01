@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { assetEntity } from "@/lib/provenance/asset";
 import type { HistoryItem, ObservationItem } from "@/lib/provenance/read";
 import {
   type AssetGolden,
@@ -12,11 +11,7 @@ import {
   fieldsBySource,
   rowDiffers,
   sameAssetValue,
-  sourceDescription,
   sourceSays,
-  sourceStatusText,
-  TRACKED_ASSET_FIELDS,
-  writerLabel,
 } from "../provenance";
 
 const day = (n: number) => new Date(Date.UTC(2026, 10, n));
@@ -101,19 +96,6 @@ const fleetMapping: AssetSourceMapping = {
   integration: { id: "fleet", name: "teamplay Fleet", platform: "FLEET" },
 };
 
-describe("TRACKED_ASSET_FIELDS", () => {
-  // The drawer can't import the server-only entity map, so it lists the
-  // fields again. A field marked tracked there must show up here.
-  it("lists every tracked field of the asset entity", () => {
-    const tracked = Object.entries(assetEntity.fields)
-      .filter(([, mark]) => mark === "tracked")
-      .map(([field]) => field);
-    expect(TRACKED_ASSET_FIELDS.map(({ field }) => field).sort()).toEqual(
-      tracked.sort(),
-    );
-  });
-});
-
 describe("sameAssetValue", () => {
   it("compares a foreign key by its id only, so a rename changes nothing", () => {
     expect(sameAssetValue("productId", ct, ctRenamed)).toBe(true);
@@ -121,8 +103,9 @@ describe("sameAssetValue", () => {
     expect(sameAssetValue("productId", null, undefined)).toBe(true);
   });
 
-  it("treats an empty string as null, and ignores key order in JSON", () => {
+  it("treats an empty string as null where it is stored as null, and ignores key order in JSON", () => {
     expect(sameAssetValue("hostname", "", null)).toBe(true);
+    expect(sameAssetValue("location", "", null)).toBe(false);
     expect(
       sameAssetValue(
         "location",
@@ -306,7 +289,7 @@ describe("assetSources with spreadsheet uploads", () => {
   });
 });
 
-describe("sourceDescription", () => {
+describe("assetSources labels", () => {
   it("gives each person and each API key a source of their own", () => {
     const grace = { id: "u2", name: "Grace Hopper", image: null };
     const blueflow = { id: "k1", name: "Blueflow Service", image: null };
@@ -324,24 +307,27 @@ describe("sourceDescription", () => {
       [],
     );
 
-    expect(views.map(({ key, label }) => [key, label])).toEqual([
-      ["MANUAL:deleted", "Deleted user"],
-      ["MANUAL:u2", "Grace Hopper"],
-      ["MANUAL:u1", "Ada Lovelace"],
-      ["API_CLIENT:k1", "Blueflow Service"],
-    ]);
-    expect(views.map(sourceDescription)).toEqual([
-      "User: Deleted user",
-      "User: Grace Hopper",
-      "User: Ada Lovelace",
-      "API key: Blueflow Service",
+    expect(
+      views.map(({ key, label, typeLabel }) => [key, label, typeLabel]),
+    ).toEqual([
+      ["MANUAL:deleted", "Deleted user", "User"],
+      ["MANUAL:u2", "Grace Hopper", "User"],
+      ["MANUAL:u1", "Ada Lovelace", "User"],
+      ["API_CLIENT:k1", "Blueflow Service", "API key"],
     ]);
   });
 
-  it("names an integration, and says VIPER for its own writes", () => {
-    const [fleetView, automationView] = assetSources(
+  it("names an integration and VIPER's automations as the dashboard does", () => {
+    const [fleetView, removedView, automationView] = assetSources(
       [
         fleet("CREATE", 1, { ip: "10.0.0.1" }),
+        observation({
+          kind: "SNAPSHOT",
+          integrationId: null,
+          integrationName: "Gone",
+          integration: null,
+          observedAt: day(1),
+        }),
         observation({
           kind: "PATCH",
           source: "AUTOMATION",
@@ -355,61 +341,53 @@ describe("sourceDescription", () => {
       [],
     );
 
-    expect(sourceDescription(fleetView)).toBe("Integration: teamplay Fleet");
-    expect(sourceDescription({ ...fleetView, removed: true })).toBe(
-      "Integration: teamplay Fleet (removed)",
-    );
-    expect(sourceDescription(automationView)).toBe("Automation: VIPER");
-  });
-});
-
-describe("sourceStatusText", () => {
-  const ago = (date: Date) => `day ${date.getUTCDate()}`;
-  const [fleetView, removed, person] = assetSources(
-    [
-      fleet("CREATE", 1, {}),
-      observation({
-        kind: "SNAPSHOT",
-        integrationId: null,
-        integrationName: "Gone",
-        integration: null,
-        observedAt: day(2),
-      }),
-      manual(3, { ip: "1" }),
-    ],
-    [fleetMapping],
-  );
-
-  it("says when a source last synced or wrote", () => {
-    expect(sourceStatusText(fleetView, ago)).toBe("Last synced day 20");
-    expect(sourceStatusText(removed, ago)).toBe(
-      "Integration removed · last wrote day 2",
-    );
-    expect(sourceStatusText(person, ago)).toBe("Last wrote day 3");
-  });
-});
-
-describe("fieldSetters and writerLabel", () => {
-  it("finds the newest change of each field, and names its writer", () => {
-    const create = fleet("CREATE", 1, { ip: "10.0.0.1" });
-    const edit = manual(3, { ip: "10.0.0.2" });
-    const setters = fieldSetters([
-      wrote(create, [["ip", "10.0.0.1"]]),
-      wrote(edit, [["ip", "10.0.0.2", "10.0.0.1"]]),
+    expect(
+      [fleetView, removedView, automationView].map(({ label, typeLabel }) => [
+        label,
+        typeLabel,
+      ]),
+    ).toEqual([
+      ["teamplay Fleet", "Integration"],
+      ["Gone", "Integration (removed)"],
+      ["VIPER Automation", "Automation"],
     ]);
+  });
+});
+
+describe("fieldSetters", () => {
+  it("finds the newest change of each field, and labels its writer as the source list does", () => {
+    const create = fleet("CREATE", 1, { ip: "10.0.0.1", serialNumber: "SN-1" });
+    const upload = observation({
+      kind: "SNAPSHOT",
+      integrationId: "dec",
+      integrationName: "Dec inventory",
+      integration: { name: "Dec inventory", platform: "CSV_UPLOAD" },
+      observedAt: day(2),
+      fields: { location: { room: "CT 3" } },
+    });
+    const edit = manual(3, { ip: "10.0.0.2" });
+    const setters = fieldSetters({
+      observations: [create, upload, edit],
+      history: [
+        wrote(create, [
+          ["ip", "10.0.0.1"],
+          ["serialNumber", "SN-1"],
+        ]),
+        wrote(upload, [["location", { room: "CT 3" }]]),
+        wrote(edit, [["ip", "10.0.0.2", "10.0.0.1"]]),
+      ],
+    });
 
     expect(setters.ip.item.id).toBe(edit.id);
-    expect(writerLabel(setters.ip.item)).toBe("User · Ada Lovelace");
-    expect(writerLabel({ ...setters.ip.item, actor: null })).toBe(
-      "User · Deleted user",
-    );
-    expect(
-      writerLabel({
-        source: "INTEGRATION",
-        integrationName: "Fleet",
-        actor: null,
-      }),
-    ).toBe("Fleet");
+    expect(setters.ip.label).toEqual({ name: "Ada Lovelace", type: "User" });
+    expect(setters.serialNumber.label).toEqual({
+      name: "teamplay Fleet",
+      type: "Integration",
+    });
+    expect(setters.location.label).toEqual({
+      name: "Spreadsheet Upload",
+      type: "Integration",
+    });
   });
 });
 
@@ -445,7 +423,7 @@ describe("fieldsBySource", () => {
     asset: golden(),
     deviceType: "CT Scanner",
     sources,
-    setters: fieldSetters(provenance.history),
+    setters: fieldSetters(provenance),
     provenance,
   });
   const row = (field: string) => {

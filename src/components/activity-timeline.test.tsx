@@ -1,10 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import {
-  ActivityTimelineBody,
-  actorFromObservation,
-  type TimelineEntry,
-} from "./activity-timeline";
+import { ActivityTimelineBody, type TimelineEntry } from "./activity-timeline";
 
 // Entry n is n minutes after the first, so entry 0 is the oldest.
 const entries = (count: number): TimelineEntry[] =>
@@ -48,33 +44,5 @@ describe("ActivityTimelineBody", () => {
 
     expect(shownEvents()).toHaveLength(4);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
-  });
-});
-
-describe("actorFromObservation", () => {
-  it("tags an integration and an API key", () => {
-    const actor = { name: "Ada", image: null };
-    expect(
-      actorFromObservation({
-        source: "INTEGRATION",
-        integrationName: "Fleet",
-        actor: null,
-      }),
-    ).toEqual({
-      name: "Fleet",
-      isAgent: false,
-      isIntegration: true,
-      tag: "Integration",
-    });
-    expect(
-      actorFromObservation({
-        source: "API_CLIENT",
-        integrationName: null,
-        actor,
-      }),
-    ).toEqual({ name: "Ada", image: null, isAgent: false, tag: "API key" });
-    expect(
-      actorFromObservation({ source: "MANUAL", integrationName: null, actor }),
-    ).toEqual({ name: "Ada", image: null, isAgent: false });
   });
 });

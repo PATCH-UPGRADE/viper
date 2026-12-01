@@ -11,18 +11,23 @@ import {
   type VersionStatus,
 } from "@/generated/prisma";
 import { parseLocation } from "@/lib/markdown/asset";
+import type {
+  AssetEmptyIsNullField,
+  AssetForeignKey,
+  TrackedAssetColumn,
+} from "@/lib/provenance/asset";
 import {
   entitySourceKey,
   isLabeled,
   type Labeled,
   labeledId,
-  personName,
   SOURCE_ORDER,
-  SOURCE_TYPE_LABELS,
+  type SourceLabel,
+  sourceLabel,
 } from "@/lib/provenance/display";
 import type { HistoryItem, ObservationItem } from "@/lib/provenance/read";
 import type { EntitySource } from "@/lib/provenance/types";
-import { assetSourceBlock, VERSION_STATUS_LABELS } from "./utils";
+import { VERSION_STATUS_LABELS } from "./utils";
 
 type Json = Prisma.JsonValue;
 
@@ -40,26 +45,50 @@ export interface AssetProvenance {
 // Fields
 // ============================================================================
 
+export type TrackedAssetField = TrackedAssetColumn;
+
+// The drawer can't import the server-only entity map, so these list its
+// fields again. Each `satisfies` stops a build until a field marked there is
+// listed here too, and rejects a field that isn't marked.
+
 /**
- * The tracked fields of an asset (`src/lib/provenance/asset.ts`), in the order
- * the drawer shows them. Role, status and network segment are `ignored`, so no
- * source's statement of them is kept.
+ * A label for each tracked field of an asset, in the order the drawer shows
+ * them. Role, status and network segment are `ignored`, so no source's
+ * statement of them is kept.
  */
-export const TRACKED_ASSET_FIELDS = [
-  { field: "manufacturerId", label: "Manufacturer" },
-  { field: "productId", label: "Product" },
-  { field: "versionId", label: "Version" },
-  { field: "versionStatus", label: "Version Status" },
-  { field: "serialNumber", label: "Serial Number" },
-  { field: "location", label: "Location" },
-  { field: "hostname", label: "Hostname" },
-  { field: "ip", label: "IP Address" },
-  { field: "macAddress", label: "MAC Address" },
-] as const;
+const TRACKED_ASSET_LABELS = {
+  manufacturerId: "Manufacturer",
+  productId: "Product",
+  versionId: "Version",
+  versionStatus: "Version Status",
+  serialNumber: "Serial Number",
+  location: "Location",
+  hostname: "Hostname",
+  ip: "IP Address",
+  macAddress: "MAC Address",
+} as const satisfies Record<TrackedAssetColumn, string>;
 
-export type TrackedAssetField = (typeof TRACKED_ASSET_FIELDS)[number]["field"];
+/** The tracked fields of an asset, in the order the drawer shows them. */
+export const TRACKED_ASSET_FIELDS = (
+  Object.keys(TRACKED_ASSET_LABELS) as TrackedAssetField[]
+).map((field) => ({ field, label: TRACKED_ASSET_LABELS[field] }));
 
-const FOREIGN_KEYS = new Set(["manufacturerId", "productId", "versionId"]);
+const FOREIGN_KEYS: ReadonlySet<string> = new Set(
+  Object.keys({
+    manufacturerId: true,
+    productId: true,
+    versionId: true,
+  } satisfies Record<AssetForeignKey, true>),
+);
+
+const EMPTY_IS_NULL: ReadonlySet<string> = new Set(
+  Object.keys({
+    ip: true,
+    hostname: true,
+    macAddress: true,
+    serialNumber: true,
+  } satisfies Record<AssetEmptyIsNullField, true>),
+);
 
 /** A value as the drawer shows it, or null when it is empty. */
 export function displayAssetValue(
@@ -95,12 +124,13 @@ const stableJson = (value: unknown): string => {
 /**
  * Whether two values of a field are the same, as `applyObservation` compares
  * them: a foreign key by its id only, so renaming a product changes nothing,
- * and an empty string the same as null.
+ * and an empty string the same as null in a field that stores it as null.
  */
 export function sameAssetValue(field: string, a: unknown, b: unknown): boolean {
   if (FOREIGN_KEYS.has(field)) return labeledId(a) === labeledId(b);
-  const empty = (v: unknown) => (v === "" || v === undefined ? null : v);
-  return stableJson(empty(a)) === stableJson(empty(b));
+  const normal = (v: unknown) =>
+    v === undefined || (v === "" && EMPTY_IS_NULL.has(field)) ? null : v;
+  return stableJson(normal(a)) === stableJson(normal(b));
 }
 
 /** The asset row's fields that the drawer compares sources to. */
@@ -270,6 +300,8 @@ export interface AssetSourceView {
   source: ProvenanceSource;
   /** The source's name, as the dashboard's Sources column shows it. */
   label: string;
+  /** What kind of source it is: "Integration", "API key". See `sourceLabel`. */
+  typeLabel: string;
   platform: PlatformEnum | null;
   /** An integration that has since been deleted. */
   removed: boolean;
@@ -314,11 +346,12 @@ export function assetSources(
 
   const views: AssetSourceView[] = [...byKey].map(([key, mine]) => {
     const newest = mine[mine.length - 1];
-    const source = entitySourceOf(newest);
+    const { name, type } = sourceLabel(entitySourceOf(newest));
     return {
       key,
       source: newest.source,
-      label: assetSourceBlock(source).name,
+      label: name,
+      typeLabel: type,
       platform: newest.integration?.platform ?? null,
       removed: newest.source === "INTEGRATION" && !newest.integrationId,
       ...mappingSummary(mappingsOf(key)),
@@ -331,10 +364,12 @@ export function assetSources(
     const source = mappingSource(mapping);
     const key = entitySourceKey(source);
     if (views.some((view) => view.key === key)) continue;
+    const { name, type } = sourceLabel(source);
     views.push({
       key,
       source: "INTEGRATION",
-      label: assetSourceBlock(source).name,
+      label: name,
+      typeLabel: type,
       platform: mapping.integration.platform,
       removed: false,
       ...mappingSummary(mappingsOf(key)),
@@ -352,26 +387,6 @@ export function assetSources(
   );
 }
 
-/**
- * What a source column is, for its tooltip: "Integration: Fleet", or "API key:
- * Blueflow Service". VIPER's own writes say VIPER, as the activity does.
- */
-export function sourceDescription(
-  view: Pick<AssetSourceView, "source" | "label" | "removed">,
-): string {
-  const type = SOURCE_TYPE_LABELS[view.source];
-  switch (view.source) {
-    case "INTEGRATION":
-      return `${type}: ${view.label}${view.removed ? " (removed)" : ""}`;
-    case "MANUAL":
-    case "API_CLIENT":
-      return `${type}: ${view.label}`;
-    case "AUTOMATION":
-    case "EMAIL":
-      return `${type}: VIPER`;
-  }
-}
-
 const isCsv = (view: Pick<AssetSourceView, "platform">) =>
   view.platform === PlatformEnum.CSV_UPLOAD;
 
@@ -383,10 +398,13 @@ export function sourceStatusText(
   if (view.removed && view.lastWroteAt) {
     return `Integration removed · last wrote ${ago(view.lastWroteAt)}`;
   }
-  if (view.lastSynced) return `Last synced ${ago(view.lastSynced)}`;
   if (view.source === "INTEGRATION" && isCsv(view)) {
-    return "Imported from a CSV file";
+    // Every upload is a new integration, so its first word on the asset is
+    // always written: the newest observation is the latest upload.
+    const uploaded = view.lastWroteAt ?? view.lastSynced;
+    return uploaded ? `Uploaded ${ago(uploaded)}` : "Imported from a CSV file";
   }
+  if (view.lastSynced) return `Last synced ${ago(view.lastSynced)}`;
   if (!view.lastWroteAt) return "Not synced yet";
   return `Last wrote ${ago(view.lastWroteAt)}`;
 }
@@ -400,32 +418,33 @@ type Change = HistoryItem["changes"][number];
 export interface FieldSetter {
   item: HistoryItem;
   change: Change;
+  /** Who made the write, as the source list names it. See `sourceLabel`. */
+  label: SourceLabel;
 }
 
 /** The newest change of each field, which says who set its current value. */
-export function fieldSetters(
-  history: readonly HistoryItem[],
-): Record<string, FieldSetter> {
+export function fieldSetters({
+  history,
+  observations,
+}: Pick<AssetProvenance, "history" | "observations">): Record<
+  string,
+  FieldSetter
+> {
+  const observationById = new Map(observations.map((o) => [o.id, o]));
   const setters: Record<string, FieldSetter> = {};
   for (const item of history) {
-    for (const change of item.changes) setters[change.field] = { item, change };
+    const observation = observationById.get(item.id);
+    // Every history item is an observation, so the fallback is only a guard.
+    const label = sourceLabel(
+      entitySourceOf(
+        observation ?? { ...item, integrationId: null, integration: null },
+      ),
+    );
+    for (const change of item.changes) {
+      setters[change.field] = { item, change, label };
+    }
   }
   return setters;
-}
-
-/** Who made a write: an integration's name, or the kind of source and person. */
-export function writerLabel(
-  item: Pick<HistoryItem, "source" | "integrationName" | "actor">,
-): string {
-  switch (item.source) {
-    case "INTEGRATION":
-      return item.integrationName ?? SOURCE_TYPE_LABELS.INTEGRATION;
-    case "MANUAL":
-    case "API_CLIENT":
-      return `${SOURCE_TYPE_LABELS[item.source]} · ${personName(item.actor)}`;
-    default:
-      return SOURCE_TYPE_LABELS[item.source];
-  }
 }
 
 // ============================================================================
@@ -471,7 +490,7 @@ export function fieldsBySource({
   /** The asset's current device type. */
   deviceType: string | null;
   sources: readonly AssetSourceView[];
-  /** `fieldSetters` of the history. */
+  /** `fieldSetters` of the provenance. */
   setters: Record<string, FieldSetter>;
   provenance: AssetProvenance;
 }): MatrixRow[] {

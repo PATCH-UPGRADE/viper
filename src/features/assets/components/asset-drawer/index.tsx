@@ -93,7 +93,7 @@ export function AssetDashboardDrawer({
   // values came from, read from its observations and field changes.
   const derived = useMemo(() => {
     if (!provenance) return undefined;
-    const setters = fieldSetters(provenance.history);
+    const setters = fieldSetters(provenance);
     const sources = assetSources(
       provenance.observations,
       asset.externalMappings,

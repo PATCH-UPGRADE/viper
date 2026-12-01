@@ -1,17 +1,16 @@
 import { z } from "zod";
 import type { SourceBlock } from "@/components/sources";
-import { CSV_UPLOAD_DISPLAY_NAME } from "@/features/integrations/platforms/csv-upload/contract";
 import {
   IssueStatus,
-  PlatformEnum,
+  type PlatformEnum,
   type Prisma,
+  type ProvenanceSource,
   type VersionStatus,
 } from "@/generated/prisma";
 import {
   entitySourceKey,
-  personName,
   SOURCE_ORDER,
-  SOURCE_TYPE_LABELS,
+  sourceLabel,
 } from "@/lib/provenance/display";
 import type { EntitySource, EntitySources } from "@/lib/provenance/types";
 import { isSecurityRelated } from "../remediations/release";
@@ -128,44 +127,24 @@ export type AssetSourcesSource = Pick<EntitySources, "sources"> & {
   }>;
 };
 
+/** The shape of each kind of source's block. */
+const SOURCE_BLOCK_KINDS: Record<ProvenanceSource, SourceBlock["kind"]> = {
+  INTEGRATION: "integration",
+  MANUAL: "person",
+  API_CLIENT: "person",
+  AUTOMATION: "automation",
+  EMAIL: "integration",
+};
+
 /** One source of an asset. Every CSV import is its own integration, so they share a block. */
 export function assetSourceBlock(source: EntitySource): SourceBlock {
-  switch (source.source) {
-    case "INTEGRATION": {
-      const { integrationId, platform } = source;
-      const isCsv = platform === PlatformEnum.CSV_UPLOAD;
-      return {
-        key: entitySourceKey(source),
-        name: isCsv ? CSV_UPLOAD_DISPLAY_NAME : source.name,
-        kind: "integration",
-        typeLabel: integrationId
-          ? SOURCE_TYPE_LABELS.INTEGRATION
-          : `${SOURCE_TYPE_LABELS.INTEGRATION} (removed)`,
-      };
-    }
-    case "MANUAL":
-    case "API_CLIENT":
-      return {
-        key: entitySourceKey(source),
-        name: personName(source.actor),
-        kind: "person",
-        typeLabel: SOURCE_TYPE_LABELS[source.source],
-      };
-    case "AUTOMATION":
-      return {
-        key: source.source,
-        name: "VIPER Automation",
-        kind: "automation",
-        typeLabel: SOURCE_TYPE_LABELS.AUTOMATION,
-      };
-    case "EMAIL":
-      return {
-        key: source.source,
-        name: "Email",
-        kind: "integration",
-        typeLabel: SOURCE_TYPE_LABELS.EMAIL,
-      };
-  }
+  const { name, type } = sourceLabel(source);
+  return {
+    key: entitySourceKey(source),
+    name,
+    kind: SOURCE_BLOCK_KINDS[source.source],
+    typeLabel: type,
+  };
 }
 
 /**

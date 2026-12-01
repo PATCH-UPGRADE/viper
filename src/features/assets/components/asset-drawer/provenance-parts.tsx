@@ -18,7 +18,6 @@ import {
   type AssetSourceView,
   type FieldSetter,
   sourceStatusText,
-  writerLabel,
 } from "../../provenance";
 
 /**
@@ -70,13 +69,18 @@ export const shortAgo = (date: Date) =>
   relativeTime(date).replace(/^about /, "");
 
 /**
- * "Fleet · 2 hours ago", or "User · Ada Lovelace · 3 days ago". The time is
- * when the source said it, as in the activity, and not when the row was written.
+ * "teamplay Fleet · 2 hours ago", named as the source list names it. The time
+ * is when the source said it, as in the activity, and not when the row was
+ * written.
  */
-export const setByText = ({ item }: FieldSetter) =>
-  `${writerLabel(item)} · ${shortAgo(new Date(item.observedAt))}`;
+export const setByText = ({ item, label }: FieldSetter) =>
+  `${label.name} · ${shortAgo(new Date(item.observedAt))}`;
 
-/** The small line under a field that says where its value came from. */
+/**
+ * The small line under a field that says where its value came from. The icon
+ * shows what kind of source it is, as in the source list, and so does the
+ * hidden text before the name.
+ */
 export function FieldSourceLine({
   setter,
   fallback,
@@ -88,8 +92,15 @@ export function FieldSourceLine({
   if (!setter && !fallback) return null;
   return (
     <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-      {setter && <SourceIcon source={setter.item.source} className="size-3" />}
-      <span>{setter ? setByText(setter) : fallback}</span>
+      {setter && (
+        <span title={setter.label.type} className="inline-flex">
+          <SourceIcon source={setter.item.source} className="size-3" />
+        </span>
+      )}
+      <span>
+        {setter && <span className="sr-only">{setter.label.type}: </span>}
+        {setter ? setByText(setter) : fallback}
+      </span>
     </div>
   );
 }
@@ -117,8 +128,8 @@ export function AssetSourceList({
         name: view.label,
         tag: view.removed
           ? "Removed"
-          : view.platform === "CSV_UPLOAD"
-            ? "CSV"
+          : view.source === "API_CLIENT"
+            ? "API"
             : undefined,
         meta: sourceStatusText(view, shortAgo),
         links: view.links,

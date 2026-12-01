@@ -12,14 +12,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { relativeTime } from "@/lib/date-utils";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import {
   type AssetSourceView,
   type MatrixCell,
   type MatrixRow,
   rowDiffers,
-  sourceDescription,
   sourceStatusText,
 } from "../../provenance";
 import {
@@ -49,7 +47,7 @@ function SourceLinks({ links }: { links: AssetSourceView["links"] }) {
 
 const cellTip = (cell: MatrixCell) => {
   if (cell.derived) return "Follows this source's Product.";
-  const since = `Reported since ${relativeTime(cell.since)}.`;
+  const since = `Reported since ${shortAgo(cell.since)}.`;
   if (!cell.differs) return since;
   return cell.applied
     ? `${since} A newer value replaced it.`
@@ -208,9 +206,8 @@ export function AssetSourcesTab({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
         <span className="font-medium">
-          {sources.length} source{sources.length === 1 ? "" : "s"} ·{" "}
-          {differenceCount} field{differenceCount === 1 ? "" : "s"} with
-          differences
+          {sources.length} {plural("source", sources.length)} ·{" "}
+          {differenceCount} {plural("field", differenceCount)} with differences
         </span>
         <div
           aria-hidden
@@ -323,7 +320,9 @@ export function AssetSourcesTab({
                             </span>
                           </div>
                         </TooltipTrigger>
-                        <TooltipContent>{sourceDescription(s)}</TooltipContent>
+                        <TooltipContent>
+                          {s.label} · {s.typeLabel}
+                        </TooltipContent>
                       </Tooltip>
                       <div className="mt-0.5 text-xs font-normal text-muted-foreground">
                         {sourceStatusText(s, shortAgo)}

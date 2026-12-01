@@ -14,6 +14,7 @@ import {
   SOURCE_TYPE_LABELS,
 } from "@/lib/provenance/display";
 import { initialsOf } from "@/lib/string-utils";
+import { plural } from "@/lib/utils";
 
 export type TimelineActor = {
   name: string | null;
@@ -179,7 +180,7 @@ const TimelineGap = ({
       <EllipsisIcon className="size-4" />
     </span>
     <span className="text-muted-foreground">
-      {count} earlier event{count === 1 ? "" : "s"}
+      {count} earlier {plural("event", count)}
     </span>
     <Button variant="outline" size="sm" onClick={onLoadMore}>
       Load more
@@ -245,7 +246,7 @@ export const ActivityTimeline = (props: TimelineProps) => {
   return (
     <CollapsibleSectionCard
       title="Activity"
-      meta={`${eventCount} event${eventCount === 1 ? "" : "s"}`}
+      meta={`${eventCount} ${plural("event", eventCount)}`}
     >
       <ActivityTimelineBody {...props} />
     </CollapsibleSectionCard>

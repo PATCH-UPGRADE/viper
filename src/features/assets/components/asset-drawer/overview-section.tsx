@@ -15,6 +15,7 @@ import { CopyCode } from "@/components/ui/code";
 import { Label } from "@/components/ui/label";
 import { formatDateWithAgo } from "@/lib/date-utils";
 import { parseLocation } from "@/lib/markdown";
+import { sourceLabel } from "@/lib/provenance/display";
 import type {
   ActivityEntry,
   AssetSourceView,
@@ -23,7 +24,6 @@ import type {
 } from "../../provenance";
 import type { AssetDashboardRow } from "../../types";
 import {
-  assetSourceBlock,
   getAssetDeviceTypeLabel,
   UNKNOWN_DEVICE_TYPE_STRING,
   VERSION_STATUS_LABELS,
@@ -200,7 +200,7 @@ export function OverviewSection({
             {asset.creator && (
               <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
                 <SourceIcon source={asset.creator.source} className="size-3" />
-                <span>By {assetSourceBlock(asset.creator).name}</span>
+                <span>By {sourceLabel(asset.creator).name}</span>
               </div>
             )}
           </DrawerField>

@@ -567,7 +567,6 @@ async function createWorkOrderTicket(ticket: SampleTicket, userId: string) {
             parent: created,
             assets: assetIds,
             origin,
-            actorId: userId,
           });
           return created;
         },
@@ -628,22 +627,6 @@ async function seedRelatedTicketLinks(
         origin: { source: "MANUAL", actorUserId: userId },
       }),
     );
-    await prisma.ticketActivity.createMany({
-      data: [
-        {
-          ticketId: aId,
-          userId,
-          type: "TICKET_LINKED",
-          data: { relatedTicketId: bId, relatedTicketSummary: b, reason },
-        },
-        {
-          ticketId: bId,
-          userId,
-          type: "TICKET_LINKED",
-          data: { relatedTicketId: aId, relatedTicketSummary: a, reason },
-        },
-      ],
-    });
   }
 
   console.log(

@@ -155,7 +155,7 @@ field on every sync.
 * **`integrationName` is the integration's name at the time of the write, except for CSV imports,** which all use
   "Spreadsheet Upload". Each import is its own integration, and removing one leaves only this name.
 * **Foreign key fields are stored as `{ id, label }`,** so history stays readable after the referenced
-  row is deleted (the reason `TicketActivity.data` snapshots names today). Only the `id` is
+  row is deleted (the reason `TicketActivity.data` snapshotted names). Only the `id` is
   compared, so renaming a product isn't a change to its assets.
 * **Set-valued fields get one `FieldChange` per member.** `newValue` only means attached, and
   `oldValue` only means detached. This covers ticket assets, children, links and departments. Links are two
@@ -284,7 +284,9 @@ Email isn't an integration and won't become one, so it has its own source.
 A system rule triggered by a person's edit is a separate `AUTOMATION` write: the Done cascade (with reason
 `all-child-tickets-done`), a device ticket moving with its work order, and the sub-tickets that deleting an asset removes.
 The edit that triggered it keeps its own source. An approved reschedule is the approver's `PATCH` of `scheduledAt`, with no
-reason: the `RescheduleRequest` holds it, and the timeline shows it from there.
+reason: the `RescheduleRequest` holds it, and the timeline shows it from there. The timeline hides the `PATCH` that matches
+an approved request: its actor is `decidedById`, it sets `scheduledAt` to `proposedAt`, and it was written within a second
+of `decidedAt`, in the decision's transaction. A missed match shows both entries, which is still correct.
 
 An LLM is how a value was produced, not where it came from, so there is no LLM source. If an LLM value
 restates what a source said, it takes that source. If the LLM concluded it, it is `AUTOMATION`.
@@ -514,7 +516,8 @@ model FieldChange {
 //   DESCRIPTION, DEPARTMENTS _CHANGED     → FieldChange
 //   CHILD, ASSET _ATTACHED / _DETACHED,
 //   TICKET_LINKED / _UNLINKED             → FieldChange, one row per member, with the link's reason
-//   RESCHEDULE_*                          → RescheduleRequest, which already holds who, when and status
+//   RESCHEDULE_*                          → RescheduleRequest, which holds who, when and status, and the
+//                                           decision's reason in decisionReason (NEW)
 
 // ───────────────────────────── Integrations ─────────────────────────────
 
@@ -572,6 +575,12 @@ model WorkOrderTicket {
   creator   User?   @relation("WorkOrderTicketCreator", fields: [creatorId], references: [id], onDelete: Cascade)
 
   // REMOVED activities TicketActivity[]
+}
+
+model RescheduleRequest {
+  // ...
+  /// NEW: why it was declined or cancelled. `reason` is the requester's.
+  decisionReason String? @db.Text
 }
 
 model VulnerabilityRecord {
@@ -686,11 +695,7 @@ the code.
 | Asset writes and syncs still set `Asset.userId` | 3, 4 | 5 |
 | `fleetCreatedEquipmentKeys` reads who created an asset from `Asset.userId` | 4 | 5 |
 | `Notification` isn't narrowed | 4 | 13 |
-| `recordCreationActivity` returns early when `creatorId` is null, so synced tickets show no "created" entry. Those created after the reset get one from their `CREATE` | 6 | 12 |
-| `isAutomationActor` compares with `AUTOMATION_USER_ID` | 7 | 12 |
-| Creating or promoting a ticket writes both a `CREATE` and `TicketActivity` | 9 | 12 |
 | The classifier's update of a notification, triage and `inbox.update` write no observation | 9 | 13 |
-| Editing a ticket in tracking writes both `FieldChange` and `TicketActivity`. The edits in `mitigation.accept` write only `FieldChange` | 10 | 12 |
 
 ## TODO
 
@@ -712,7 +717,8 @@ the code.
       the end clears the end
 - [x] Add a type test proving that a missing key fails. CI already runs `tsc --noEmit`, which
       turns this into a failed check
-- [ ] Add each read helper for the questions above in the PR that first uses it
+- [ ] Add each read helper for the questions above in the PR that first uses it. So far: `attachSources` (who has
+      written an entity, and who created it) and `readHistory` (an entity's history, PR 12)
 - [x] Route integration writes for tracked entities through it: `processIntegrationSync`, which also
       serves untracked models like remediations and must skip provenance for them. Replace its
       own `lastSynced = new Date()` with a required `observedAt` parameter, used for `lastSynced` and for every
@@ -792,7 +798,9 @@ the code.
 - [x] Change `isAutomationActor` in `activity-timeline.tsx`, which checks for a shadow user, to compare with
       `AUTOMATION_USER_ID`
 - [ ] Replace that with `source = AUTOMATION` when the ticket timeline switches to `FieldChange`, and do the
-      same for `isAgent` in the inbox router when the notification timeline does
+      same for `isAgent` in the inbox router when the notification timeline does. The ticket half is done:
+      `actorFromObservation` reads the source, and `isAutomationActor` stays only for comments, which have no
+      observation. The inbox router's `isAgent` is PR 13
 - [x] Filter the automation user out of `listAssignable`. Shadow users leave that list on their own
 
 ### changing ownership
@@ -810,28 +818,30 @@ the code.
 
 ### removing TicketActivity and FieldCorrection
 
-- [ ] Build the ticket timeline from `FieldChange`, `RescheduleRequest` and comments, collapsing `CREATE`
+- [x] Build the ticket timeline from `FieldChange`, `RescheduleRequest` and comments, collapsing `CREATE`
       rows into one entry. An `INTEGRATION` observation shows its `integrationName`. Others show
       `observation.actor`, or "Deleted user" if it is null
-- [ ] Remove `recordUpdateActivities`, `snapshotBeforeUpdate`, `recordCreationActivity` and the
+- [x] Remove `recordUpdateActivities`, `snapshotBeforeUpdate`, `recordCreationActivity` and the
       other writers in `activities.ts`
-- [ ] Move the `cause` in `data` to `FieldChange.reason`
-- [ ] Read `advisoryTitle` and `displayId` live rather than from the `WORK_ORDER_CREATED` snapshot
-- [ ] Show a reschedule's approval (from `RescheduleRequest`) and the `scheduledAt` `PATCH` it causes as one entry
-- [ ] Update `overview/server/routers.ts`, which reads status changes and joins through the
+- [x] Move the `cause` in `data` to `FieldChange.reason`
+- [x] Read `advisoryTitle` and `displayId` live rather than from the `WORK_ORDER_CREATED` snapshot
+- [x] Show a reschedule's approval (from `RescheduleRequest`) and the `scheduledAt` `PATCH` it causes as one entry
+- [x] Update `overview/server/routers.ts`, which reads status changes and joins through the
       ticket relation (`isDraft`, `summary`). This becomes a second query
-- [ ] Drop both tables without migrating their rows
+- [x] Drop `TicketActivity` without migrating its rows
+- [ ] Drop `FieldCorrection` without migrating its rows (PR 13)
 - [ ] Remove `recordFieldCorrections`; update `inbox/server/routers.ts` and
       `notification-activity-timeline.tsx`
-- [ ] Update `dev/work-orders.ts` and `seed-recent-changes.ts`
-- [ ] Decide how synced changes appear in the timeline. Sync records only a creation entry today, so
-      field changes from integrations would be new there
+- [x] Update `dev/work-orders.ts` and `seed-recent-changes.ts`
+- [x] Decide how synced changes appear in the timeline. A sync's `FieldChange`s show like any other, named by the
+      integration's `integrationName`. A `SNAPSHOT` that changed nothing shows nothing
 
 ### API and docs
 
 - [ ] `/api/v1` breaking changes to list in the PR: `user` and `userId` removed from assets; nullable `user`
       on remediations and device artifacts; nullable `creator` and `creatorId` on work orders; `integrationUser` on the
-      `user` of ticket activities; `activities` on tickets; `source` on the work order `integrationUpload` input; a
+      `user` of ticket activities; `activities` on tickets, replaced by `history` and `rescheduleRequests` (PR 12);
+      `source` on the work order `integrationUpload` input; a
       missing `device` on the asset `integrationUpload` input no longer clears an existing asset's device, and a missing
       `scheduledAt` on the work order one no longer clears the ticket's
 - [ ] Update `CLAUDE.md` (key models, background jobs, how to write tracked models, and no nested writes to them), `src/features/integrations/CLAUDE.md`, and the shadow user comments in `vulnerability-schema.md`

@@ -7,19 +7,21 @@
  * the "only notifications with assets in inventory" filter is observable — that
  * one must not appear on the card.
  *
- * Run:    npx tsx scripts/seed-recent-changes.ts
- * Clean:  npx tsx scripts/seed-recent-changes.ts --clean
+ * Run:    npx tsx --require ./prisma/seeds/stub-server-only.cjs scripts/seed-recent-changes.ts
+ * Clean:  npx tsx --require ./prisma/seeds/stub-server-only.cjs scripts/seed-recent-changes.ts --clean
  *
- * Everything it writes carries the TAG, so --clean removes exactly that.
+ * Everything it writes carries the TAG, so --clean removes exactly that. The
+ * status changes are edits of real tickets, so --clean leaves them, as it would
+ * any edit: their FieldChanges are the tickets' history.
  */
 import {
   ConfidenceLevel,
   NotificationType,
   Priority,
   SourceChannel,
-  TicketActivityType,
   TicketStatus,
 } from "@/generated/prisma";
+import { applyObservation } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
 import prisma from "../src/lib/db";
 import { asRaw } from "../src/lib/db-raw";
@@ -47,14 +49,10 @@ async function clean() {
   const assets = await asRaw(prisma).asset.deleteMany({
     where: { hostname: { startsWith: TAG } },
   });
-  // Activities are keyed by the marker we stored in their JSON payload.
-  const activities = await prisma.ticketActivity.deleteMany({
-    where: { data: { path: ["seedTag"], equals: TAG } },
-  });
   // Matchings are left alone: they are plain manufacturer/product rules that
   // `findOrCreateMatching` reuses rather than duplicating.
   console.log(
-    `🗑️  Removed ${notifications.count} notifications, ${assets.count} assets, ${activities.count} activities`,
+    `🗑️  Removed ${notifications.count} notifications, ${assets.count} assets`,
   );
 }
 
@@ -221,14 +219,24 @@ async function seed() {
   ];
   for (const [index, ticket] of tickets.entries()) {
     const [from, to] = transitions[index % transitions.length];
-    await prisma.ticketActivity.create({
-      data: {
-        ticketId: ticket.id,
-        userId: user.id,
-        type: TicketActivityType.STATUS_CHANGED,
-        data: { from, to, seedTag: TAG },
-        createdAt: hoursAgo(index + 1),
-      },
+    const at = hoursAgo(index + 1);
+    // `from` first, so the change the card shows is `from` → `to`.
+    for (const status of [from, to]) {
+      await prisma.$transaction((tx) =>
+        applyObservation(tx, {
+          entityType: "WORK_ORDER",
+          entityId: ticket.id,
+          kind: "PATCH",
+          origin: { source: "MANUAL", actorUserId: user.id, observedAt: at },
+          fields: { status },
+          reason: TAG,
+        }),
+      );
+    }
+    // `changedAt` is a column default, and the card filters on it.
+    await asRaw(prisma).fieldChange.updateMany({
+      where: { entityType: "WORK_ORDER", entityId: ticket.id, reason: TAG },
+      data: { changedAt: at },
     });
     console.log(
       `  ✅ status change    ${from} → ${to}  ${ticket.summary.slice(0, 40)}`,
@@ -289,7 +297,7 @@ const unknown = args.filter((arg) => arg !== "--clean");
 if (unknown.length > 0) {
   console.error(
     `Unknown argument(s): ${unknown.join(", ")}\n` +
-      "Usage: npx tsx scripts/seed-recent-changes.ts [--clean]",
+      "Usage: npx tsx --require ./prisma/seeds/stub-server-only.cjs scripts/seed-recent-changes.ts [--clean]",
   );
   process.exit(1);
 }

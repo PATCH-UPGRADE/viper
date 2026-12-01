@@ -210,7 +210,6 @@ const makeProposeWorkOrder = (userId: string) =>
           parent,
           assets: covered,
           origin,
-          actorId: userId,
         });
         return parent;
       });

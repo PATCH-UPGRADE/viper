@@ -21,7 +21,7 @@ import {
   deleteWithObservation,
   lockEntity,
 } from "@/lib/provenance/write";
-import { recordAssetActivity } from "./activities";
+import { ALL_CHILD_TICKETS_DONE } from "../types";
 import { patchTicketSets } from "./ticket-sets";
 
 // Each asset costs about six sequential queries inside the transaction that
@@ -97,8 +97,6 @@ export async function createAssetTicket(
     parentTicketId: string;
     assetId: string;
     origin: ObservationOrigin;
-    /** For TicketActivity, until PR 12 drops it. */
-    actorId: string;
     /**
      * The parent's copied fields and the asset's labels, when the caller has
      * already read them. Creating N children otherwise re-reads the same parent
@@ -108,7 +106,7 @@ export async function createAssetTicket(
     asset?: AssetNameSource;
   },
 ): Promise<string> {
-  const { parentTicketId, assetId, origin, actorId } = params;
+  const { parentTicketId, assetId, origin } = params;
 
   const existing = await tx.assetTicket.findUnique({
     where: { parentTicketId_assetId: { parentTicketId, assetId } },
@@ -157,15 +155,6 @@ export async function createAssetTicket(
       }),
   );
 
-  await recordAssetActivity(
-    tx,
-    parentTicketId,
-    actorId,
-    assetId,
-    "attached",
-    asset,
-  );
-
   return child.id;
 }
 
@@ -181,10 +170,9 @@ export async function createAssetTickets(
     parent: ParentFields;
     assets: ReadonlyArray<string | (AssetNameSource & { id: string })>;
     origin: ObservationOrigin;
-    actorId: string;
   },
 ): Promise<void> {
-  const { parentTicketId, parent, origin, actorId } = params;
+  const { parentTicketId, parent, origin } = params;
   const attachedAssetIds = new Set<string>();
   for (const asset of params.assets) {
     const assetId = typeof asset === "string" ? asset : asset.id;
@@ -195,7 +183,6 @@ export async function createAssetTickets(
       parentTicketId,
       assetId,
       origin,
-      actorId,
       parent,
       asset: typeof asset === "string" ? undefined : asset,
     });
@@ -212,10 +199,9 @@ export async function attachMatchingAssets(
     parentTicketId: string;
     matchingIds: string[];
     origin: ObservationOrigin;
-    actorId: string;
   },
 ): Promise<void> {
-  const { parentTicketId, matchingIds, origin, actorId } = params;
+  const { parentTicketId, matchingIds, origin } = params;
   if (matchingIds.length === 0) return;
 
   const assets = await assetsForMatchings(tx, matchingIds);
@@ -236,7 +222,6 @@ export async function attachMatchingAssets(
         parent,
         assets,
         origin,
-        actorId,
       }),
   );
 }
@@ -369,24 +354,15 @@ export async function cascadeDoneStatus(
   );
   if (!allDone) return;
 
-  const cause = "all-child-tickets-done";
   const changed = await applyObservation(tx, {
     entityType: "WORK_ORDER",
     entityId: ticket.parentId,
     kind: "PATCH",
     origin: ruleOrigin(actorId),
     fields: { status: TicketStatus.DONE },
-    reason: cause,
+    reason: ALL_CHILD_TICKETS_DONE,
   });
   if (!changed) return;
-  await tx.ticketActivity.create({
-    data: {
-      ticketId: ticket.parentId,
-      userId: actorId,
-      type: "STATUS_CHANGED",
-      data: { from: ticket.parent.status, to: TicketStatus.DONE, cause },
-    },
-  });
 
   await cascadeDoneStatus(tx, ticket.parentId, actorId);
 }

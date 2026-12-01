@@ -24,8 +24,8 @@ import { useTRPC } from "@/trpc/client";
 import { useMarkTicketSeen } from "../../hooks/use-tracking";
 import type { Availability } from "../../types";
 import {
-  activityEntry,
   commentEntry,
+  historyEntries,
 } from "../ticket-detail/activity-timeline";
 import { AddCommentForm } from "../ticket-detail/add-comment-form";
 import {
@@ -84,6 +84,10 @@ const Details = ({ ticket }: { ticket: DrawerTicket }) => {
   }
   if (!data) return <p className="text-sm text-muted-foreground">Loading...</p>;
   const banner = availabilityStyle(availability);
+  const activity = [
+    ...historyEntries(data),
+    ...data.comments.map(commentEntry),
+  ];
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -224,7 +228,7 @@ const Details = ({ ticket }: { ticket: DrawerTicket }) => {
             Comments <Count n={data.comments.length} />
           </TabsTrigger>
           <TabsTrigger value="activity">
-            Activity <Count n={data.activities.length + data.comments.length} />
+            Activity <Count n={activity.length} />
           </TabsTrigger>
         </TabsList>
         <TabsContent value="comments" className="pt-3">
@@ -235,12 +239,7 @@ const Details = ({ ticket }: { ticket: DrawerTicket }) => {
           />
         </TabsContent>
         <TabsContent value="activity" className="pt-3">
-          <ActivityTimelineBody
-            entries={[
-              ...data.activities.map(activityEntry),
-              ...data.comments.map(commentEntry),
-            ]}
-          />
+          <ActivityTimelineBody entries={activity} />
         </TabsContent>
       </Tabs>
     </>

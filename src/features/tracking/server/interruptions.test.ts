@@ -9,6 +9,7 @@ const { mockPrisma } = vi.hoisted(() => ({
     assetTicket: { findMany: vi.fn() },
     workOrderTicket: { findFirst: vi.fn(), findMany: vi.fn() },
     rescheduleRequest: { findFirst: vi.fn() },
+    fieldChange: { findMany: vi.fn() },
   },
 }));
 
@@ -25,6 +26,7 @@ const range = { from: new Date(2026, 2, 1), to: new Date(2026, 2, 7) };
 beforeEach(() => {
   vi.resetAllMocks();
   mockPrisma.assetTicket.findMany.mockResolvedValue([]);
+  mockPrisma.fieldChange.findMany.mockResolvedValue([]);
 });
 
 describe("interruptions scope", () => {
@@ -51,6 +53,7 @@ describe("interruptions scope", () => {
     departments: [],
     assets: [],
     rescheduleRequests: [],
+    vulnerabilities: [],
     ...overrides,
   });
 

@@ -1,7 +1,11 @@
 import "server-only";
-import type { Observation, ProvenanceEntityType } from "@/generated/prisma";
+import type {
+  FieldChange,
+  Observation,
+  ProvenanceEntityType,
+} from "@/generated/prisma";
 import prisma from "@/lib/db";
-import type { EntitySource, EntitySources } from "./types";
+import type { EntitySource, EntitySources, ProvenanceClient } from "./types";
 
 type ObservationGroup = Pick<
   Observation,
@@ -100,4 +104,62 @@ function sourceKey(source: EntitySource): string {
     default:
       return source.source;
   }
+}
+
+/** One write to an entity, with the fields it changed. */
+export type HistoryItem = Pick<
+  Observation,
+  "id" | "kind" | "source" | "integrationName" | "observedAt"
+> & {
+  /** Null once the user is deleted, and for an integration with no actor. */
+  actor: { id: string; name: string; image: string | null } | null;
+  /** Why the fields changed. One write gives every field the same reason. */
+  reason: string | null;
+  changes: Pick<FieldChange, "field" | "oldValue" | "newValue" | "changedAt">[];
+};
+
+/**
+ * An entity's history, oldest first: each observation that changed a field,
+ * with its changes. An observation that changed nothing, like a SNAPSHOT that
+ * only repeated the source, isn't in it. Pass the transaction that just wrote
+ * the entity, so its rows are read too.
+ */
+export async function readHistory(
+  client: ProvenanceClient,
+  entityType: ProvenanceEntityType,
+  entityId: string,
+): Promise<HistoryItem[]> {
+  const changes = await client.fieldChange.findMany({
+    where: { entityType, entityId },
+    orderBy: { seq: "asc" },
+    select: {
+      field: true,
+      oldValue: true,
+      newValue: true,
+      reason: true,
+      changedAt: true,
+      observation: {
+        select: {
+          id: true,
+          kind: true,
+          source: true,
+          integrationName: true,
+          observedAt: true,
+          actor: { select: { id: true, name: true, image: true } },
+        },
+      },
+    },
+  });
+
+  // An observation's changes are written together, so they are adjacent.
+  const history: HistoryItem[] = [];
+  for (const { observation, reason, ...change } of changes) {
+    const last = history.at(-1);
+    if (last?.id === observation.id) {
+      last.changes.push(change);
+    } else {
+      history.push({ ...observation, reason, changes: [change] });
+    }
+  }
+  return history;
 }

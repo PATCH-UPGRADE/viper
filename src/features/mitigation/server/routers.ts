@@ -265,7 +265,6 @@ export const mitigationRouter = createTRPCRouter({
                 (group) => group.deviceGroupMatchingId,
               ),
               origin,
-              actorId: ctx.auth.user.id,
             });
           }
 

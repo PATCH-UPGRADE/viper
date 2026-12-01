@@ -65,11 +65,10 @@ async function prepareRemediationNotification(
   const markdown = remediation.narrative || remediation.description || null;
   const raw = { remediationId };
 
-  // The TA4 record that states the remediation is created below, in the same
-  // transaction, so sourceRecordOrigin can't read it. This is what it would
-  // return for a TA4 record.
+  // VIPER writes this notification from a remediation it already holds, by a
+  // rule, so the notification is its own: AUTOMATION, as the automation user.
   const automation = await getAutomationUser();
-  const origin = { source: "API_CLIENT", actorUserId: automation.id } as const;
+  const origin = { source: "AUTOMATION", actorUserId: automation.id } as const;
 
   try {
     return await prisma.$transaction(async (tx) => {

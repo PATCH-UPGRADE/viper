@@ -37,7 +37,6 @@ model User {
   threads           ChatThread[]
   notificationReads NotificationRead[]
   matchFeedback     MatchFeedback[]
-  fieldCorrections  FieldCorrection[]
   observations      Observation[]
   csvImports        CsvImport[]
 
@@ -2062,33 +2061,6 @@ model MatchFeedback {
   @@index([targetType, targetId])
   @@index([notificationId])
   @@map("match_feedback")
-}
-
-// ─── Correction ────────────────────────────────────────────────────────────
-
-enum CorrectionTargetType {
-  Notification
-  // other models 
-}
-
-model FieldCorrection {
-  id         String               @id @default(cuid())
-  targetType CorrectionTargetType
-  targetId   String
-  field      String
-  fromValue  Json?
-  toValue    Json?
-  reason     String?
-
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  createdAt DateTime @default(now())
-
-  @@index([targetType, targetId])
-  @@index([userId])
-  @@index([field, createdAt])
-  @@map("field_correction")
 }
 
 // ─── Question ────────────────────────────────────────────────────────────

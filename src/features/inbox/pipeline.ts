@@ -4,7 +4,10 @@ import type { inngest } from "@/inngest/client";
 import type { PdfAttachment } from "@/lib/agent-messages";
 import prisma from "@/lib/db";
 import { sourceRecordOrigin } from "@/lib/provenance/origin";
-import { createWithObservation } from "@/lib/provenance/write";
+import {
+  applyObservation,
+  createWithObservation,
+} from "@/lib/provenance/write";
 import { classifyNotification } from "./agent/classify";
 import { persistMitigationPlans } from "./agent/mitigation/persist";
 import type { InboundEmail } from "./agent/prompt";
@@ -77,22 +80,36 @@ export async function runNotificationPipeline({
     // A marking the source printed beats one the model read out of the prose.
     const tlp = known?.tlp ?? result.tlp;
 
+    // Whoever sent the record. Read before the transaction, because it uses
+    // its own connection.
+    const origin = await sourceRecordOrigin(sourceId);
+
     if (result.action === "update") {
-      // TODO VW-605 (PR 13): a PATCH from this source record.
+      const existingId = result.notificationId;
+      // Throws, so Inngest retries the step and asks the classifier again.
+      if (!existingId) {
+        throw new Error("The classifier chose update without a notification");
+      }
       await prisma.$transaction(async (tx) => {
-        await tx.notification.update({
-          where: { id: result.notificationId },
-          data: {
+        await applyObservation(tx, {
+          entityType: "NOTIFICATION",
+          entityId: existingId,
+          kind: "PATCH",
+          origin,
+          sourceRecordId: sourceId,
+          fields: {
             type: result.type,
             title: result.title,
             summary: result.summary,
-            sourceLinks: {
-              create: {
-                sourceRecordId: sourceId,
-                sourceType: "Link",
-                reasonWhy: result.reasonWhy,
-              },
-            },
+          },
+        });
+        // Source links aren't tracked, so this isn't part of the PATCH.
+        await tx.sourceLink.create({
+          data: {
+            notificationId: existingId,
+            sourceRecordId: sourceId,
+            sourceType: "Link",
+            reasonWhy: result.reasonWhy,
           },
         });
         if (tlp) {
@@ -103,12 +120,9 @@ export async function runNotificationPipeline({
         }
       });
 
-      return result.notificationId;
+      return existingId;
     }
 
-    // Whoever sent the record. Read before the transaction, because it uses
-    // its own connection.
-    const origin = await sourceRecordOrigin(sourceId);
     return prisma.$transaction(async (tx) => {
       const fields = {
         type: result.type,

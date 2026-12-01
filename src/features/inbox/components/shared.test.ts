@@ -90,6 +90,8 @@ describe("attachmentDownloadPath", () => {
 
 describe("notificationActivityRows", () => {
   const user = { id: "u1", name: "Alice", image: null };
+  const createdAt = new Date("2026-08-06T21:12:00Z");
+  const changedAt = new Date("2026-08-08T10:00:00Z");
   const notification = {
     sourceLinks: [
       {
@@ -111,27 +113,40 @@ describe("notificationActivityRows", () => {
         sourceRecord: { id: "s2", channel: "TA4" as const, raw: {} },
       },
     ],
-    fieldCorrections: [
+    history: [
       {
-        id: "f1",
-        field: "priority",
-        fromValue: "Critical",
-        toValue: "High",
+        id: "o1",
+        kind: "CREATE" as const,
+        source: "EMAIL" as const,
+        integrationName: null,
+        actor: null,
+        reason: null,
+        changes: [
+          { field: "type", oldValue: null, newValue: "Advisory", changedAt: createdAt },
+          { field: "title", oldValue: null, newValue: "NPT-PSA", changedAt: createdAt },
+        ],
+      },
+      {
+        id: "o2",
+        kind: "PATCH" as const,
+        source: "MANUAL" as const,
+        integrationName: null,
+        actor: user,
         reason: "Machines are already segmented.",
-        createdAt: new Date("2026-08-08T10:00:00Z"),
-        user,
-        isAgent: false,
+        changes: [
+          { field: "priority", oldValue: "Critical", newValue: "High", changedAt },
+        ],
       },
     ],
   };
 
-  it("turns the first source link into a created row named after the sender", () => {
+  it("turns the CREATE into one created row, by its source, named after the sender", () => {
     expect(notificationActivityRows(notification)).toContainEqual({
       kind: "NOTIFICATION_CREATED",
-      id: "source-s1",
-      createdAt: new Date("2026-08-06T21:12:00Z"),
+      id: "history-o1",
+      createdAt,
+      actor: { name: "VIPER", isAgent: true },
       sourceLabel: "Nephrotek Product Security",
-      reasonWhy: null,
     });
   });
 
@@ -145,18 +160,17 @@ describe("notificationActivityRows", () => {
     });
   });
 
-  it("turns a field correction into a field change row that carries who made it", () => {
+  it("turns a PATCH into a field change row that carries who made it", () => {
     const rows = notificationActivityRows(notification);
     expect(rows).toContainEqual({
       kind: "FIELD_CHANGED",
-      id: "correction-f1",
-      createdAt: new Date("2026-08-08T10:00:00Z"),
+      id: "history-o2-priority",
+      createdAt: changedAt,
       field: "priority",
       from: "Critical",
       to: "High",
       reason: "Machines are already segmented.",
-      user,
-      isAgent: false,
+      actor: { name: "Alice", image: null, isAgent: false },
     });
     expect(rows).toHaveLength(3);
   });

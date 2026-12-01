@@ -294,7 +294,7 @@ async function seedSyngoPlazaVexScenario(userId: string) {
     return;
   }
 
-  const notification = await prisma.notification.create({
+  const notification = await asRaw(prisma).notification.create({
     data: {
       title,
       summary:
@@ -715,7 +715,7 @@ async function seedDeserializationScenario() {
     return;
   }
 
-  const notification = await prisma.notification.create({
+  const notification = await asRaw(prisma).notification.create({
     data: {
       title,
       summary:

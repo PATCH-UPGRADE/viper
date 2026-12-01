@@ -2,6 +2,7 @@ import type { EmailReceivedEvent } from "resend";
 import { z } from "zod";
 import type { ReadReceipt } from "@/components/read-receipts";
 import { externalMappingSelect } from "@/features/integrations/core/urls";
+import type { HistoryItem } from "@/lib/provenance/read";
 import {
   type AssetStatus,
   type Prisma,
@@ -191,14 +192,6 @@ export type AffectedAssetsSummary = {
   NO_ISSUES: AffectedAssetGroupSummary[];
 };
 
-export const fieldCorrectionInclude = {
-  user: { select: { id: true, name: true, image: true } },
-} satisfies Prisma.FieldCorrectionInclude;
-
-export type NotificationFieldCorrection = Prisma.FieldCorrectionGetPayload<{
-  include: typeof fieldCorrectionInclude;
-}> & { isAgent: boolean };
-
 /** Every reader of a notification, for the header read receipts. */
 export const readReceiptSelect = {
   readAt: true,
@@ -224,7 +217,8 @@ export type NotificationDetailWithRelations = Omit<
   })[];
   vulnerabilities: NotificationDetailSourceRecord["vulnerabilities"];
   affectedAssets: AffectedAssetsSummary;
-  fieldCorrections: NotificationFieldCorrection[];
+  /** Each write to the notification, from `readHistory`. */
+  history: HistoryItem[];
   readReceipts: ReadReceipt[];
 };
 

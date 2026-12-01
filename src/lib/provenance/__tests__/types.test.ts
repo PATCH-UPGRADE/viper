@@ -95,6 +95,13 @@ describe("provenance types", () => {
     ({ lastCommentAt: new Date() }) satisfies Data;
     // @ts-expect-error a tracked field needs an observation
     ({ summary: "Patch" }) satisfies Data;
+
+    type NotificationData = Parameters<
+      typeof updateIgnoredFields<"NOTIFICATION">
+    >[3];
+    ({ priorityReasonWhy: "Exploited" }) satisfies NotificationData;
+    // @ts-expect-error a tracked field needs an observation
+    ({ priority: "Critical" }) satisfies NotificationData;
   });
 
   it("takes a transaction and not the client", () => {
@@ -128,15 +135,29 @@ describe("provenance types", () => {
       // @ts-expect-error a write through a dynamic model name
       tx[model].create) satisfies unknown;
 
+    ((client: Client) => client.notification.findMany()) satisfies unknown;
+    // @ts-expect-error a write on the client
+    ((client: Client) => client.notification.create) satisfies unknown;
+    ((tx: TransactionClient) =>
+      // @ts-expect-error a write on a transaction
+      tx.notification.update) satisfies unknown;
+    ((tx: TransactionClient, model: "notification" | "issue") =>
+      // @ts-expect-error a write through a dynamic model name
+      tx[model].deleteMany) satisfies unknown;
+
     type Writable = { upsert: unknown };
     // @ts-expect-error a delegate that can't write
     ((client: Client): Writable => client.asset) satisfies unknown;
     // @ts-expect-error a delegate that can't write
     ((client: Client): Writable => client.workOrderTicket) satisfies unknown;
+    // @ts-expect-error a delegate that can't write
+    ((client: Client): Writable => client.notification) satisfies unknown;
     ((client: Client): Writable => asRaw(client).asset) satisfies unknown;
     ((tx: TransactionClient): Writable => asRaw(tx).asset) satisfies unknown;
     ((tx: TransactionClient): Writable =>
       asRaw(tx).workOrderTicket) satisfies unknown;
+    ((tx: TransactionClient): Writable =>
+      asRaw(tx).notification) satisfies unknown;
   });
 
   it("keeps the types inferred from a narrowed delegate", () => {

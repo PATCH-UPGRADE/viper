@@ -11,6 +11,7 @@ import {
   SyncStatusEnum,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { asRaw } from "@/lib/db-raw";
 import { createIntegrationToken } from "@/lib/tokens";
 import {
   AUTH_TOKEN,
@@ -330,7 +331,7 @@ describe("Remediations Endpoint (/remediations)", () => {
         (l) => l.notificationId,
       )?.notificationId;
       if (notificationId) {
-        await prisma.notification
+        await asRaw(prisma).notification
           .delete({ where: { id: notificationId } })
           .catch(() => {});
       }

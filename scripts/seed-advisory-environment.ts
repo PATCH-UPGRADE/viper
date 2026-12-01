@@ -228,7 +228,7 @@ async function assetsInScopeOf(matchings: MatchingRow[]) {
 }
 
 async function resetInboxEnvironment() {
-  const notifications = await prisma.notification.deleteMany({});
+  const notifications = await asRaw(prisma).notification.deleteMany({});
   // A source is orphaned when nothing links to it any more.
   const orphanSources = await prisma.sourceRecord.deleteMany({
     where: { links: { none: {} } },

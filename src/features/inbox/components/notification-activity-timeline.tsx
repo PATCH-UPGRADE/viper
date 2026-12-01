@@ -35,7 +35,8 @@ const rowBody = (row: NotificationActivityRow) => {
     case "NOTIFICATION_CREATED":
       return (
         <span className="text-foreground">
-          Created this notification from {row.sourceLabel}
+          Created this notification
+          {row.sourceLabel ? ` from ${row.sourceLabel}` : ""}
         </span>
       );
     case "SOURCE_LINKED":
@@ -63,10 +64,9 @@ const rowBody = (row: NotificationActivityRow) => {
   }
 };
 
+// The classifier links a source, so a link is VIPER's.
 const rowActor = (row: NotificationActivityRow): TimelineActor =>
-  row.kind === "FIELD_CHANGED"
-    ? { name: row.user.name, image: row.user.image, isAgent: row.isAgent }
-    : VIPER_ACTOR;
+  row.kind === "SOURCE_LINKED" ? VIPER_ACTOR : row.actor;
 
 export const NotificationActivityTimeline = ({
   notification,

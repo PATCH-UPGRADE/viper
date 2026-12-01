@@ -43,7 +43,7 @@ function assertLocalDatabase() {
 }
 
 async function clean() {
-  const notifications = await prisma.notification.deleteMany({
+  const notifications = await asRaw(prisma).notification.deleteMany({
     where: { title: { startsWith: TAG } },
   });
   const assets = await asRaw(prisma).asset.deleteMany({
@@ -172,7 +172,7 @@ async function seed() {
 
   for (const row of notifications) {
     const at = hoursAgo(row.hours);
-    await prisma.notification.create({
+    await asRaw(prisma).notification.create({
       data: {
         title: `${TAG} ${row.title}`,
         summary: row.title,

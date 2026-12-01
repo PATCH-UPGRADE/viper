@@ -2,6 +2,8 @@ import "server-only";
 import type {
   FieldChange,
   Observation,
+  PlatformEnum,
+  Prisma,
   ProvenanceEntityType,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
@@ -104,6 +106,53 @@ function sourceKey(source: EntitySource): string {
     default:
       return source.source;
   }
+}
+
+/** What one source told us about an entity, as `readObservations` returns it. */
+export type ObservationItem = Pick<
+  Observation,
+  "id" | "kind" | "source" | "integrationId" | "integrationName" | "observedAt"
+> & {
+  /** Every tracked field the source stated. `{}` on a TOMBSTONE. */
+  fields: Record<string, Prisma.JsonValue>;
+  /** Null once the user is deleted, and for an integration with no actor. */
+  actor: { id: string; name: string; image: string | null } | null;
+  /** The live integration. Null once it is deleted, or for other sources. */
+  integration: { name: string; platform: PlatformEnum } | null;
+};
+
+/**
+ * Every observation of an entity, oldest first. What a source says now is
+ * read from these: see `sourceSays` in the asset drawer. Also lists the
+ * observations that changed nothing, which `readHistory` leaves out.
+ */
+export async function readObservations(
+  client: ProvenanceClient,
+  entityType: ProvenanceEntityType,
+  entityId: string,
+): Promise<ObservationItem[]> {
+  const rows = await client.observation.findMany({
+    where: { entityType, entityId },
+    orderBy: { seq: "asc" },
+    select: {
+      id: true,
+      kind: true,
+      source: true,
+      integrationId: true,
+      integrationName: true,
+      observedAt: true,
+      fields: true,
+      actor: { select: { id: true, name: true, image: true } },
+      integration: { select: { name: true, platform: true } },
+    },
+  });
+  return rows.map(({ fields, ...row }) => ({
+    ...row,
+    fields:
+      fields && typeof fields === "object" && !Array.isArray(fields)
+        ? (fields as Record<string, Prisma.JsonValue>)
+        : {},
+  }));
 }
 
 /** One write to an entity, with the fields it changed. */

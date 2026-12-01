@@ -49,6 +49,9 @@ interface DashboardDrawerShellProps {
   title: ReactNode;
   description: ReactNode;
   tabs: DrawerTab[];
+  /** The open tab, for a drawer that switches tabs itself. Leave both out to let the shell do it. */
+  tab?: string;
+  onTabChange?: (tab: string) => void;
   children?: ReactNode;
 }
 
@@ -65,10 +68,19 @@ export function DashboardDrawerShell({
   title,
   description,
   tabs,
+  tab,
+  onTabChange,
   children,
 }: DashboardDrawerShellProps) {
   const isMobile = useIsMobile();
-  const [activeTab, setActiveTab] = useState(tabs[0]?.value);
+  const [uncontrolledTab, setUncontrolledTab] = useState(tabs[0]?.value);
+  // A controlled drawer still hears about the shell's own switches: a drop
+  // opens the drop tab, and closing goes back to the first tab.
+  const activeTab = tab ?? uncontrolledTab;
+  const setActiveTab = (next: string) => {
+    setUncontrolledTab(next);
+    onTabChange?.(next);
+  };
   const [dragging, setDragging] = useState(false);
   const dropTab = tabs.find((tab) => tab.dropZone);
   const dropZone = dropTab?.dropZone;

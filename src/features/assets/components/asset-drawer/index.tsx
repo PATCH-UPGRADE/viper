@@ -7,10 +7,11 @@ import {
   InboxIcon,
   ListChecksIcon,
   MessageSquare,
+  PlugIcon,
   ServerIcon,
   Wrench,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { DashboardDrawerShell } from "@/components/dashboard-drawers";
 import { Badge } from "@/components/ui/badge";
 import { AIChat } from "@/features/chat/components/chat";
@@ -34,6 +35,8 @@ import { LinkedWorkOrdersTable } from "@/features/tracking/components/linked-wor
 import { useLinkedWorkOrders } from "@/features/tracking/hooks/use-tracking";
 import { relativeTime } from "@/lib/date-utils";
 import { useFeature } from "@/lib/features/client";
+import { useAssetProvenance } from "../../hooks/use-assets";
+import { assetActivity, assetSources, fieldsBySource } from "../../provenance";
 import type { AssetDashboardRow } from "../../types";
 import {
   getAssetDeviceTypeLabel,
@@ -42,6 +45,7 @@ import {
 } from "../../utils";
 import { TrackWorkOrdersSection } from "../asset-qr-pdf-link";
 import { assetStatusVariant, OverviewSection } from "./overview-section";
+import { AssetSourcesTab } from "./sources-tab";
 
 interface AssetDashboardDrawerProps {
   asset: AssetDashboardRow;
@@ -77,6 +81,29 @@ export function AssetDashboardDrawer({
 }: AssetDashboardDrawerProps) {
   const { userRole } = useChatUI();
   const chatEnabled = useFeature(FEATURE_CHAT);
+  const [tab, setTab] = useState("overview");
+  const { data: provenance } = useAssetProvenance(asset.id);
+
+  // Everything the Overview and Sources tabs show about where the asset's
+  // values came from, read from its observations and field changes.
+  const derived = useMemo(() => {
+    if (!provenance) return undefined;
+    const sources = assetSources(
+      provenance.observations,
+      asset.externalMappings,
+    );
+    return {
+      sources,
+      history: provenance.history,
+      activity: assetActivity(provenance),
+      rows: fieldsBySource({
+        asset,
+        deviceType: getAssetDeviceTypeLabel(asset),
+        sources,
+        provenance,
+      }),
+    };
+  }, [asset, provenance]);
 
   const remediations = securityRemediationsOf(asset.issues);
   // The tab badges read the first page's total. The tables share that page
@@ -155,7 +182,13 @@ export function AssetDashboardDrawer({
       value: "overview",
       label: "Overview",
       icon: FileText,
-      content: <OverviewSection asset={asset} />,
+      content: (
+        <OverviewSection
+          asset={asset}
+          provenance={derived}
+          onCompare={() => setTab("sources")}
+        />
+      ),
     },
     {
       value: "inbox",
@@ -227,6 +260,19 @@ export function AssetDashboardDrawer({
       count: remediations.length,
       content: <RemediationCardList remediations={remediations} />,
     },
+    {
+      value: "sources",
+      label: "Sources",
+      icon: PlugIcon,
+      count: derived?.sources.length,
+      content: (
+        <AssetSourcesTab
+          assetId={asset.id}
+          sources={derived?.sources}
+          rows={derived?.rows}
+        />
+      ),
+    },
     ...(chatEnabled ? [chatTab] : []),
   ];
 
@@ -251,6 +297,8 @@ export function AssetDashboardDrawer({
         title={<AssetDrawerTitle asset={asset} />}
         description={description}
         tabs={tabs}
+        tab={tab}
+        onTabChange={setTab}
       >
         {children}
       </DashboardDrawerShell>

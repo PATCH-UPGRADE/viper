@@ -1,0 +1,111 @@
+"use client";
+
+import { atom } from "jotai";
+import {
+  BotIcon,
+  CodeIcon,
+  type LucideIcon,
+  MailIcon,
+  PlugIcon,
+  UserIcon,
+} from "lucide-react";
+import { SourceList } from "@/components/sources";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { ProvenanceSource } from "@/generated/prisma";
+import { relativeTime } from "@/lib/date-utils";
+import { cn } from "@/lib/utils";
+import {
+  type AssetSourceView,
+  type FieldSetter,
+  sourceStatusText,
+  writerLabel,
+} from "../../provenance";
+
+/**
+ * Whether the overview shows who set each field. It stays as it was when
+ * another asset's drawer opens.
+ */
+export const showFieldSourcesAtom = atom(false);
+
+export const SOURCE_ICONS: Record<ProvenanceSource, LucideIcon> = {
+  INTEGRATION: PlugIcon,
+  MANUAL: UserIcon,
+  API_CLIENT: CodeIcon,
+  AUTOMATION: BotIcon,
+  EMAIL: MailIcon,
+};
+
+export function SourceIcon({
+  source,
+  className,
+}: {
+  source: ProvenanceSource;
+  className?: string;
+}) {
+  const Icon = SOURCE_ICONS[source];
+  return (
+    <Icon
+      aria-hidden
+      className={cn("size-3.5 shrink-0 text-muted-foreground", className)}
+    />
+  );
+}
+
+/** "3 days ago", without the "about" that hardly helps on a small line. */
+export const shortAgo = (date: Date) =>
+  relativeTime(date).replace(/^about /, "");
+
+/** "Fleet · 2 hours ago", or "Manual · Ada Lovelace · 3 days ago". */
+export const setByText = ({ item, change }: FieldSetter) =>
+  `${writerLabel(item)} · ${shortAgo(new Date(change.changedAt))}`;
+
+/** The small line under a field that says where its value came from. */
+export function FieldSourceLine({
+  setter,
+  fallback,
+}: {
+  setter: FieldSetter | null | undefined;
+  /** Shown when no source set the field, e.g. "From Product". */
+  fallback?: string;
+}) {
+  if (!setter && !fallback) return null;
+  return (
+    <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+      {setter && <SourceIcon source={setter.item.source} className="size-3" />}
+      <span>{setter ? setByText(setter) : fallback}</span>
+    </div>
+  );
+}
+
+/** Where VIPER gets its information about the asset, one row per source. */
+export function AssetSourceList({
+  sources,
+}: {
+  sources: AssetSourceView[] | undefined;
+}) {
+  if (!sources) {
+    return (
+      <output aria-label="Loading sources" className="flex flex-col gap-2">
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-12 w-full" />
+      </output>
+    );
+  }
+  return (
+    <SourceList
+      emptyMessage="No source has said anything about this asset."
+      items={sources.map((view) => ({
+        key: view.key,
+        icon: SOURCE_ICONS[view.source],
+        name: view.label,
+        tag: view.removed
+          ? "Removed"
+          : view.platform === "CSV_UPLOAD"
+            ? "CSV"
+            : undefined,
+        meta: sourceStatusText(view, shortAgo),
+        links: view.links,
+      }))}
+    />
+  );
+}

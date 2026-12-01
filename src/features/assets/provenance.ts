@@ -211,6 +211,21 @@ const mappingSource = (mapping: AssetSourceMapping): EntitySource => ({
   platform: mapping.integration.platform,
 });
 
+/** Items by key, each group in the order the items came. */
+function groupBy<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
+}
+
 /** A value a source states, and the observation that last stated it. */
 export interface SaidValue {
   value: Json;
@@ -240,11 +255,16 @@ export function sourceSays(
     }
     if (o.kind !== "PATCH") break;
   }
-  // Rows are written only on a change, so walk back to the first report.
+  // Rows are written only on a change, so walk back to the first report. A
+  // PATCH that leaves the field out says nothing about it, but a CREATE or
+  // SNAPSHOT that leaves it out had stopped reporting it, which ends the run.
   for (const [field, entry] of Object.entries(said)) {
     for (let j = entry.index - 1; j >= 0; j--) {
       if (mine[j].kind === "TOMBSTONE") break;
-      if (!Object.hasOwn(mine[j].fields, field)) continue;
+      if (!Object.hasOwn(mine[j].fields, field)) {
+        if (mine[j].kind === "PATCH") continue;
+        break;
+      }
       if (!sameAssetValue(field, mine[j].fields[field], entry.value)) break;
       entry.since = mine[j].observedAt;
     }
@@ -265,11 +285,10 @@ export function sourceSays(
 function mergedSays(
   mine: readonly ObservationItem[],
 ): Record<string, SaidValue> {
-  const streams = new Map<string, ObservationItem[]>();
-  for (const o of mine) {
-    const stream = o.integrationId ?? o.integrationName ?? "";
-    streams.set(stream, [...(streams.get(stream) ?? []), o]);
-  }
+  const streams = groupBy(
+    mine,
+    (o) => o.integrationId ?? o.integrationName ?? "",
+  );
   if (streams.size === 1) return sourceSays(mine);
 
   const position = new Map(mine.map((o, i) => [o.id, i]));
@@ -336,11 +355,7 @@ export function assetSources(
   observations: readonly ObservationItem[],
   mappings: readonly AssetSourceMapping[],
 ): AssetSourceView[] {
-  const byKey = new Map<string, ObservationItem[]>();
-  for (const o of observations) {
-    const key = sourceKeyOf(o);
-    byKey.set(key, [...(byKey.get(key) ?? []), o]);
-  }
+  const byKey = groupBy(observations, sourceKeyOf);
   const mappingsOf = (key: string) =>
     mappings.filter((m) => entitySourceKey(mappingSource(m)) === key);
 
@@ -422,6 +437,21 @@ export interface FieldSetter {
   label: SourceLabel;
 }
 
+/**
+ * The observation a history item is. `getProvenanceInternal` reads the history
+ * first, so every item's observation was there to read.
+ */
+function observationOf(
+  byId: ReadonlyMap<string, ObservationItem>,
+  item: HistoryItem,
+): ObservationItem {
+  const observation = byId.get(item.id);
+  if (!observation) {
+    throw new Error(`History item ${item.id} has no observation`);
+  }
+  return observation;
+}
+
 /** The newest change of each field, which says who set its current value. */
 export function fieldSetters({
   history,
@@ -433,12 +463,8 @@ export function fieldSetters({
   const observationById = new Map(observations.map((o) => [o.id, o]));
   const setters: Record<string, FieldSetter> = {};
   for (const item of history) {
-    const observation = observationById.get(item.id);
-    // Every history item is an observation, so the fallback is only a guard.
     const label = sourceLabel(
-      entitySourceOf(
-        observation ?? { ...item, integrationId: null, integration: null },
-      ),
+      entitySourceOf(observationOf(observationById, item)),
     );
     for (const change of item.changes) {
       setters[change.field] = { item, change, label };
@@ -586,13 +612,11 @@ export interface ActivityEntry {
 
 /** The asset's history, newest first, each write with its source's key. */
 export function assetActivity(provenance: AssetProvenance): ActivityEntry[] {
-  const keyOfObservation = new Map(
-    provenance.observations.map((o) => [o.id, sourceKeyOf(o)]),
+  const observationById = new Map(
+    provenance.observations.map((o) => [o.id, o]),
   );
   return [...provenance.history].reverse().map((item) => ({
     item,
-    sourceKey:
-      keyOfObservation.get(item.id) ??
-      sourceKeyOf({ ...item, integrationId: null, integration: null }),
+    sourceKey: sourceKeyOf(observationOf(observationById, item)),
   }));
 }

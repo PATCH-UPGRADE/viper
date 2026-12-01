@@ -10,6 +10,7 @@ import {
   UserIcon,
 } from "lucide-react";
 import { SourceList } from "@/components/sources";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProvenanceSource } from "@/generated/prisma";
 import { relativeTime } from "@/lib/date-utils";
@@ -105,12 +106,44 @@ export function FieldSourceLine({
   );
 }
 
+/**
+ * Stands in for provenance that failed to load. Each view that shows a
+ * loading state while `assets.getProvenanceInternal` runs shows this instead
+ * once it has failed.
+ */
+export function ProvenanceLoadError({
+  what,
+  onRetry,
+}: {
+  /** What failed to load, e.g. "sources". */
+  what: string;
+  onRetry: () => void;
+}) {
+  return (
+    <p
+      role="alert"
+      className="inline-flex items-center gap-2 text-sm text-muted-foreground"
+    >
+      Failed to load {what}.
+      <Button variant="outline" size="sm" onClick={onRetry}>
+        Retry
+      </Button>
+    </p>
+  );
+}
+
 /** Where VIPER gets its information about the asset, one row per source. */
 export function AssetSourceList({
   sources,
+  onRetry,
 }: {
   sources: AssetSourceView[] | undefined;
+  /** Set when the sources failed to load. */
+  onRetry?: () => void;
 }) {
+  if (!sources && onRetry) {
+    return <ProvenanceLoadError what="sources" onRetry={onRetry} />;
+  }
   if (!sources) {
     return (
       <output aria-label="Loading sources" className="flex flex-col gap-2">

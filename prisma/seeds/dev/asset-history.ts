@@ -201,10 +201,15 @@ export async function seedAssetHistory(userId: string) {
     },
   ];
 
-  // In order, one transaction each, as separate writes would be.
-  for (const step of steps) {
-    await prisma.$transaction((tx) => applyObservation(tx, step));
-  }
+  // In order, and all in one transaction: a failure part way would leave a
+  // history that the check above then takes as done. Each write still reads
+  // what the ones before it wrote, as separate writes would.
+  await prisma.$transaction(
+    async (tx) => {
+      for (const step of steps) await applyObservation(tx, step);
+    },
+    { timeout: 30_000 },
+  );
 
   console.log(`✅ Seeded the history of ${ASSET_ID}`);
 }

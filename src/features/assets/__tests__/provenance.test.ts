@@ -158,6 +158,24 @@ describe("sourceSays", () => {
     expect(sourceSays(mine)).toEqual({});
   });
 
+  it("starts a value's run again after a snapshot left the field out", () => {
+    const mine = [
+      fleet("CREATE", 1, { ip: "10.0.0.1" }),
+      fleet("SNAPSHOT", 5, { serialNumber: "SN-1" }),
+      fleet("SNAPSHOT", 9, { ip: "10.0.0.1", serialNumber: "SN-1" }),
+    ];
+    expect(sourceSays(mine).ip.since).toEqual(day(9));
+  });
+
+  it("reaches past a patch that left the field out", () => {
+    const mine = [
+      manual(1, { ip: "10.0.0.1" }),
+      manual(5, { hostname: "ct-3" }),
+      manual(9, { ip: "10.0.0.1" }),
+    ];
+    expect(sourceSays(mine).ip.since).toEqual(day(1));
+  });
+
   it("keeps a person's edits since, field by field", () => {
     const mine = [
       manual(3, { serialNumber: "SN-9" }),

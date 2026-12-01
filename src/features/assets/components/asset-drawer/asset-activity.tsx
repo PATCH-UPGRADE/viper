@@ -29,6 +29,7 @@ import {
   TRACKED_ASSET_FIELDS,
   type TrackedAssetField,
 } from "../../provenance";
+import { ProvenanceLoadError } from "./provenance-parts";
 
 /** Newest events shown at first, and added by each "Load more". */
 const ACTIVITY_PAGE_SIZE = 5;
@@ -107,9 +108,12 @@ function WriteBody({
 export function AssetActivitySection({
   entries,
   sources,
+  onRetry,
 }: {
   entries: ActivityEntry[] | undefined;
   sources: AssetSourceView[] | undefined;
+  /** Set when the activity failed to load. */
+  onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [field, setField] = useState(ALL);
@@ -198,6 +202,8 @@ export function AssetActivitySection({
               : "No activity matches these filters."
           }
         />
+      ) : onRetry ? (
+        <ProvenanceLoadError what="activity" onRetry={onRetry} />
       ) : (
         <p className="text-sm text-muted-foreground">Loading activity…</p>
       )}

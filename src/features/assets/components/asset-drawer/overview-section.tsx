@@ -73,11 +73,14 @@ export function OverviewSection({
   asset,
   provenance,
   onCompare,
+  onRetry,
 }: {
   asset: AssetDashboardRow;
   provenance: OverviewProvenance | undefined;
   /** Opens the Sources tab. */
   onCompare: () => void;
+  /** Set when the provenance failed to load. */
+  onRetry?: () => void;
 }) {
   const [showSources] = useAtom(showFieldSourcesAtom);
 
@@ -180,7 +183,7 @@ export function OverviewSection({
           </Button>
         }
       >
-        <AssetSourceList sources={provenance?.sources} />
+        <AssetSourceList sources={provenance?.sources} onRetry={onRetry} />
       </DrawerSection>
 
       <DrawerSection title="Device Utilization">
@@ -217,6 +220,7 @@ export function OverviewSection({
         key={asset.id}
         entries={provenance?.activity}
         sources={provenance?.sources}
+        onRetry={onRetry}
       />
     </DrawerSections>
   );

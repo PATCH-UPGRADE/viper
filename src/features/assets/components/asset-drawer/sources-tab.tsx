@@ -22,6 +22,7 @@ import {
 } from "../../provenance";
 import {
   FieldSourceLine,
+  ProvenanceLoadError,
   SourceIcon,
   shortAgo,
   sourceOrderAtom,
@@ -117,7 +118,7 @@ function Cell({ cell }: { cell: MatrixCell | undefined }) {
 
 function CurrentCell({ row }: { row: MatrixRow }) {
   return (
-    <td className="sticky left-[130px] z-10 w-[180px] min-w-[180px] max-w-[180px] border-r-2 border-b bg-background px-3 py-2.5 align-top">
+    <td className="z-10 w-[180px] min-w-[180px] max-w-[180px] border-r-2 border-b bg-background px-3 py-2.5 align-top sm:sticky sm:left-[130px]">
       <div className="break-words font-medium">
         {row.currentText ?? <span className="text-muted-foreground">—</span>}
       </div>
@@ -136,16 +137,21 @@ function CurrentCell({ row }: { row: MatrixRow }) {
 /**
  * Every tracked field of the asset against what each source says about it.
  * Source columns can be dragged, or moved with the arrow keys on their grip.
+ * The Field and Current columns stay pinned while the sources scroll, except
+ * on a narrow screen, where together they would leave the sources no room.
  */
 export function AssetSourcesTab({
   assetId,
   sources,
   rows,
+  onRetry,
 }: {
   assetId: string;
   /** Undefined while they load. */
   sources: AssetSourceView[] | undefined;
   rows: MatrixRow[] | undefined;
+  /** Set when they failed to load. */
+  onRetry?: () => void;
 }) {
   const [orders, setOrders] = useAtom(sourceOrderAtom);
   const order = orders[assetId] ?? NO_ORDER;
@@ -164,6 +170,9 @@ export function AssetSourcesTab({
     return [...list].sort((a, b) => rank(a) - rank(b));
   }, [sources, order]);
 
+  if ((!sources || !rows) && onRetry) {
+    return <ProvenanceLoadError what="sources" onRetry={onRetry} />;
+  }
   if (!sources || !rows) {
     return (
       <output aria-label="Loading sources" className="flex flex-col gap-3">
@@ -249,13 +258,13 @@ export function AssetSourcesTab({
             <tr>
               <th
                 scope="col"
-                className="sticky top-0 left-0 z-30 w-[130px] min-w-[130px] max-w-[130px] border-b bg-muted px-3 py-2.5 text-left align-top font-medium"
+                className="sticky top-0 z-30 w-[130px] min-w-[130px] max-w-[130px] border-b bg-muted px-3 py-2.5 text-left align-top font-medium sm:left-0"
               >
                 Field
               </th>
               <th
                 scope="col"
-                className="sticky top-0 left-[130px] z-30 w-[180px] min-w-[180px] max-w-[180px] border-r-2 border-b bg-muted px-3 py-2.5 text-left align-top font-medium"
+                className="sticky top-0 z-30 w-[180px] min-w-[180px] max-w-[180px] border-r-2 border-b bg-muted px-3 py-2.5 text-left align-top font-medium sm:left-[130px]"
               >
                 Current
               </th>
@@ -349,7 +358,7 @@ export function AssetSourcesTab({
               <tr key={row.field}>
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 w-[130px] min-w-[130px] max-w-[130px] border-b bg-background px-3 py-2.5 text-left align-top font-medium"
+                  className="z-10 w-[130px] min-w-[130px] max-w-[130px] border-b bg-background px-3 py-2.5 text-left align-top font-medium sm:sticky sm:left-0"
                 >
                   {row.label}
                   {row.derived && (

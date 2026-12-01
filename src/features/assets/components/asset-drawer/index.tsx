@@ -87,7 +87,14 @@ export function AssetDashboardDrawer({
   const { userRole } = useChatUI();
   const chatEnabled = useFeature(FEATURE_CHAT);
   const [tab, setTab] = useState("overview");
-  const { data: provenance } = useAssetProvenance(asset.id);
+  const { data: provenance, isError, refetch } = useAssetProvenance(asset.id);
+  // Only while there's no data: a failed refetch keeps showing the last one.
+  const onRetry =
+    isError && !provenance
+      ? () => {
+          void refetch();
+        }
+      : undefined;
 
   // Everything the Overview and Sources tabs show about where the asset's
   // values came from, read from its observations and field changes.
@@ -194,6 +201,7 @@ export function AssetDashboardDrawer({
           asset={asset}
           provenance={derived}
           onCompare={() => setTab("sources")}
+          onRetry={onRetry}
         />
       ),
     },
@@ -277,6 +285,7 @@ export function AssetDashboardDrawer({
           assetId={asset.id}
           sources={derived?.sources}
           rows={derived?.rows}
+          onRetry={onRetry}
         />
       ),
     },

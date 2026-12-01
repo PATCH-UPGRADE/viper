@@ -561,10 +561,11 @@ export const assetsRouter = createTRPCRouter({
   getProvenanceInternal: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
-      const [observations, history] = await Promise.all([
-        readObservations(prisma, "ASSET", input.id),
-        readHistory(prisma, "ASSET", input.id),
-      ]);
+      // History first: a write between the two reads then adds an
+      // observation that the history doesn't show, and never a history item
+      // whose observation wasn't read.
+      const history = await readHistory(prisma, "ASSET", input.id);
+      const observations = await readObservations(prisma, "ASSET", input.id);
       const productIds = [
         ...new Set(
           observations.flatMap(({ fields }) => {

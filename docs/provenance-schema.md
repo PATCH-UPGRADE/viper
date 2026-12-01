@@ -38,7 +38,7 @@ Not every field needs a provenance history, so every field on a tracked entity i
 | `WorkOrderTicket` | `targetIntegrationId`, `platformPayload`, `submissionState`, `submissionError`, `submittedAt` | `ignored` | Internal state of the submission job |
 | `WorkOrderTicket` | `isDraft` | `ignored` | A draft has no history until it is promoted, see "rules" |
 | `Notification` | `type`, `title`, `summary`, `priority` | `tracked` | A source, the classifier or a person states them |
-| `Notification` | `priorityReasonWhy` | `ignored` | Triage's `PATCH` of `priority` stores it as `FieldChange.reason` (PR 13). A `CREATE` has no reason, because `reason` covers every field of a write |
+| `Notification` | `priorityReasonWhy` | `ignored` | Triage's `PATCH` of `priority` stores it as `FieldChange.reason`. A `CREATE` has no reason, because `reason` covers every field of a write |
 | `Notification` | `hospitalImpact` | `ignored` | LLM output that triage rewrites as a whole |
 | `Notification` | `details` | `ignored` | Nothing writes it |
 | `Notification` | `sourceLinks` | `ignored` | The `CREATE`'s `sourceRecordId` says which record created it |
@@ -645,9 +645,10 @@ estimates, except for PR 1.
 | 10 | Work order edits in tracking: update, attach, link, reschedule, delete; `updateIgnoredFields` | 1,400 | 9 |
 | 11 | Other work order edits: plan edits, submit, the push-edit response; `deleteDrafts`, narrowing `WorkOrderTicket` | 800 | 10 |
 | 12 | Switch the ticket timeline and overview to `FieldChange`, drop `TicketActivity` | 1,800 | 11 |
-| 13 | Notification edits and timeline, narrowing `Notification`, drop `FieldCorrection` | 700 | 9 |
+| 13 | Notification edits and timeline, narrowing `Notification`, drop `FieldCorrection` | 700 | 12 |
 
-PRs 3 and 4 ship as one GitHub PR. PR 6 can be worked on alongside 2 to 5, and 13 alongside 10 to 12. If PR 4 gets too big, the typed
+PRs 3 and 4 ship as one GitHub PR. PR 6 can be worked on alongside 2 to 5. PR 13 reuses `readHistory` and
+`actorFromObservation` from PR 12. If PR 4 gets too big, the typed
 writes can be their own PR after it. Each PR makes the doc, `CLAUDE.md` and API changes for what it ships.
 
 * PR 2 adds the whole `Observation` and `FieldChange` schema, including every enum value, `sourceRecordId`,
@@ -694,8 +695,6 @@ the code.
 | `Asset.userId` and `Asset.user` are in the asset map | 2 | 5 |
 | Asset writes and syncs still set `Asset.userId` | 3, 4 | 5 |
 | `fleetCreatedEquipmentKeys` reads who created an asset from `Asset.userId` | 4 | 5 |
-| `Notification` isn't narrowed | 4 | 13 |
-| The classifier's update of a notification, triage and `inbox.update` write no observation | 9 | 13 |
 
 ## TODO
 
@@ -717,8 +716,9 @@ the code.
       the end clears the end
 - [x] Add a type test proving that a missing key fails. CI already runs `tsc --noEmit`, which
       turns this into a failed check
-- [ ] Add each read helper for the questions above in the PR that first uses it. So far: `attachSources` (who has
-      written an entity, and who created it) and `readHistory` (an entity's history, PR 12)
+- [x] Add each read helper for the questions above in the PR that first uses it: `attachSources` (who has
+      written an entity, and who created it) and `readHistory` (an entity's history, PR 12, used for notifications in
+      PR 13)
 - [x] Route integration writes for tracked entities through it: `processIntegrationSync`, which also
       serves untracked models like remediations and must skip provenance for them. Replace its
       own `lastSynced = new Date()` with a required `observedAt` parameter, used for `lastSynced` and for every
@@ -740,7 +740,7 @@ the code.
 - [x] Leave `mitigation/persist.ts` without provenance: it only creates drafts, and only deletes ones that
       were never promoted. Its draft deletion uses `deleteDrafts`. Its nested draft creates need nothing, because
       the types don't block nested writes
-- [ ] Route notification writes: `inbox/pipeline.ts`, `triage/persist.ts`, the inbox router,
+- [x] Route notification writes: `inbox/pipeline.ts`, `triage/persist.ts`, the inbox router,
       `analyze-remediation.ts`
 - [x] Set `sourceRecordId` on observations for notifications and emailed work orders
 - [x] Callers using `updateMany` must read the affected rows first to know the old values. Done for the Done
@@ -761,12 +761,12 @@ the code.
 - [x] Add `updateIgnoredFields` and `deleteDrafts`. Test that `updateIgnoredFields` rejects a `tracked` field at
       runtime, and that `deleteDrafts` doesn't delete a ticket that isn't a draft
 - [x] Narrow `Asset`
-- [ ] Narrow each other model in the PR that routes its last write. Add type tests with `@ts-expect-error` for each one:
+- [x] Narrow each other model in the PR that routes its last write. Add type tests with `@ts-expect-error` for each one:
       a write on `prisma`, on `tx` and through a dynamic model name, a delegate passed as a value, and
-      `updateIgnoredFields` with a `tracked` field once it exists. `WorkOrderTicket` is done; `Notification` is PR 13
+      `updateIgnoredFields` with a `tracked` field once it exists
 - [x] Use `asRaw` in the tests and `scripts/` that write assets directly
 - [x] Do the same for work orders
-- [ ] Do the same for notifications (PR 13)
+- [x] Do the same for notifications
 - [x] Route the notification delete in `dev/fleet-integration.ts` too. The seeds in `prisma/seeds/` have no lint
       override
 
@@ -797,10 +797,9 @@ the code.
 - [x] In `recordCreationActivity`, return early when `creatorId` is null, because `TicketActivity.userId` is required
 - [x] Change `isAutomationActor` in `activity-timeline.tsx`, which checks for a shadow user, to compare with
       `AUTOMATION_USER_ID`
-- [ ] Replace that with `source = AUTOMATION` when the ticket timeline switches to `FieldChange`, and do the
-      same for `isAgent` in the inbox router when the notification timeline does. The ticket half is done:
-      `actorFromObservation` reads the source, and `isAutomationActor` stays only for comments, which have no
-      observation. The inbox router's `isAgent` is PR 13
+- [x] Replace that with `source = AUTOMATION` when the ticket timeline switches to `FieldChange`, and do the
+      same for `isAgent` in the inbox router when the notification timeline does. Both timelines use
+      `actorFromObservation`, and `isAutomationActor` stays only for comments, which have no observation
 - [x] Filter the automation user out of `listAssignable`. Shadow users leave that list on their own
 
 ### changing ownership
@@ -829,9 +828,10 @@ the code.
 - [x] Update `overview/server/routers.ts`, which reads status changes and joins through the
       ticket relation (`isDraft`, `summary`). This becomes a second query
 - [x] Drop `TicketActivity` without migrating its rows
-- [ ] Drop `FieldCorrection` without migrating its rows (PR 13)
-- [ ] Remove `recordFieldCorrections`; update `inbox/server/routers.ts` and
-      `notification-activity-timeline.tsx`
+- [x] Drop `FieldCorrection` without migrating its rows
+- [x] Remove `recordFieldCorrections`; update `inbox/server/routers.ts` and
+      `notification-activity-timeline.tsx`. The notification timeline shows each `CREATE` as one "created" entry,
+      named by its source, instead of the entry it built from the `Source` link
 - [x] Update `dev/work-orders.ts` and `seed-recent-changes.ts`
 - [x] Decide how synced changes appear in the timeline. A sync's `FieldChange`s show like any other, named by the
       integration's `integrationName`. A `SNAPSHOT` that changed nothing shows nothing

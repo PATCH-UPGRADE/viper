@@ -2,13 +2,13 @@ import type { EmailReceivedEvent } from "resend";
 import { z } from "zod";
 import type { ReadReceipt } from "@/components/read-receipts";
 import { externalMappingSelect } from "@/features/integrations/core/urls";
-import type { HistoryItem } from "@/lib/provenance/read";
 import {
   type AssetStatus,
   type Prisma,
   TicketCategory,
   type VersionStatus,
 } from "@/generated/prisma";
+import type { HistoryItem } from "@/lib/provenance/read";
 
 // `confidence` is nullable, and `{ not: "Rejected" }` alone also drops NULL rows.
 // Reads across a notification go through `linked` (server/source-links.ts)

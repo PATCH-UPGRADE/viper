@@ -355,26 +355,24 @@ export const notificationsRouter = createTRPCRouter({
   getOne: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
-      const [notification, history, readReceipts] = await Promise.all(
-        [
-          prisma.notification.findUnique({
-            where: { id: input.id },
-            include: {
-              ...notificationDetailInclude,
-              reads: {
-                where: { userId: ctx.auth.user.id },
-                select: { id: true },
-              },
+      const [notification, history, readReceipts] = await Promise.all([
+        prisma.notification.findUnique({
+          where: { id: input.id },
+          include: {
+            ...notificationDetailInclude,
+            reads: {
+              where: { userId: ctx.auth.user.id },
+              select: { id: true },
             },
-          }),
-          readHistory(prisma, "NOTIFICATION", input.id),
-          prisma.notificationRead.findMany({
-            where: { notificationId: input.id },
-            orderBy: { readAt: "desc" },
-            select: readReceiptSelect,
-          }),
-        ],
-      );
+          },
+        }),
+        readHistory(prisma, "NOTIFICATION", input.id),
+        prisma.notificationRead.findMany({
+          where: { notificationId: input.id },
+          orderBy: { readAt: "desc" },
+          select: readReceiptSelect,
+        }),
+      ]);
 
       if (!notification) {
         throw new TRPCError({ code: "NOT_FOUND" });

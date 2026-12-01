@@ -122,8 +122,18 @@ describe("notificationActivityRows", () => {
         actor: null,
         reason: null,
         changes: [
-          { field: "type", oldValue: null, newValue: "Advisory", changedAt: createdAt },
-          { field: "title", oldValue: null, newValue: "NPT-PSA", changedAt: createdAt },
+          {
+            field: "type",
+            oldValue: null,
+            newValue: "Advisory",
+            changedAt: createdAt,
+          },
+          {
+            field: "title",
+            oldValue: null,
+            newValue: "NPT-PSA",
+            changedAt: createdAt,
+          },
         ],
       },
       {
@@ -134,7 +144,12 @@ describe("notificationActivityRows", () => {
         actor: user,
         reason: "Machines are already segmented.",
         changes: [
-          { field: "priority", oldValue: "Critical", newValue: "High", changedAt },
+          {
+            field: "priority",
+            oldValue: "Critical",
+            newValue: "High",
+            changedAt,
+          },
         ],
       },
     ],

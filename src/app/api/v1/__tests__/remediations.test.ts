@@ -331,8 +331,8 @@ describe("Remediations Endpoint (/remediations)", () => {
         (l) => l.notificationId,
       )?.notificationId;
       if (notificationId) {
-        await asRaw(prisma).notification
-          .delete({ where: { id: notificationId } })
+        await asRaw(prisma)
+          .notification.delete({ where: { id: notificationId } })
           .catch(() => {});
       }
       await prisma.remediation

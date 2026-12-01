@@ -514,8 +514,9 @@ export const trackingRouter = createTRPCRouter({
         where,
         select: linkedWorkOrderSelect,
         // TicketStatus declares DONE last, so ascending status lists finished
-        // work after open work.
-        orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+        // work after open work. The id breaks ties, so a page boundary
+        // falls in the same place on every read.
+        orderBy: [{ status: "asc" }, { updatedAt: "desc" }, { id: "desc" }],
       });
       // fetchPaginated types its rows as any. The select decides the row.
       const items: LinkedWorkOrder[] = result.items;

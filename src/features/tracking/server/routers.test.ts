@@ -1275,7 +1275,11 @@ describe("trackingRouter.getManyLinked", () => {
     expect(result.items[0]).not.toHaveProperty("_count");
     const args = mockPrisma.workOrderTicket.findMany.mock.calls[0][0];
     expect(args.where).toEqual({ isDraft: false, ticket: { assetId: "a1" } });
-    expect(args.orderBy).toEqual([{ status: "asc" }, { updatedAt: "desc" }]);
+    expect(args.orderBy).toEqual([
+      { status: "asc" },
+      { updatedAt: "desc" },
+      { id: "desc" },
+    ]);
   });
 
   it("lists the top-level tickets that name a vulnerability or one of its issues", async () => {

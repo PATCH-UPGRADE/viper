@@ -1,12 +1,9 @@
 "use client";
 
-import {
-  CheckIcon,
-  CircleAlertIcon,
-  ExternalLinkIcon,
-  GripVerticalIcon,
-} from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useAtom } from "jotai";
+import { CheckIcon, CircleAlertIcon, GripVerticalIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+import { SourceLink } from "@/components/sources";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,45 +21,16 @@ import {
   rowDiffers,
   sourceDescription,
   sourceStatusText,
-  writerLabel,
 } from "../../provenance";
-import { SourceIcon, shortAgo } from "./provenance-parts";
+import {
+  FieldSourceLine,
+  SourceIcon,
+  shortAgo,
+  sourceOrderAtom,
+} from "./provenance-parts";
 
-// ============================================================================
-// Column order
-// ============================================================================
-
-const orderStorageKey = (assetId: string) =>
-  `viper:asset-source-order:${assetId}`;
-
-/**
- * The order the user dragged the source columns into. Assets have different
- * sources, so it is kept per asset, in this browser only. Storage can be
- * unavailable, and then the order lasts until the drawer closes.
- */
-function useSourceOrder(assetId: string) {
-  const [order, setOrder] = useState<string[]>([]);
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(orderStorageKey(assetId));
-      setOrder(saved ? (JSON.parse(saved) as string[]) : []);
-    } catch {
-      setOrder([]);
-    }
-  }, [assetId]);
-  const save = (keys: string[]) => {
-    setOrder(keys);
-    try {
-      window.localStorage.setItem(
-        orderStorageKey(assetId),
-        JSON.stringify(keys),
-      );
-    } catch {
-      // See above.
-    }
-  };
-  return [order, save] as const;
-}
+/** A stable empty order, so the memo below doesn't rerun every render. */
+const NO_ORDER: string[] = [];
 
 // ============================================================================
 // Cells
@@ -73,20 +41,7 @@ function SourceLinks({ links }: { links: AssetSourceView["links"] }) {
   return (
     <div className="mt-0.5 flex gap-2.5 font-normal">
       {links.map((link) => (
-        <Tooltip key={link.href}>
-          <TooltipTrigger asChild>
-            <a
-              href={link.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-0.5 text-xs text-primary hover:underline"
-            >
-              {link.label}
-              <ExternalLinkIcon className="size-3" />
-            </a>
-          </TooltipTrigger>
-          <TooltipContent>{link.href}</TooltipContent>
-        </Tooltip>
+        <SourceLink key={link.href} link={link} />
       ))}
     </div>
   );
@@ -101,13 +56,7 @@ const cellTip = (cell: MatrixCell) => {
     : `${since} This report never changed the asset.`;
 };
 
-function Cell({
-  cell,
-  showActor,
-}: {
-  cell: MatrixCell | undefined;
-  showActor: boolean;
-}) {
+function Cell({ cell }: { cell: MatrixCell | undefined }) {
   if (!cell) {
     return (
       <td className="border-b border-l px-3 py-2.5 align-top text-muted-foreground">
@@ -154,9 +103,9 @@ function Cell({
               {cell.text ?? (
                 <span className="text-muted-foreground">Empty</span>
               )}
-              {showActor && cell.actorName && (
+              {cell.via && (
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  {cell.actorName}
+                  {cell.via}
                 </div>
               )}
             </div>
@@ -170,21 +119,14 @@ function Cell({
 
 function CurrentCell({ row }: { row: MatrixRow }) {
   return (
-    <td className="sticky left-[130px] z-10 w-[180px] min-w-[180px] max-w-[180px] border-r-2 border-b bg-background px-3 py-2.5 align-top font-medium">
-      <div className="break-words">
+    <td className="sticky left-[130px] z-10 w-[180px] min-w-[180px] max-w-[180px] border-r-2 border-b bg-background px-3 py-2.5 align-top">
+      <div className="break-words font-medium">
         {row.currentText ?? <span className="text-muted-foreground">—</span>}
       </div>
-      {row.setter && (
-        <div className="mt-0.5 text-xs font-normal text-muted-foreground">
-          {writerLabel(row.setter.item)} ·{" "}
-          {shortAgo(new Date(row.setter.item.observedAt))}
-        </div>
-      )}
-      {row.isDefault && (
-        <div className="mt-0.5 text-xs font-normal text-muted-foreground">
-          Column default
-        </div>
-      )}
+      <FieldSourceLine
+        setter={row.setter}
+        fallback={row.isDefault ? "Column default" : undefined}
+      />
     </td>
   );
 }
@@ -207,7 +149,10 @@ export function AssetSourcesTab({
   sources: AssetSourceView[] | undefined;
   rows: MatrixRow[] | undefined;
 }) {
-  const [order, setOrder] = useSourceOrder(assetId);
+  const [orders, setOrders] = useAtom(sourceOrderAtom);
+  const order = orders[assetId] ?? NO_ORDER;
+  const setOrder = (keys: string[]) =>
+    setOrders((all) => ({ ...all, [assetId]: keys }));
   const [diffOnly, setDiffOnly] = useState(false);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
@@ -245,6 +190,9 @@ export function AssetSourcesTab({
     keys.splice(Math.max(0, Math.min(keys.length, toIndex)), 0, key);
     setOrder(keys);
   };
+  // The dragged column takes the target's place: after it when dragged
+  // right, before it when dragged left. The drop line is drawn on that side.
+  const dragIndex = ordered.findIndex((s) => s.key === dragKey);
   const dropOn = (targetKey: string) => {
     if (dragKey && dragKey !== targetKey) {
       move(
@@ -342,7 +290,9 @@ export function AssetSourcesTab({
                     dragKey === s.key && "opacity-45",
                     dropKey === s.key &&
                       dragKey !== s.key &&
-                      "shadow-[inset_3px_0_0_var(--primary)]",
+                      (dragIndex < i
+                        ? "shadow-[inset_-3px_0_0_var(--primary)]"
+                        : "shadow-[inset_3px_0_0_var(--primary)]"),
                   )}
                 >
                   <div className="flex items-start gap-1">
@@ -411,11 +361,7 @@ export function AssetSourcesTab({
                 </th>
                 <CurrentCell row={row} />
                 {ordered.map((s) => (
-                  <Cell
-                    key={s.key}
-                    cell={row.cells[s.key]}
-                    showActor={s.source !== "INTEGRATION"}
-                  />
+                  <Cell key={s.key} cell={row.cells[s.key]} />
                 ))}
               </tr>
             ))}

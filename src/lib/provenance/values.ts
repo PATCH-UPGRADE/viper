@@ -1,6 +1,7 @@
 import "server-only";
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@/generated/prisma";
+import type { Labeled } from "./display";
 import type { EntityDefinition, ProvenanceTransaction } from "./types";
 
 // biome-ignore lint/suspicious/noExplicitAny: works for every tracked model
@@ -12,9 +13,6 @@ export type AnyEntityDefinition = EntityDefinition<any>;
  * its sorted member ids here, and a list of `{ id, label }` once stored.
  */
 export type Values = Record<string, Prisma.JsonValue>;
-
-/** A member of a stored foreign key or set. */
-type Labeled = { id: string; label: string };
 
 /**
  * The value as JSON stores it: a Date becomes a string, a key that is

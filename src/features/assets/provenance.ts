@@ -11,8 +11,18 @@ import {
   type VersionStatus,
 } from "@/generated/prisma";
 import { parseLocation } from "@/lib/markdown/asset";
+import {
+  entitySourceKey,
+  isLabeled,
+  type Labeled,
+  labeledId,
+  personName,
+  SOURCE_ORDER,
+  SOURCE_TYPE_LABELS,
+} from "@/lib/provenance/display";
 import type { HistoryItem, ObservationItem } from "@/lib/provenance/read";
-import { VERSION_STATUS_LABELS } from "./utils";
+import type { EntitySource } from "@/lib/provenance/types";
+import { assetSourceBlock, VERSION_STATUS_LABELS } from "./utils";
 
 type Json = Prisma.JsonValue;
 
@@ -50,18 +60,6 @@ export const TRACKED_ASSET_FIELDS = [
 export type TrackedAssetField = (typeof TRACKED_ASSET_FIELDS)[number]["field"];
 
 const FOREIGN_KEYS = new Set(["manufacturerId", "productId", "versionId"]);
-
-/** A stored foreign key is `{ id, label }`. */
-type Labeled = { id: string; label: string };
-
-const isLabeled = (value: unknown): value is Labeled =>
-  !!value &&
-  typeof value === "object" &&
-  typeof (value as Labeled).id === "string";
-
-/** The id of a stored foreign key, or null. */
-export const labeledId = (value: unknown): string | null =>
-  isLabeled(value) ? value.id : null;
 
 /** A value as the drawer shows it, or null when it is empty. */
 export function displayAssetValue(
@@ -144,37 +142,44 @@ export function currentAssetValue(
 // Sources
 // ============================================================================
 
-export const SOURCE_TYPE_LABELS: Record<ProvenanceSource, string> = {
-  INTEGRATION: "Integration",
-  MANUAL: "Manual",
-  API_CLIENT: "API",
-  AUTOMATION: "Automation",
-  EMAIL: "Email",
-};
-
-const SOURCE_RANK: Record<ProvenanceSource, number> = {
-  INTEGRATION: 0,
-  MANUAL: 1,
-  API_CLIENT: 2,
-  AUTOMATION: 3,
-  EMAIL: 4,
-};
-
-const DELETED_USER = "Deleted user";
-
 type SourceKeyed = Pick<
   ObservationItem,
-  "source" | "integrationId" | "integrationName"
+  "source" | "integrationId" | "integrationName" | "integration" | "actor"
 >;
 
+/** An observation as the source that wrote it, as `attachSources` names it. */
+const entitySourceOf = (o: SourceKeyed): EntitySource => {
+  switch (o.source) {
+    case "INTEGRATION":
+      return {
+        source: o.source,
+        integrationId: o.integrationId,
+        name: o.integration?.name ?? o.integrationName ?? "",
+        platform: o.integration?.platform ?? null,
+      };
+    case "MANUAL":
+    case "API_CLIENT":
+      return { source: o.source, actor: o.actor };
+    case "AUTOMATION":
+    case "EMAIL":
+      return { source: o.source };
+  }
+};
+
 /**
- * One column per integration, and one per other kind of source: a person's
- * edits share the Manual column, with each value naming who set it.
+ * Which source an observation counts as: the same as on the dashboard. See
+ * `sourceKey`: one per integration, one for every spreadsheet upload, and one
+ * per person and API key.
  */
 export const sourceKeyOf = (o: SourceKeyed): string =>
-  o.source === "INTEGRATION"
-    ? `INTEGRATION:${o.integrationId ?? o.integrationName}`
-    : o.source;
+  entitySourceKey(entitySourceOf(o));
+
+const mappingSource = (mapping: AssetSourceMapping): EntitySource => ({
+  source: "INTEGRATION",
+  integrationId: mapping.integration.id,
+  name: mapping.integration.name,
+  platform: mapping.integration.platform,
+});
 
 /** A value a source states, and the observation that last stated it. */
 export interface SaidValue {
@@ -219,6 +224,41 @@ export function sourceSays(
   );
 }
 
+/**
+ * What a source says now, when it writes through more than one integration:
+ * every spreadsheet upload is its own integration, but they are one source.
+ * Each upload's statement of a field stands until a newer upload states that
+ * field, so a file without a Location column doesn't hide an older file's.
+ *
+ * @param mine one source's observations, oldest first
+ */
+function mergedSays(
+  mine: readonly ObservationItem[],
+): Record<string, SaidValue> {
+  const streams = new Map<string, ObservationItem[]>();
+  for (const o of mine) {
+    const stream = o.integrationId ?? o.integrationName ?? "";
+    streams.set(stream, [...(streams.get(stream) ?? []), o]);
+  }
+  if (streams.size === 1) return sourceSays(mine);
+
+  const position = new Map(mine.map((o, i) => [o.id, i]));
+  const said: Record<string, SaidValue> = {};
+  for (const stream of streams.values()) {
+    for (const [field, value] of Object.entries(sourceSays(stream))) {
+      const current = said[field];
+      if (
+        !current ||
+        (position.get(value.observation.id) ?? 0) >
+          (position.get(current.observation.id) ?? 0)
+      ) {
+        said[field] = value;
+      }
+    }
+  }
+  return said;
+}
+
 /** A mapping of the asset into an integration, from the asset row. */
 export type AssetSourceMapping = UrlBearingMapping & {
   integration: { id: string; name: string; platform: PlatformEnum };
@@ -228,7 +268,7 @@ export type AssetSourceMapping = UrlBearingMapping & {
 export interface AssetSourceView {
   key: string;
   source: ProvenanceSource;
-  /** The integration's name, or the kind of source. */
+  /** The source's name, as the dashboard's Sources column shows it. */
   label: string;
   platform: PlatformEnum | null;
   /** An integration that has since been deleted. */
@@ -237,20 +277,28 @@ export interface AssetSourceView {
   links: { label: string; href: string }[];
   /** The source's newest observation, which may have changed nothing. */
   lastWroteAt: Date | null;
-  /** Who wrote that observation, for people and API keys. */
-  lastActor: string | null;
-  /**
-   * Everyone whose writes are in the column, newest first, for people and API
-   * keys. A person's edits share the Manual column.
-   */
-  actors: string[];
   says: Record<string, SaidValue>;
+}
+
+/** The newest sync and every link of a source's mappings. */
+function mappingSummary(mappings: readonly AssetSourceMapping[]) {
+  const synced = mappings.flatMap(({ lastSynced }) =>
+    lastSynced ? [lastSynced.getTime()] : [],
+  );
+  const links = new Map(
+    mappings.flatMap((m) => mappingLinks(m)).map((link) => [link.href, link]),
+  );
+  return {
+    lastSynced: synced.length > 0 ? new Date(Math.max(...synced)) : null,
+    links: [...links.values()],
+  };
 }
 
 /**
  * Everyone who has said something about the asset, integrations first, then
  * any integration that maps it without having written an observation. Within a
- * kind, the most recent first, and a deleted integration last.
+ * kind, the most recent first, and a deleted integration last. The sources are
+ * the dashboard's: see `sourceKey`.
  */
 export function assetSources(
   observations: readonly ObservationItem[],
@@ -261,52 +309,36 @@ export function assetSources(
     const key = sourceKeyOf(o);
     byKey.set(key, [...(byKey.get(key) ?? []), o]);
   }
+  const mappingsOf = (key: string) =>
+    mappings.filter((m) => entitySourceKey(mappingSource(m)) === key);
 
   const views: AssetSourceView[] = [...byKey].map(([key, mine]) => {
     const newest = mine[mine.length - 1];
-    const mapping = newest.integrationId
-      ? mappings.find((m) => m.integration.id === newest.integrationId)
-      : undefined;
-    const isIntegration = newest.source === "INTEGRATION";
-    const actors =
-      newest.source === "MANUAL" || newest.source === "API_CLIENT"
-        ? [...new Set(mine.map((o) => o.actor?.name ?? DELETED_USER).reverse())]
-        : [];
+    const source = entitySourceOf(newest);
     return {
       key,
       source: newest.source,
-      label: isIntegration
-        ? (newest.integration?.name ?? newest.integrationName ?? "")
-        : SOURCE_TYPE_LABELS[newest.source],
+      label: assetSourceBlock(source).name,
       platform: newest.integration?.platform ?? null,
-      removed: isIntegration && !newest.integrationId,
-      lastSynced: mapping?.lastSynced ?? null,
-      links: mappingLinks(mapping),
+      removed: newest.source === "INTEGRATION" && !newest.integrationId,
+      ...mappingSummary(mappingsOf(key)),
       lastWroteAt: newest.observedAt,
-      lastActor: actors[0] ?? null,
-      actors,
-      says: sourceSays(mine),
+      says: mergedSays(mine),
     };
   });
 
   for (const mapping of mappings) {
-    const key = sourceKeyOf({
-      source: "INTEGRATION",
-      integrationId: mapping.integration.id,
-      integrationName: mapping.integration.name,
-    });
+    const source = mappingSource(mapping);
+    const key = entitySourceKey(source);
     if (views.some((view) => view.key === key)) continue;
     views.push({
       key,
       source: "INTEGRATION",
-      label: mapping.integration.name,
+      label: assetSourceBlock(source).name,
       platform: mapping.integration.platform,
       removed: false,
-      lastSynced: mapping.lastSynced,
-      links: mappingLinks(mapping),
+      ...mappingSummary(mappingsOf(key)),
       lastWroteAt: null,
-      lastActor: null,
-      actors: [],
       says: {},
     });
   }
@@ -315,17 +347,17 @@ export function assetSources(
     view.removed ? 0 : ((view.lastSynced ?? view.lastWroteAt)?.getTime() ?? 0);
   return views.sort(
     (a, b) =>
-      SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || recency(b) - recency(a),
+      SOURCE_ORDER.indexOf(a.source) - SOURCE_ORDER.indexOf(b.source) ||
+      recency(b) - recency(a),
   );
 }
 
 /**
- * What a source column is, for its tooltip: "Integration: Fleet", or "Manual:
- * Seed User, Ada Lovelace" for the people whose edits it holds. VIPER's own
- * writes say VIPER, as the activity does.
+ * What a source column is, for its tooltip: "Integration: Fleet", or "API key:
+ * Blueflow Service". VIPER's own writes say VIPER, as the activity does.
  */
 export function sourceDescription(
-  view: Pick<AssetSourceView, "source" | "label" | "removed" | "actors">,
+  view: Pick<AssetSourceView, "source" | "label" | "removed">,
 ): string {
   const type = SOURCE_TYPE_LABELS[view.source];
   switch (view.source) {
@@ -333,9 +365,7 @@ export function sourceDescription(
       return `${type}: ${view.label}${view.removed ? " (removed)" : ""}`;
     case "MANUAL":
     case "API_CLIENT":
-      return view.actors.length > 0
-        ? `${type}: ${view.actors.join(", ")}`
-        : type;
+      return `${type}: ${view.label}`;
     case "AUTOMATION":
     case "EMAIL":
       return `${type}: VIPER`;
@@ -358,8 +388,7 @@ export function sourceStatusText(
     return "Imported from a CSV file";
   }
   if (!view.lastWroteAt) return "Not synced yet";
-  const by = view.lastActor ? ` by ${view.lastActor}` : "";
-  return `Last wrote ${ago(view.lastWroteAt)}${by}`;
+  return `Last wrote ${ago(view.lastWroteAt)}`;
 }
 
 // ============================================================================
@@ -393,7 +422,7 @@ export function writerLabel(
       return item.integrationName ?? SOURCE_TYPE_LABELS.INTEGRATION;
     case "MANUAL":
     case "API_CLIENT":
-      return `${SOURCE_TYPE_LABELS[item.source]} · ${item.actor?.name ?? DELETED_USER}`;
+      return `${SOURCE_TYPE_LABELS[item.source]} · ${personName(item.actor)}`;
     default:
       return SOURCE_TYPE_LABELS[item.source];
   }
@@ -412,8 +441,8 @@ export interface MatrixCell {
   /** The observation that said it changed the asset. */
   applied: boolean;
   since: Date;
-  /** Who said it, for a column that holds several people. */
-  actorName: string | null;
+  /** Which upload said it, in the spreadsheet source that merges them all. */
+  via: string | null;
   /** Follows the source's product. */
   derived?: boolean;
 }
@@ -435,15 +464,17 @@ export function fieldsBySource({
   asset,
   deviceType,
   sources,
+  setters,
   provenance,
 }: {
   asset: AssetGolden;
   /** The asset's current device type. */
   deviceType: string | null;
   sources: readonly AssetSourceView[];
+  /** `fieldSetters` of the history. */
+  setters: Record<string, FieldSetter>;
   provenance: AssetProvenance;
 }): MatrixRow[] {
-  const setters = fieldSetters(provenance.history);
   const applied = new Set(
     provenance.history.flatMap((item) =>
       item.changes.map((change) => `${item.id}:${change.field}`),
@@ -471,7 +502,7 @@ export function fieldsBySource({
           keyOfObservation.get(setter.item.id) === source.key,
         applied: applied.has(`${said.observation.id}:${field}`),
         since: said.since,
-        actorName: source.source === "INTEGRATION" ? null : actorOf(said),
+        via: isCsv(source) ? uploadOf(said) : null,
       };
     }
     rows.push({
@@ -499,7 +530,7 @@ export function fieldsBySource({
           setsCurrent: false,
           applied: false,
           since: said.since,
-          actorName: null,
+          via: null,
           derived: true,
         };
       }
@@ -517,13 +548,8 @@ export function fieldsBySource({
   return rows;
 }
 
-const actorOf = (said: SaidValue): string | null => {
-  const o = said.observation;
-  if (o.source === "MANUAL" || o.source === "API_CLIENT") {
-    return o.actor?.name ?? DELETED_USER;
-  }
-  return null;
-};
+const uploadOf = ({ observation: o }: SaidValue): string | null =>
+  o.integration?.name ?? o.integrationName;
 
 /** A row where some source disagrees with the asset. */
 export const rowDiffers = (row: MatrixRow): boolean =>
@@ -548,6 +574,6 @@ export function assetActivity(provenance: AssetProvenance): ActivityEntry[] {
     item,
     sourceKey:
       keyOfObservation.get(item.id) ??
-      sourceKeyOf({ ...item, integrationId: null }),
+      sourceKeyOf({ ...item, integrationId: null, integration: null }),
   }));
 }

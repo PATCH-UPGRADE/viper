@@ -36,7 +36,12 @@ import { useLinkedWorkOrders } from "@/features/tracking/hooks/use-tracking";
 import { relativeTime } from "@/lib/date-utils";
 import { useFeature } from "@/lib/features/client";
 import { useAssetProvenance } from "../../hooks/use-assets";
-import { assetActivity, assetSources, fieldsBySource } from "../../provenance";
+import {
+  assetActivity,
+  assetSources,
+  fieldSetters,
+  fieldsBySource,
+} from "../../provenance";
 import type { AssetDashboardRow } from "../../types";
 import {
   getAssetDeviceTypeLabel,
@@ -88,18 +93,20 @@ export function AssetDashboardDrawer({
   // values came from, read from its observations and field changes.
   const derived = useMemo(() => {
     if (!provenance) return undefined;
+    const setters = fieldSetters(provenance.history);
     const sources = assetSources(
       provenance.observations,
       asset.externalMappings,
     );
     return {
       sources,
-      history: provenance.history,
+      setters,
       activity: assetActivity(provenance),
       rows: fieldsBySource({
         asset,
         deviceType: getAssetDeviceTypeLabel(asset),
         sources,
+        setters,
         provenance,
       }),
     };

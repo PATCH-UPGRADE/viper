@@ -72,7 +72,7 @@ describe("actorFromObservation", () => {
         integrationName: null,
         actor,
       }),
-    ).toEqual({ name: "Ada", image: null, isAgent: false, tag: "API" });
+    ).toEqual({ name: "Ada", image: null, isAgent: false, tag: "API key" });
     expect(
       actorFromObservation({ source: "MANUAL", integrationName: null, actor }),
     ).toEqual({ name: "Ada", image: null, isAgent: false });

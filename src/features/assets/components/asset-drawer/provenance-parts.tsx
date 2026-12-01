@@ -31,6 +31,16 @@ export const showFieldSourcesAtom = atomWithStorage(
   false,
 );
 
+/**
+ * The order the user dragged the Sources tab's columns into, by asset id.
+ * Assets have different sources, so it is kept per asset, in this browser
+ * only. Storage can be unavailable, and then it lasts until the page reloads.
+ */
+export const sourceOrderAtom = atomWithStorage<Record<string, string[]>>(
+  "viper:asset-source-order",
+  {},
+);
+
 export const SOURCE_ICONS: Record<ProvenanceSource, LucideIcon> = {
   INTEGRATION: PlugIcon,
   MANUAL: UserIcon,
@@ -60,7 +70,7 @@ export const shortAgo = (date: Date) =>
   relativeTime(date).replace(/^about /, "");
 
 /**
- * "Fleet · 2 hours ago", or "Manual · Ada Lovelace · 3 days ago". The time is
+ * "Fleet · 2 hours ago", or "User · Ada Lovelace · 3 days ago". The time is
  * when the source said it, as in the activity, and not when the row was written.
  */
 export const setByText = ({ item }: FieldSetter) =>

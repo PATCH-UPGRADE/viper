@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { assetEntity } from "@/lib/provenance/asset";
 import type { HistoryItem, ObservationItem } from "@/lib/provenance/read";
 import {
   type AssetGolden,
@@ -14,6 +15,7 @@ import {
   sourceDescription,
   sourceSays,
   sourceStatusText,
+  TRACKED_ASSET_FIELDS,
   writerLabel,
 } from "../provenance";
 
@@ -98,6 +100,19 @@ const fleetMapping: AssetSourceMapping = {
   lastSynced: day(20),
   integration: { id: "fleet", name: "teamplay Fleet", platform: "FLEET" },
 };
+
+describe("TRACKED_ASSET_FIELDS", () => {
+  // The drawer can't import the server-only entity map, so it lists the
+  // fields again. A field marked tracked there must show up here.
+  it("lists every tracked field of the asset entity", () => {
+    const tracked = Object.entries(assetEntity.fields)
+      .filter(([, mark]) => mark === "tracked")
+      .map(([field]) => field);
+    expect(TRACKED_ASSET_FIELDS.map(({ field }) => field).sort()).toEqual(
+      tracked.sort(),
+    );
+  });
+});
 
 describe("sameAssetValue", () => {
   it("compares a foreign key by its id only, so a rename changes nothing", () => {
@@ -222,38 +237,105 @@ describe("assetSources", () => {
         removed: true,
         lastSynced: null,
       },
-      { key: "MANUAL", label: "Manual", removed: false, lastSynced: null },
+      {
+        key: "MANUAL:u1",
+        label: "Ada Lovelace",
+        removed: false,
+        lastSynced: null,
+      },
     ]);
     expect(sources[0].links).toEqual([
       { label: "Web", href: "https://fleet.example/tp-1" },
     ]);
     expect(sources[1].says).toEqual({});
-    expect(sources[3].lastActor).toBe("Ada Lovelace");
+  });
+});
+
+describe("assetSources with spreadsheet uploads", () => {
+  const upload = (
+    id: string,
+    name: string,
+    at: number,
+    fields: ObservationItem["fields"],
+  ) =>
+    observation({
+      kind: at === 1 ? "CREATE" : "SNAPSHOT",
+      integrationId: id,
+      integrationName: name,
+      integration: { name, platform: "CSV_UPLOAD" },
+      observedAt: day(at),
+      fields,
+    });
+  const csvMapping = (id: string, name: string, at: number) => ({
+    externalId: `${id}-row`,
+    webUrl: null,
+    upstreamApi: null,
+    lastSynced: day(at),
+    integration: { id, name, platform: "CSV_UPLOAD" as const },
+  });
+
+  it("merges every upload into one source, as the dashboard does", () => {
+    const views = assetSources(
+      [
+        upload("nov", "Nov inventory", 1, {
+          serialNumber: "SN-1",
+          location: { room: "CT 3" },
+        }),
+        upload("dec", "Dec inventory", 5, { serialNumber: "SN-2" }),
+      ],
+      [
+        csvMapping("nov", "Nov inventory", 1),
+        csvMapping("dec", "Dec inventory", 5),
+      ],
+    );
+
+    expect(views).toHaveLength(1);
+    const [csv] = views;
+    expect(csv).toMatchObject({
+      key: "INTEGRATION:CSV_UPLOAD",
+      label: "Spreadsheet Upload",
+      lastSynced: day(5),
+    });
+    // The newer file states the serial number, and leaves the older file's
+    // location standing.
+    expect(csv.says.serialNumber.value).toBe("SN-2");
+    expect(csv.says.serialNumber.observation.integrationName).toBe(
+      "Dec inventory",
+    );
+    expect(csv.says.location.value).toEqual({ room: "CT 3" });
   });
 });
 
 describe("sourceDescription", () => {
-  it("names the people in a person's column, newest first, once each", () => {
+  it("gives each person and each API key a source of their own", () => {
     const grace = { id: "u2", name: "Grace Hopper", image: null };
-    const [manualView] = assetSources(
+    const blueflow = { id: "k1", name: "Blueflow Service", image: null };
+    const views = assetSources(
       [
         manual(1, { serialNumber: "SN-1" }),
         { ...manual(2, { serialNumber: "SN-2" }), actor: grace },
-        manual(3, { serialNumber: "SN-3" }),
+        {
+          ...manual(3, { ip: "10.0.0.3" }),
+          source: "API_CLIENT",
+          actor: blueflow,
+        },
         { ...manual(4, { serialNumber: "SN-4" }), actor: null },
       ],
       [],
     );
 
-    expect(manualView.actors).toEqual([
-      "Deleted user",
-      "Ada Lovelace",
-      "Grace Hopper",
+    expect(views.map(({ key, label }) => [key, label])).toEqual([
+      ["MANUAL:deleted", "Deleted user"],
+      ["MANUAL:u2", "Grace Hopper"],
+      ["MANUAL:u1", "Ada Lovelace"],
+      ["API_CLIENT:k1", "Blueflow Service"],
     ]);
-    expect(manualView.lastActor).toBe("Deleted user");
-    expect(sourceDescription(manualView)).toBe(
-      "Manual: Deleted user, Ada Lovelace, Grace Hopper",
-    );
+    expect(views.map(sourceDescription)).toEqual([
+      "User: Deleted user",
+      "User: Grace Hopper",
+      "User: Ada Lovelace",
+      "API key: Blueflow Service",
+    ]);
   });
 
   it("names an integration, and says VIPER for its own writes", () => {
@@ -298,14 +380,12 @@ describe("sourceStatusText", () => {
     [fleetMapping],
   );
 
-  it("says when a source last synced or wrote, and who wrote it", () => {
+  it("says when a source last synced or wrote", () => {
     expect(sourceStatusText(fleetView, ago)).toBe("Last synced day 20");
     expect(sourceStatusText(removed, ago)).toBe(
       "Integration removed · last wrote day 2",
     );
-    expect(sourceStatusText(person, ago)).toBe(
-      "Last wrote day 3 by Ada Lovelace",
-    );
+    expect(sourceStatusText(person, ago)).toBe("Last wrote day 3");
   });
 });
 
@@ -319,9 +399,9 @@ describe("fieldSetters and writerLabel", () => {
     ]);
 
     expect(setters.ip.item.id).toBe(edit.id);
-    expect(writerLabel(setters.ip.item)).toBe("Manual · Ada Lovelace");
+    expect(writerLabel(setters.ip.item)).toBe("User · Ada Lovelace");
     expect(writerLabel({ ...setters.ip.item, actor: null })).toBe(
-      "Manual · Deleted user",
+      "User · Deleted user",
     );
     expect(
       writerLabel({
@@ -365,6 +445,7 @@ describe("fieldsBySource", () => {
     asset: golden(),
     deviceType: "CT Scanner",
     sources,
+    setters: fieldSetters(provenance.history),
     provenance,
   });
   const row = (field: string) => {
@@ -398,21 +479,22 @@ describe("fieldsBySource", () => {
       applied: true,
       setsCurrent: false,
     });
-    expect(ip.cells.MANUAL).toMatchObject({
+    expect(ip.cells["MANUAL:u1"]).toMatchObject({
       differs: false,
       setsCurrent: true,
-      actorName: "Ada Lovelace",
+      via: null,
     });
-    expect(ip.cells["INTEGRATION:csv"]).toBeUndefined();
+    expect(ip.cells["INTEGRATION:CSV_UPLOAD"]).toBeUndefined();
   });
 
   it("compares the product by id, and says a report that never applied wasn't", () => {
     const product = row("productId");
     expect(product.cells["INTEGRATION:fleet"].differs).toBe(false);
-    expect(product.cells["INTEGRATION:csv"]).toMatchObject({
+    expect(product.cells["INTEGRATION:CSV_UPLOAD"]).toMatchObject({
       text: "MAGNETOM",
       differs: true,
       applied: false,
+      via: "inventory.csv",
     });
   });
 
@@ -423,7 +505,7 @@ describe("fieldsBySource", () => {
       text: "CT Scanner",
       differs: false,
     });
-    expect(type.cells["INTEGRATION:csv"]).toMatchObject({
+    expect(type.cells["INTEGRATION:CSV_UPLOAD"]).toMatchObject({
       text: "MRI Scanner",
       differs: true,
     });
@@ -455,7 +537,7 @@ describe("assetActivity", () => {
       productDeviceTypes: {},
     });
     expect(activity.map((e) => [e.item.id, e.sourceKey])).toEqual([
-      [edit.id, "MANUAL"],
+      [edit.id, "MANUAL:u1"],
       [create.id, "INTEGRATION:fleet"],
     ]);
   });

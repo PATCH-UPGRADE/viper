@@ -32,6 +32,7 @@ import {
   paginationInputSchema,
 } from "@/lib/pagination";
 import { assetColumns } from "@/lib/provenance/asset";
+import { labeledId } from "@/lib/provenance/display";
 import { requestOrigin, ruleOrigin } from "@/lib/provenance/origin";
 import {
   attachSources,
@@ -567,9 +568,8 @@ export const assetsRouter = createTRPCRouter({
       const productIds = [
         ...new Set(
           observations.flatMap(({ fields }) => {
-            // A stored foreign key is `{ id, label }`.
-            const product = fields.productId as { id?: unknown } | null;
-            return typeof product?.id === "string" ? [product.id] : [];
+            const productId = labeledId(fields.productId);
+            return productId ? [productId] : [];
           }),
         ),
       ];

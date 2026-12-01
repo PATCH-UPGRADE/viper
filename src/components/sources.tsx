@@ -106,6 +106,30 @@ export function SourceBlocks({ blocks }: { blocks: SourceBlock[] }) {
 // SourceList: a drawer's compact list of where a record's data came from
 // ============================================================================
 
+/** A link out to a source's own record, with its full URL in a tooltip. */
+export function SourceLink({
+  link,
+}: {
+  link: { label: string; href: string };
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <a
+          href={link.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-0.5 text-xs text-primary hover:underline"
+        >
+          {link.label}
+          <ExternalLinkIcon className="size-3" />
+        </a>
+      </TooltipTrigger>
+      <TooltipContent>{link.href}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export interface SourceListItem {
   key: string;
   icon: LucideIcon;
@@ -142,20 +166,7 @@ export function SourceList({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
             <span>{meta}</span>
             {links.map((link) => (
-              <Tooltip key={link.href}>
-                <TooltipTrigger asChild>
-                  <a
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-primary hover:underline"
-                  >
-                    {link.label}
-                    <ExternalLinkIcon className="size-3" />
-                  </a>
-                </TooltipTrigger>
-                <TooltipContent>{link.href}</TooltipContent>
-              </Tooltip>
+              <SourceLink key={link.href} link={link} />
             ))}
           </div>
         </li>

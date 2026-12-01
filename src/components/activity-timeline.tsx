@@ -9,6 +9,10 @@ import { Button } from "@/components/ui/button";
 import type { ProvenanceSource } from "@/generated/prisma";
 import { AUTOMATION_USER_ID } from "@/lib/automation-user-id";
 import { formatScheduled } from "@/lib/date-utils";
+import {
+  DELETED_USER_NAME,
+  SOURCE_TYPE_LABELS,
+} from "@/lib/provenance/display";
 import { initialsOf } from "@/lib/string-utils";
 
 export type TimelineActor = {
@@ -52,8 +56,6 @@ export const actorFromUser = (user: {
   isAgent: isAutomationActor(user),
 });
 
-const DELETED_USER = "Deleted user";
-
 /**
  * Who made a write, from its observation. An integration shows its name at the
  * time, and VIPER's own writes (a rule, an LLM, an email it read) show VIPER.
@@ -69,7 +71,7 @@ export const actorFromObservation = (observation: {
         name: observation.integrationName,
         isAgent: false,
         isIntegration: true,
-        tag: "Integration",
+        tag: SOURCE_TYPE_LABELS.INTEGRATION,
       };
     case "AUTOMATION":
     case "EMAIL":
@@ -79,9 +81,9 @@ export const actorFromObservation = (observation: {
       const { actor } = observation;
       const person: TimelineActor = actor
         ? { name: actor.name, image: actor.image, isAgent: false }
-        : { name: DELETED_USER, isAgent: false };
+        : { name: DELETED_USER_NAME, isAgent: false };
       return observation.source === "API_CLIENT"
-        ? { ...person, tag: "API" }
+        ? { ...person, tag: SOURCE_TYPE_LABELS.API_CLIENT }
         : person;
     }
   }

@@ -155,7 +155,7 @@ describe("getAssetSourceBlocks", () => {
       ["Grace", "person", "User"],
       ["Blueflow Service", "person", "API key"],
       ["VIPER Automation", "automation", "Automation"],
-      ["Email", "integration", "Inbox"],
+      ["Email", "integration", "Email"],
     ]);
   });
 

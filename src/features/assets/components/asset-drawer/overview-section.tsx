@@ -15,12 +15,11 @@ import { CopyCode } from "@/components/ui/code";
 import { Label } from "@/components/ui/label";
 import { formatDateWithAgo } from "@/lib/date-utils";
 import { parseLocation } from "@/lib/markdown";
-import {
-  type ActivityEntry,
-  type AssetSourceView,
-  type FieldSetter,
-  fieldSetters,
-  type TrackedAssetField,
+import type {
+  ActivityEntry,
+  AssetSourceView,
+  FieldSetter,
+  TrackedAssetField,
 } from "../../provenance";
 import type { AssetDashboardRow } from "../../types";
 import {
@@ -50,13 +49,9 @@ export const assetStatusVariant = (status: AssetDashboardRow["status"]) =>
 export interface OverviewProvenance {
   sources: AssetSourceView[];
   activity: ActivityEntry[];
-  history: Parameters<typeof fieldSetters>[0];
+  /** Who set each field's current value, by field. */
+  setters: Record<string, FieldSetter>;
 }
-
-// DrawerField shows a dash for an empty value, but a field with a source line
-// under it is never empty, so it draws its own.
-const isEmpty = (value: ReactNode) =>
-  value == null || value === "" || value === false;
 
 function ShowSourcesToggle() {
   const [show, setShow] = useAtom(showFieldSourcesAtom);
@@ -85,9 +80,6 @@ export function OverviewSection({
   onCompare: () => void;
 }) {
   const [showSources] = useAtom(showFieldSourcesAtom);
-  const setters: Record<string, FieldSetter> = provenance
-    ? fieldSetters(provenance.history)
-    : {};
 
   /**
    * A tracked field, with who set it when sources are shown. A field no
@@ -99,15 +91,19 @@ export function OverviewSection({
     value: ReactNode,
     fallback?: string,
   ) => (
-    <DrawerField label={label}>
-      {isEmpty(value) ? (
-        <span className="text-muted-foreground">—</span>
-      ) : (
-        value
-      )}
-      {showSources && provenance && (
-        <FieldSourceLine setter={setters[field]} fallback={fallback} />
-      )}
+    <DrawerField
+      label={label}
+      footer={
+        showSources &&
+        provenance && (
+          <FieldSourceLine
+            setter={provenance.setters[field]}
+            fallback={fallback}
+          />
+        )
+      }
+    >
+      {value}
     </DrawerField>
   );
 
@@ -126,11 +122,16 @@ export function OverviewSection({
             asset.manufacturer?.canonicalDisplayName,
           )}
           {tracked("productId", "Product", asset.product?.canonicalDisplayName)}
-          <DrawerField label="Device Type">
+          <DrawerField
+            label="Device Type"
+            footer={
+              showSources &&
+              provenance && (
+                <FieldSourceLine setter={null} fallback="From Product" />
+              )
+            }
+          >
             {getAssetDeviceTypeLabel(asset) ?? UNKNOWN_DEVICE_TYPE_STRING}
-            {showSources && provenance && (
-              <FieldSourceLine setter={null} fallback="From Product" />
-            )}
           </DrawerField>
           {tracked("versionId", "Version", asset.version?.canonicalDisplayName)}
           {tracked(

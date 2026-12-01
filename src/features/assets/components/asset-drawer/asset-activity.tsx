@@ -26,6 +26,7 @@ import {
   type AssetSourceView,
   displayAssetValue,
   TRACKED_ASSET_FIELDS,
+  type TrackedAssetField,
 } from "../../provenance";
 
 /** Newest events shown at first, and added by each "Load more". */
@@ -34,11 +35,18 @@ const ALL = "all";
 
 type Change = HistoryItem["changes"][number];
 
-// Asset values are mostly identifiers, like an IP or a serial number.
+// Identifiers are set in a monospace font, as the overview shows them.
+const MONO_FIELDS = new Set<TrackedAssetField>([
+  "serialNumber",
+  "hostname",
+  "ip",
+  "macAddress",
+]);
+
 const assetFieldRenderers: FieldRenderers = Object.fromEntries(
   TRACKED_ASSET_FIELDS.map(({ field, label }) => [
     field,
-    plainFieldRenderer(label, { mono: true }),
+    plainFieldRenderer(label, { mono: MONO_FIELDS.has(field) }),
   ]),
 );
 

@@ -296,10 +296,13 @@ export function DrawerFieldGrid({
 export function DrawerField({
   label,
   children,
+  footer,
   className,
 }: {
   label: string;
   children?: ReactNode;
+  /** A small line under the value, shown even when the value is empty. */
+  footer?: ReactNode;
   className?: string;
 }) {
   const empty = children == null || children === "" || children === false;
@@ -310,6 +313,7 @@ export function DrawerField({
       </div>
       <div className="break-words">
         {empty ? <span className="text-muted-foreground">—</span> : children}
+        {footer}
       </div>
     </div>
   );

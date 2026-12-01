@@ -7,6 +7,7 @@ import type {
   ProvenanceEntityType,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { entitySourceKey } from "./display";
 import type { EntitySource, EntitySources, ProvenanceClient } from "./types";
 
 type ObservationGroup = Pick<
@@ -44,7 +45,7 @@ export async function attachSources<T extends { id: string }>(
     const created = mine.find(({ kind }) => kind === "CREATE");
     const byKey = new Map<string, EntitySource>();
     for (const source of mine.map(toSource)) {
-      const key = sourceKey(source);
+      const key = entitySourceKey(source);
       if (!byKey.has(key)) byKey.set(key, source);
     }
     return {
@@ -94,18 +95,6 @@ async function sourceResolver(groups: ObservationGroup[]) {
         return { source };
     }
   };
-}
-
-function sourceKey(source: EntitySource): string {
-  switch (source.source) {
-    case "INTEGRATION":
-      return `INTEGRATION:${source.integrationId ?? source.name}`;
-    case "MANUAL":
-    case "API_CLIENT":
-      return `${source.source}:${source.actor?.id}`;
-    default:
-      return source.source;
-  }
 }
 
 /** What one source told us about an entity, as `readObservations` returns it. */

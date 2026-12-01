@@ -24,6 +24,7 @@ import { deviceGroupMatchingInclude } from "@/features/vulnerabilities/types";
 import { summarizeRecordMetrics } from "@/features/vulnerabilities/utils";
 import { getSession } from "@/lib/auth-utils";
 import prisma from "@/lib/db";
+import { getFeatures, isEnabled } from "@/lib/features/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -62,6 +63,8 @@ export async function POST(req: Request) {
   if (!session?.user?.id) {
     return new Response("Unauthorized", { status: 401 });
   }
+  if (!isEnabled("chat")) return new Response("Not found", { status: 404 });
+
   const userId = session.user.id;
 
   const body = (await req.json()) as ChatBody;
@@ -75,7 +78,8 @@ export async function POST(req: Request) {
   }
   const userText = textOf(newUserMessage);
   const threadId = body.threadId ?? crypto.randomUUID();
-  const { assetId, vulnerabilityId, fromReports } = body;
+  const { assetId, vulnerabilityId } = body;
+  const fromReports = body.fromReports === true && isEnabled("reports");
   let userMessageSaved = false;
 
   const stream = createUIMessageStream({
@@ -122,6 +126,7 @@ export async function POST(req: Request) {
         assetData: openAsset ?? undefined,
         vulnerabilityData: openVulnerability ?? undefined,
         fromReports,
+        features: getFeatures(),
       });
 
       if (resumeRecommendation) writeRecommendationMarker(writer);

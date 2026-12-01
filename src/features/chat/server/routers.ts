@@ -1,6 +1,7 @@
 import z from "zod";
 import prisma from "@/lib/db";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+
+import { createTRPCRouter, featureProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 import {
   chatThreadListSelect,
@@ -10,7 +11,7 @@ import {
 
 export const chatRouter = createTRPCRouter({
   // A user's chat threads, newest-created first. No pagination yet.
-  getManyThreads: protectedProcedure
+  getManyThreads: featureProcedure("chat")
     .input(fetchThreadsSchema)
     .output(fetchThreadsResponseSchema)
     .query(async ({ input, ctx }) => {
@@ -29,7 +30,7 @@ export const chatRouter = createTRPCRouter({
   // Threads that have a report (the /reports list), newest-touched first. The
   // report row can be blank ("") — a thread started from /reports before the
   // agent has written anything still belongs in the list.
-  getReportThreads: protectedProcedure
+  getReportThreads: featureProcedure("reports")
     .input(fetchThreadsSchema)
     .output(fetchThreadsResponseSchema)
     .query(async ({ input, ctx }) => {
@@ -48,7 +49,7 @@ export const chatRouter = createTRPCRouter({
   // The report Markdown for the /reports detail panel. Not scoped to
   // report != null: a freshly-started /reports conversation has no report yet
   // and the page still needs to render. `null` for an unknown or report-less thread.
-  getReportThread: protectedProcedure
+  getReportThread: featureProcedure("reports")
     .input(z.object({ threadId: z.string() }))
     .output(
       z.object({ report: z.string().nullable(), title: z.string().nullable() }),
@@ -68,7 +69,7 @@ export const chatRouter = createTRPCRouter({
   // shows in the sidebar before any message is sent. Takes the client-generated
   // id it's about to navigate to — always a fresh crypto.randomUUID(), so this
   // is never called twice for the same id.
-  createReportThread: protectedProcedure
+  createReportThread: featureProcedure("reports")
     .input(z.object({ threadId: z.string() }))
     .output(z.object({ success: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
@@ -85,7 +86,7 @@ export const chatRouter = createTRPCRouter({
   // UIMessage-shaped history for the chat (AI SDK `useChat`). Rebuilds messages
   // from ChatMessage rows: text content + persisted tool UI parts. Tool entries
   // that aren't AI SDK-shaped are skipped (those rows render text-only).
-  getUIMessages: protectedProcedure
+  getUIMessages: featureProcedure("chat")
     .input(z.object({ threadId: z.string() }))
     .query(async ({ input, ctx }) => {
       // A fresh /reports thread has no row yet — no history, not an error.
@@ -122,7 +123,7 @@ export const chatRouter = createTRPCRouter({
       return { messages };
     }),
 
-  deleteThread: protectedProcedure
+  deleteThread: featureProcedure("chat")
     .input(z.object({ threadId: z.string() }))
     .output(z.object({ success: z.boolean() }))
     .mutation(async ({ input, ctx }) => {

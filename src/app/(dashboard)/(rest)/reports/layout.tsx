@@ -3,10 +3,12 @@ import { ErrorView } from "@/components/entity-components";
 import { ReportingErrorBoundary } from "@/components/reporting-error-boundary";
 import { ReportsSidebar } from "@/features/reports/components/reports-sidebar";
 import { requireAuth } from "@/lib/auth-utils";
+import { requireFeature } from "@/lib/features/server";
 import { HydrateClient, prefetch, trpc } from "@/trpc/server";
 
 const Layout = async ({ children }: { children: React.ReactNode }) => {
   await requireAuth();
+  requireFeature("reports");
   prefetch(trpc.chat.getReportThreads.queryOptions({ limit: 50 }));
 
   return (

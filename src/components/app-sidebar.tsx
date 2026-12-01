@@ -40,7 +40,9 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
+import type { FeatureKey } from "@/config/features";
 import { useChatUI } from "@/features/chat/context/chat-panel-context";
+import { useFeatures } from "@/lib/features/client";
 import { NavUser } from "./nav-user";
 import { Separator } from "./ui/separator";
 
@@ -48,6 +50,7 @@ type NavItem = {
   title: string;
   icon: LucideIcon;
   url: string;
+  feature?: FeatureKey;
 };
 
 const homeItems: NavItem[] = [
@@ -99,6 +102,7 @@ const mainItems: NavItem[] = [
     title: "Reports",
     icon: FileTextIcon,
     url: "/reports",
+    feature: "reports",
   },
   {
     title: "Settings",
@@ -156,6 +160,8 @@ export const AppSidebar = () => {
   const pathname = usePathname();
   const [tablesOpen, setTablesOpen] = useState(false);
   const { toggleChatPanel } = useChatUI();
+  const features = useFeatures();
+  const isVisible = (item: NavItem) => !item.feature || features[item.feature];
 
   return (
     <Sidebar collapsible="icon">
@@ -186,7 +192,7 @@ export const AppSidebar = () => {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {mainItems.map((item) => (
+              {mainItems.filter(isVisible).map((item) => (
                 <SidebarNavItem key={item.title} item={item} />
               ))}
             </SidebarMenu>
@@ -235,19 +241,21 @@ export const AppSidebar = () => {
               </CollapsibleContent>
             </Collapsible>
           </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              className="gap-x-4 h-10 px-4 cursor-pointer"
-              tooltip="Ask VIPER"
-              onClick={toggleChatPanel}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") toggleChatPanel();
-              }}
-            >
-              <Sparkles className="size-4" aria-hidden="true" />
-              <span>Ask VIPER</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {features.chat && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                className="gap-x-4 h-10 px-4 cursor-pointer"
+                tooltip="Ask VIPER"
+                onClick={toggleChatPanel}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") toggleChatPanel();
+                }}
+              >
+                <Sparkles className="size-4" aria-hidden="true" />
+                <span>Ask VIPER</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
         </SidebarMenu>
         <Separator className="my-2" />
         <SidebarMenu>

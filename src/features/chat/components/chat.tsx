@@ -77,7 +77,9 @@ import {
 } from "@/features/work-orders/schemas";
 import { authClient } from "@/lib/auth-client";
 import { MONTHS_SHORT } from "@/lib/date-utils";
+import { useFeature } from "@/lib/features/client";
 import { cn, humanize } from "@/lib/utils";
+
 
 interface AIChatProps {
   config?: UseChatAgentConfig;
@@ -91,6 +93,7 @@ interface AIChatProps {
 export function AIChat({ config, controlledThreadId }: AIChatProps) {
   const { data: session } = authClient.useSession();
   const user = session?.user ?? null;
+
 
   // technically "dead code" because this should only be used on protected routes
   if (!session?.user?.id) {
@@ -975,6 +978,7 @@ function ChatInner({
   const [input, setInput] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const reportsEnabled = useFeature("reports");
 
   const isAgentBusy = status === "submitted" || status === "streaming";
 
@@ -1110,12 +1114,13 @@ function ChatInner({
       {status === "error" && error && (
         <ChatError error={error} onClear={clearError} />
       )}
-
+      {reportsEnabled && (
       <ReportAttachment
         threadId={currentThreadId}
         title={reportTitle}
         report={report}
-      />
+      />)
+}
 
       <ChatInputForm
         input={input}

@@ -19,6 +19,7 @@ import type { UserRole } from "@/features/chat/utils";
 import { DrawerIssuesList } from "@/features/issues/components/issue";
 import { RemediationCardList } from "@/features/remediations/components/remediations";
 import { relativeTime } from "@/lib/date-utils";
+import { useFeature } from "@/lib/features/client";
 import type { AssetWithIssueRelations } from "../../types";
 import {
   getAssetDeviceTypeLabel,
@@ -33,6 +34,8 @@ interface AssetDashboardDrawerProps {
   setOpen: (open: boolean) => void;
   children?: React.ReactNode;
 }
+
+const FEATURE_CHAT = "chat";
 
 /**
  * An asset with no product falls back to getAssetTitle (its device type, or "Unknown Asset").
@@ -58,6 +61,7 @@ export function AssetDashboardDrawer({
   children,
 }: AssetDashboardDrawerProps) {
   const { userRole } = useChatUI();
+  const chatEnabled = useFeature(FEATURE_CHAT);
 
   const remediations = securityRemediationsOf(asset.issues);
 
@@ -105,6 +109,17 @@ export function AssetDashboardDrawer({
   };
   const visibleQuestions = suggestedQuestions[userRole] ?? [];
 
+  const chatTab = {
+    value: "chat",
+    label: "AI Chat",
+    icon: MessageSquare,
+    content: (
+      <SuggestedQuestionsProvider questions={visibleQuestions}>
+        <AIChat config={{ assetId: asset.id }} />
+      </SuggestedQuestionsProvider>
+    ),
+    rawContent: true,
+  };
   const tabs = [
     {
       value: "overview",
@@ -132,17 +147,7 @@ export function AssetDashboardDrawer({
       count: remediations.length,
       content: <RemediationCardList remediations={remediations} />,
     },
-    {
-      value: "chat",
-      label: "AI Chat",
-      icon: MessageSquare,
-      content: (
-        <SuggestedQuestionsProvider questions={visibleQuestions}>
-          <AIChat config={{ assetId: asset.id }} />
-        </SuggestedQuestionsProvider>
-      ),
-      rawContent: true,
-    },
+    ...(chatEnabled ? [chatTab] : []),
   ];
 
   const description = (

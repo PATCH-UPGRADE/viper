@@ -22,7 +22,7 @@ import {
   type MatrixCell,
   type MatrixRow,
   rowDiffers,
-  SOURCE_TYPE_LABELS,
+  sourceDescription,
   sourceStatusText,
   writerLabel,
 } from "../../provenance";
@@ -373,10 +373,7 @@ export function AssetSourcesTab({
                             </span>
                           </div>
                         </TooltipTrigger>
-                        <TooltipContent>
-                          {SOURCE_TYPE_LABELS[s.source]}: {s.label}
-                          {s.removed ? " (removed)" : ""}
-                        </TooltipContent>
+                        <TooltipContent>{sourceDescription(s)}</TooltipContent>
                       </Tooltip>
                       <div className="mt-0.5 text-xs font-normal text-muted-foreground">
                         {sourceStatusText(s, shortAgo)}

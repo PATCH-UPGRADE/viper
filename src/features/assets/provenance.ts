@@ -239,6 +239,11 @@ export interface AssetSourceView {
   lastWroteAt: Date | null;
   /** Who wrote that observation, for people and API keys. */
   lastActor: string | null;
+  /**
+   * Everyone whose writes are in the column, newest first, for people and API
+   * keys. A person's edits share the Manual column.
+   */
+  actors: string[];
   says: Record<string, SaidValue>;
 }
 
@@ -263,6 +268,10 @@ export function assetSources(
       ? mappings.find((m) => m.integration.id === newest.integrationId)
       : undefined;
     const isIntegration = newest.source === "INTEGRATION";
+    const actors =
+      newest.source === "MANUAL" || newest.source === "API_CLIENT"
+        ? [...new Set(mine.map((o) => o.actor?.name ?? DELETED_USER).reverse())]
+        : [];
     return {
       key,
       source: newest.source,
@@ -274,10 +283,8 @@ export function assetSources(
       lastSynced: mapping?.lastSynced ?? null,
       links: mappingLinks(mapping),
       lastWroteAt: newest.observedAt,
-      lastActor:
-        newest.source === "MANUAL" || newest.source === "API_CLIENT"
-          ? (newest.actor?.name ?? DELETED_USER)
-          : null,
+      lastActor: actors[0] ?? null,
+      actors,
       says: sourceSays(mine),
     };
   });
@@ -299,6 +306,7 @@ export function assetSources(
       links: mappingLinks(mapping),
       lastWroteAt: null,
       lastActor: null,
+      actors: [],
       says: {},
     });
   }
@@ -309,6 +317,29 @@ export function assetSources(
     (a, b) =>
       SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || recency(b) - recency(a),
   );
+}
+
+/**
+ * What a source column is, for its tooltip: "Integration: Fleet", or "Manual:
+ * Seed User, Ada Lovelace" for the people whose edits it holds. VIPER's own
+ * writes say VIPER, as the activity does.
+ */
+export function sourceDescription(
+  view: Pick<AssetSourceView, "source" | "label" | "removed" | "actors">,
+): string {
+  const type = SOURCE_TYPE_LABELS[view.source];
+  switch (view.source) {
+    case "INTEGRATION":
+      return `${type}: ${view.label}${view.removed ? " (removed)" : ""}`;
+    case "MANUAL":
+    case "API_CLIENT":
+      return view.actors.length > 0
+        ? `${type}: ${view.actors.join(", ")}`
+        : type;
+    case "AUTOMATION":
+    case "EMAIL":
+      return `${type}: VIPER`;
+  }
 }
 
 const isCsv = (view: Pick<AssetSourceView, "platform">) =>

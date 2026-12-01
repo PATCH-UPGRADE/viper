@@ -11,6 +11,7 @@ import {
   fieldsBySource,
   rowDiffers,
   sameAssetValue,
+  sourceDescription,
   sourceSays,
   sourceStatusText,
   writerLabel,
@@ -228,6 +229,55 @@ describe("assetSources", () => {
     ]);
     expect(sources[1].says).toEqual({});
     expect(sources[3].lastActor).toBe("Ada Lovelace");
+  });
+});
+
+describe("sourceDescription", () => {
+  it("names the people in a person's column, newest first, once each", () => {
+    const grace = { id: "u2", name: "Grace Hopper", image: null };
+    const [manualView] = assetSources(
+      [
+        manual(1, { serialNumber: "SN-1" }),
+        { ...manual(2, { serialNumber: "SN-2" }), actor: grace },
+        manual(3, { serialNumber: "SN-3" }),
+        { ...manual(4, { serialNumber: "SN-4" }), actor: null },
+      ],
+      [],
+    );
+
+    expect(manualView.actors).toEqual([
+      "Deleted user",
+      "Ada Lovelace",
+      "Grace Hopper",
+    ]);
+    expect(manualView.lastActor).toBe("Deleted user");
+    expect(sourceDescription(manualView)).toBe(
+      "Manual: Deleted user, Ada Lovelace, Grace Hopper",
+    );
+  });
+
+  it("names an integration, and says VIPER for its own writes", () => {
+    const [fleetView, automationView] = assetSources(
+      [
+        fleet("CREATE", 1, { ip: "10.0.0.1" }),
+        observation({
+          kind: "PATCH",
+          source: "AUTOMATION",
+          integrationId: null,
+          integrationName: null,
+          integration: null,
+          observedAt: day(2),
+          fields: { ip: "10.0.0.2" },
+        }),
+      ],
+      [],
+    );
+
+    expect(sourceDescription(fleetView)).toBe("Integration: teamplay Fleet");
+    expect(sourceDescription({ ...fleetView, removed: true })).toBe(
+      "Integration: teamplay Fleet (removed)",
+    );
+    expect(sourceDescription(automationView)).toBe("Automation: VIPER");
   });
 });
 

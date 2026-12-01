@@ -239,8 +239,9 @@ Accepted changes:
   values back, credited to the integration. The push changed the record on the platform, so the next pull reads it
   again and corrects it. Skipping a `SNAPSHOT` with an older `observedAt` than the source's newest one would close
   this, and isn't done.
-* ServiceNow keeps times to the second. An edit with a finer time gets a `FieldChange` from ServiceNow that rounds it,
-  from the `PATCH` above.
+* ServiceNow keeps times to the second. An edit with a finer time gets a `FieldChange` from ServiceNow that rounds it.
+  The `SNAPSHOT` writes it, because the rounded time differs from ServiceNow's last `SNAPSHOT`, and the `PATCH` then
+  writes nothing for that field. Only if ServiceNow already had the rounded time does the `PATCH` write it.
 
 ### who can edit
 

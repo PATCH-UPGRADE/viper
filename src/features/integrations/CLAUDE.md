@@ -191,7 +191,7 @@ A work order module extends `ResourceModule` with the push half:
 
 ```ts
 export interface WorkOrderModule<TRaw, TConfig, TCreds, TDraft>
-  extends ResourceModule<unknown, TRaw, TConfig, TCreds, TDraft> {
+  extends ResourceModule<PulledWorkOrder, TRaw, TConfig, TCreds, TDraft> {
   create(session: Session, draft: TDraft, config: TConfig): Promise<{ externalId: string; raw: unknown }>;
   payloadSchema: z.ZodObject<any>;
   toDraft(input: WorkOrderDraftInput, config: TConfig): TDraft;

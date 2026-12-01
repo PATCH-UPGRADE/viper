@@ -1,6 +1,6 @@
 "use client";
 
-import { atom } from "jotai";
+import { atomWithStorage } from "jotai/utils";
 import {
   BotIcon,
   CodeIcon,
@@ -22,10 +22,14 @@ import {
 } from "../../provenance";
 
 /**
- * Whether the overview shows who set each field. It stays as it was when
- * another asset's drawer opens.
+ * Whether the overview shows who set each field. It is one choice for every
+ * asset, kept in this browser. Storage can be unavailable, and then it lasts
+ * until the page reloads.
  */
-export const showFieldSourcesAtom = atom(false);
+export const showFieldSourcesAtom = atomWithStorage(
+  "viper:asset-show-field-sources",
+  false,
+);
 
 export const SOURCE_ICONS: Record<ProvenanceSource, LucideIcon> = {
   INTEGRATION: PlugIcon,
@@ -55,9 +59,12 @@ export function SourceIcon({
 export const shortAgo = (date: Date) =>
   relativeTime(date).replace(/^about /, "");
 
-/** "Fleet · 2 hours ago", or "Manual · Ada Lovelace · 3 days ago". */
-export const setByText = ({ item, change }: FieldSetter) =>
-  `${writerLabel(item)} · ${shortAgo(new Date(change.changedAt))}`;
+/**
+ * "Fleet · 2 hours ago", or "Manual · Ada Lovelace · 3 days ago". The time is
+ * when the source said it, as in the activity, and not when the row was written.
+ */
+export const setByText = ({ item }: FieldSetter) =>
+  `${writerLabel(item)} · ${shortAgo(new Date(item.observedAt))}`;
 
 /** The small line under a field that says where its value came from. */
 export function FieldSourceLine({

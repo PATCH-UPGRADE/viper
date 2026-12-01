@@ -10,9 +10,9 @@ import {
 } from "@/components/dashboard-drawers";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CopyCode } from "@/components/ui/code";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { formatDateWithAgo } from "@/lib/date-utils";
 import { parseLocation } from "@/lib/markdown";
 import {
@@ -62,10 +62,10 @@ function ShowSourcesToggle() {
   const [show, setShow] = useAtom(showFieldSourcesAtom);
   return (
     <div className="flex items-center gap-2">
-      <Switch
+      <Checkbox
         id="asset-show-field-sources"
         checked={show}
-        onCheckedChange={setShow}
+        onCheckedChange={(checked) => setShow(checked === true)}
       />
       <Label htmlFor="asset-show-field-sources" className="text-xs font-normal">
         Show sources

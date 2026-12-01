@@ -49,10 +49,6 @@ export const TRACKED_ASSET_FIELDS = [
 
 export type TrackedAssetField = (typeof TRACKED_ASSET_FIELDS)[number]["field"];
 
-export const ASSET_FIELD_LABELS: Record<string, string> = Object.fromEntries(
-  TRACKED_ASSET_FIELDS.map(({ field, label }) => [field, label]),
-);
-
 const FOREIGN_KEYS = new Set(["manufacturerId", "productId", "versionId"]);
 
 /** A stored foreign key is `{ id, label }`. */

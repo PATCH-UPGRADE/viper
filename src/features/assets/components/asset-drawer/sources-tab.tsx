@@ -177,7 +177,7 @@ function CurrentCell({ row }: { row: MatrixRow }) {
       {row.setter && (
         <div className="mt-0.5 text-xs font-normal text-muted-foreground">
           {writerLabel(row.setter.item)} ·{" "}
-          {shortAgo(new Date(row.setter.change.changedAt))}
+          {shortAgo(new Date(row.setter.item.observedAt))}
         </div>
       )}
       {row.isDefault && (

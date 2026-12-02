@@ -183,7 +183,7 @@ export const AppSidebar = () => {
               <span>Home</span>
             </SidebarGroupLabel>
             <SidebarMenu>
-              {homeItems.map((item) => (
+              {homeItems.filter(isVisible).map((item) => (
                 <SidebarNavItem key={item.title} item={item} />
               ))}
             </SidebarMenu>
@@ -222,7 +222,7 @@ export const AppSidebar = () => {
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <SidebarMenu>
-                  {tableItems.map((item) => (
+                  {tableItems.filter(isVisible).map((item) => (
                     <SidebarMenuItem key={item.title} className="ml-4">
                       <SidebarMenuButton
                         tooltip={item.title}

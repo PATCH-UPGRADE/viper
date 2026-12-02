@@ -49,7 +49,7 @@ export const chatRouter = createTRPCRouter({
   // The report Markdown for the /reports detail panel. Not scoped to
   // report != null: a freshly-started /reports conversation has no report yet
   // and the page still needs to render. `null` for an unknown or report-less thread.
-  getReportThread: featureProcedure("reports")
+  getReportThread: featureProcedure("chat")
     .input(z.object({ threadId: z.string() }))
     .output(
       z.object({ report: z.string().nullable(), title: z.string().nullable() }),

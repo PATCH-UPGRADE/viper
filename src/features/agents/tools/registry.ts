@@ -5,6 +5,7 @@
 import "server-only";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
+import type { Features } from "@/config/features";
 import { REQUEST_RECOMMENDATION_TOOL } from "../shared/recommendation-window";
 import { makeRecordNoteTool } from "./note-tool";
 import {
@@ -68,13 +69,19 @@ const requestRecommendation = tool(
   },
 );
 
+export type AgentToolFeatures = Pick<Features, "reports">;
+
 /**
  * All model-facing tools, bound to a user and the thread being written to. The chat
  * model binds this whole set; the recommendation node binds the subset in RECOMMENDATION_TOOL_NAMES.
  * A tool added here must be described in the chat prompt, and in the recommendation node prompt
  * too if the recommendation node may call it.
  */
-export function buildAgentTools(userId: string, reportThreadId: string) {
+export function buildAgentTools(
+  userId: string,
+  reportThreadId: string,
+  features: AgentToolFeatures,
+) {
   // What was looked up this turn; report tools only accept citations to it.
   const retrieval: Retrieval = [];
   return [
@@ -83,9 +90,13 @@ export function buildAgentTools(userId: string, reportThreadId: string) {
     requestRecommendation,
     ...makeWorkOrderTools(userId),
     makeRecordNoteTool(userId),
-    makeSearchReportTool(userId, reportThreadId),
-    makeReadReportTool(userId, reportThreadId),
-    makeEditReportTool(userId, reportThreadId, retrieval),
-    makeWriteReportTool(userId, reportThreadId, retrieval),
+    ...(features.reports
+      ? [
+          makeSearchReportTool(userId, reportThreadId),
+          makeReadReportTool(userId, reportThreadId),
+          makeEditReportTool(userId, reportThreadId, retrieval),
+          makeWriteReportTool(userId, reportThreadId, retrieval),
+        ]
+      : []),
   ];
 }

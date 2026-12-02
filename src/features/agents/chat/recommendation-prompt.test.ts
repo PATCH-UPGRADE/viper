@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 import { PLATFORM_QUERY_PROCEDURES } from "@/features/agents/tools/query-platform-tool";
 import { buildAgentTools } from "@/features/agents/tools/registry";
 import { USER_ROLES } from "@/features/chat/utils";
+import { allFeatures } from "@/test/features";
 import {
   buildRecommendationSystemPrompt,
   RECOMMENDATION_TOOL_NAMES,
@@ -57,7 +58,9 @@ describe("recommendation prompt stays in step with the tool allowlist", () => {
   // An agent that trusts a stale summary declines work the tool would have
   // answered, and nothing else fails when the two drift apart.
   it("names every allowlisted domain in <grounding_rules>", () => {
-    const { grounding } = proseBlocks(buildRecommendationSystemPrompt("CISO"));
+    const { grounding } = proseBlocks(
+      buildRecommendationSystemPrompt(allFeatures(), "CISO"),
+    );
 
     const missing = prefixes().filter((prefix) => {
       const phrase = DOMAIN_PHRASES[prefix];
@@ -69,7 +72,9 @@ describe("recommendation prompt stays in step with the tool allowlist", () => {
   });
 
   it("names every allowlisted domain in the <tools> block", () => {
-    const { tools } = proseBlocks(buildRecommendationSystemPrompt("CISO"));
+    const { tools } = proseBlocks(
+      buildRecommendationSystemPrompt(allFeatures(), "CISO"),
+    );
 
     const missing = prefixes().filter((prefix) => {
       const phrase = DOMAIN_PHRASES[prefix];
@@ -80,7 +85,7 @@ describe("recommendation prompt stays in step with the tool allowlist", () => {
   });
 
   it("embeds the catalog, so procedure inputs cannot drift from the prompt", () => {
-    const prompt = buildRecommendationSystemPrompt("CISO");
+    const prompt = buildRecommendationSystemPrompt(allFeatures(), "CISO");
 
     for (const procedure of PLATFORM_QUERY_PROCEDURES) {
       expect(prompt).toContain(procedure);
@@ -92,7 +97,7 @@ describe("recommendation prompt grounding rules", () => {
   // The whole point of the tool: answers come from retrieved records, not from
   // the model's prior. Losing these lines is how invented CVSS scores appear.
   it("forbids inventing the values a reader would act on", () => {
-    const prompt = buildRecommendationSystemPrompt("CISO");
+    const prompt = buildRecommendationSystemPrompt(allFeatures(), "CISO");
 
     expect(prompt).toMatch(/Never invent CVSS scores/);
     expect(prompt).toMatch(/EPSS values, KEV status, asset IDs, hostnames/);
@@ -100,14 +105,14 @@ describe("recommendation prompt grounding rules", () => {
   });
 
   it("tells the model to say so when a fact cannot be retrieved", () => {
-    expect(buildRecommendationSystemPrompt("CISO")).toMatch(
+    expect(buildRecommendationSystemPrompt(allFeatures(), "CISO")).toMatch(
       /say so explicitly/,
     );
   });
 
   it("builds a prompt for every role, with that role's instructions", () => {
     for (const role of USER_ROLES) {
-      const prompt = buildRecommendationSystemPrompt(role);
+      const prompt = buildRecommendationSystemPrompt(allFeatures(), role);
       expect(prompt).toContain(`The user has the role ${role}`);
       expect(prompt.length).toBeGreaterThan(1000);
     }
@@ -116,7 +121,9 @@ describe("recommendation prompt grounding rules", () => {
 
 describe("recommendation prompt names the tools the recommendation node binds", () => {
   it("describes every tool in RECOMMENDATION_TOOL_NAMES in the <tools> block", () => {
-    const { tools } = proseBlocks(buildRecommendationSystemPrompt("CISO"));
+    const { tools } = proseBlocks(
+      buildRecommendationSystemPrompt(allFeatures(), "CISO"),
+    );
 
     for (const toolName of RECOMMENDATION_TOOL_NAMES) {
       expect(tools).toContain(`${toolName}:`);
@@ -127,9 +134,11 @@ describe("recommendation prompt names the tools the recommendation node binds", 
   // nothing is skipped in silence — the node then loses a tool its prompt still
   // tells it to use.
   it("names only tools the registry actually builds", () => {
-    const registryToolNames = buildAgentTools("user", "thread").map(
-      (tool) => tool.name,
-    );
+    const registryToolNames = buildAgentTools(
+      "user",
+      "thread",
+      allFeatures(),
+    ).map((tool) => tool.name);
 
     for (const toolName of RECOMMENDATION_TOOL_NAMES) {
       expect(registryToolNames).toContain(toolName);
@@ -137,9 +146,11 @@ describe("recommendation prompt names the tools the recommendation node binds", 
   });
 
   it("names only report tools the registry actually builds", () => {
-    const registryToolNames = buildAgentTools("user", "thread").map(
-      (tool) => tool.name,
-    );
+    const registryToolNames = buildAgentTools(
+      "user",
+      "thread",
+      allFeatures(),
+    ).map((tool) => tool.name);
 
     for (const toolName of REPORTS_VIEW_TOOL_NAMES) {
       expect(registryToolNames).toContain(toolName);
@@ -149,7 +160,10 @@ describe("recommendation prompt names the tools the recommendation node binds", 
 
 describe("recommendation prompt ranking hints", () => {
   it("starts a ranking from sorted vulnerability and asset queries", () => {
-    const prompt = buildRecommendationSystemPrompt("hospital administration");
+    const prompt = buildRecommendationSystemPrompt(
+      allFeatures(),
+      "hospital administration",
+    );
     expect(prompt).toContain('{ sort: "-inKEV,severity,-epss" }');
     expect(prompt).toContain('{ sort: "-severity_Critical,-severity_High" }');
   });
@@ -159,7 +173,10 @@ describe("recommendation prompt ranking hints", () => {
     vi.setSystemTime(new Date("2026-10-21T15:00:00Z"));
     try {
       expect(
-        buildRecommendationSystemPrompt("hospital administration"),
+        buildRecommendationSystemPrompt(
+          allFeatures(),
+          "hospital administration",
+        ),
       ).toContain("Today is 2026-10-21 (UTC).");
     } finally {
       vi.useRealTimers();

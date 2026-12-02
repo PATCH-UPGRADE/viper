@@ -1,9 +1,10 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { FeatureKey } from "@/config/features";
 
 vi.mock("server-only", () => ({}));
 
-const { mockPrisma, mockGetSession } = vi.hoisted(() => ({
+const { mockPrisma, mockGetSession, mockIsEnabled } = vi.hoisted(() => ({
   mockPrisma: {
     chatThread: {
       findFirst: vi.fn(),
@@ -16,6 +17,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => ({
     $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
   },
   mockGetSession: vi.fn(),
+  mockIsEnabled: vi.fn<(key: FeatureKey) => boolean>(),
 }));
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
@@ -23,6 +25,7 @@ vi.mock("@/lib/auth-utils", () => ({
   getSession: mockGetSession,
   verifyApiKey: vi.fn(),
 }));
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
 
 import { createCallerFactory } from "@/trpc/init";
 import { chatRouter } from "./routers";
@@ -41,6 +44,7 @@ const setup = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockIsEnabled.mockImplementation(() => true);
 });
 
 // A fresh /reports thread has no ChatThread row yet — the dehydrated
@@ -145,6 +149,70 @@ describe("chatRouter — report thread list & creation", () => {
         user: { connect: { id: FAKE_USER_ID } },
         report: { create: { content: "" } },
       },
+    });
+  });
+});
+
+describe("chatRouter — feature flags", () => {
+  const NOT_FOUND = { code: "NOT_FOUND" };
+
+  /** Turn off the listed flags; every other flag stays on. */
+  const turnOff = (...off: FeatureKey[]) => {
+    mockIsEnabled.mockImplementation((key) => !off.includes(key));
+  };
+
+  it("with chat off, every chat procedure returns NOT_FOUND without touching the database", async () => {
+    turnOff("chat", "reports"); // reports requires chat, so a real deployment never has one without the other
+    const caller = setup();
+
+    await expect(caller.getManyThreads({ limit: 50 })).rejects.toMatchObject(
+      NOT_FOUND,
+    );
+    await expect(
+      caller.getReportThread({ threadId: "t1" }),
+    ).rejects.toMatchObject(NOT_FOUND);
+    await expect(
+      caller.getUIMessages({ threadId: "t1" }),
+    ).rejects.toMatchObject(NOT_FOUND);
+    await expect(caller.deleteThread({ threadId: "t1" })).rejects.toMatchObject(
+      NOT_FOUND,
+    );
+
+    expect(mockPrisma.chatThread.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.chatThread.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.chatThread.delete).not.toHaveBeenCalled();
+  });
+
+  it("with reports off, the /reports procedures return NOT_FOUND", async () => {
+    turnOff("reports");
+    const caller = setup();
+
+    await expect(caller.getReportThreads({ limit: 50 })).rejects.toMatchObject(
+      NOT_FOUND,
+    );
+    await expect(
+      caller.createReportThread({ threadId: "new-id" }),
+    ).rejects.toMatchObject(NOT_FOUND);
+
+    expect(mockPrisma.chatThread.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.chatThread.create).not.toHaveBeenCalled();
+  });
+
+  // turn off reports on purpose as getReportThread is gated on chat, not reports, so it must keep working
+  it("with reports off, chat keeps working, including getReportThread", async () => {
+    turnOff("reports");
+    const caller = setup();
+    mockPrisma.chatThread.findMany.mockResolvedValue([]);
+    mockPrisma.chatThread.findFirst.mockResolvedValue(null);
+
+    await expect(caller.getManyThreads({ limit: 50 })).resolves.toEqual({
+      threads: [],
+      hasMore: false,
+      total: 0,
+    });
+    await expect(caller.getReportThread({ threadId: "t1" })).resolves.toEqual({
+      report: null,
+      title: null,
     });
   });
 });

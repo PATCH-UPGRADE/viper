@@ -261,3 +261,24 @@ S3_BUCKET_NAME=
     ]
 }
 ```
+
+## Browser uploads and bucket CORS
+
+The asset drawer's Documentation tab uploads files from the browser. The server presigns a `PUT` URL with `generateUploadUrl` in `src/lib/s3.ts`, and the browser sends the file to that URL. The request is cross-origin, so the bucket must allow it. The repository does not configure the bucket. Set this up once per deployment.
+
+The bucket needs a CORS rule that allows the `PUT` method with the `Content-Type` header from the app origin, the value of `NEXT_PUBLIC_APP_URL`. Add every origin that serves the app, for example a Vercel preview origin. Without the rule the browser reports a network error and the Documentation tab shows "The upload did not reach storage. The bucket may not allow uploads from this site."
+
+Example for AWS S3, under the bucket's Permissions tab, Cross-origin resource sharing:
+
+```json
+[
+    {
+        "AllowedOrigins": ["https://your-app.com"],
+        "AllowedMethods": ["PUT"],
+        "AllowedHeaders": ["Content-Type"],
+        "ExposeHeaders": []
+    }
+]
+```
+
+MinIO allows every origin by default, so a local setup from `compose.dev.yml` works with no change. If MinIO runs on a different origin, or its CORS defaults are changed, allow the app origin there in the same way.

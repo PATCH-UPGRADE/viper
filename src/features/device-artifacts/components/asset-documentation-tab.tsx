@@ -95,6 +95,7 @@ export function AssetDocumentationTab({
                   record={record}
                   wrapper={wrapper}
                   currentUserId={session?.user.id}
+                  onRemoved={() => setPage(1)}
                 />
               ))}
               {isLoading && (
@@ -172,14 +173,20 @@ function fileKind(
   return extension ? extension.toUpperCase() : artifact.artifactType;
 }
 
+/**
+ * `onRemoved` restarts the list at page 1. Only the page in view refetches on
+ * invalidation, so a removed row on an earlier loaded page would stay.
+ */
 function DocumentRow({
   record,
   wrapper,
   currentUserId,
+  onRemoved,
 }: {
   record: DeviceArtifactResponse;
   wrapper: DeviceArtifactResponse["artifacts"][number];
   currentUserId: string | undefined;
+  onRemoved: () => void;
 }) {
   const remove = useRemoveDeviceArtifact();
   const artifact = wrapper.latestArtifact;
@@ -249,7 +256,8 @@ function DocumentRow({
                 : holdsOthers
                   ? `This record holds ${record.artifacts.length} files`
                   : undefined,
-              onClick: () => remove.mutate({ id: record.id }),
+              onClick: () =>
+                remove.mutate({ id: record.id }, { onSuccess: onRemoved }),
             },
           ]}
         />

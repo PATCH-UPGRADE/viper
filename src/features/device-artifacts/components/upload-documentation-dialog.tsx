@@ -143,12 +143,20 @@ export function UploadDocumentationDialog({
           );
           return true;
         } catch (error) {
-          setFile(index, {
-            error: error instanceof Error ? error.message : String(error),
-          });
-          await discard
+          const message =
+            error instanceof Error ? error.message : String(error);
+          const discarded = await discard
             .mutateAsync({ id: target.deviceArtifactId })
-            .catch(() => undefined);
+            .then(
+              () => true,
+              () => false,
+            );
+          // The tab's row menu is the retry for a record that stayed behind.
+          setFile(index, {
+            error: discarded
+              ? message
+              : `${message} Its record stayed in the list. Remove it from the row menu.`,
+          });
           return false;
         }
       }),
@@ -171,12 +179,12 @@ export function UploadDocumentationDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Upload documentation</DialogTitle>
         </DialogHeader>
 
-        <ul className="flex flex-col divide-y rounded-md border">
+        <ul className="flex max-h-64 flex-col divide-y overflow-y-auto rounded-md border">
           {files.map((state, index) => (
             <li
               key={`${state.file.name}-${index}`}

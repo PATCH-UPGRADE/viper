@@ -76,10 +76,11 @@ export function appliesToLabel(matching: {
   version: CanonicalRef;
   versionRange: string | null;
 }): string {
-  const product = displayName(matching.product);
-  if (!product) {
+  if (!matching.product) {
     return `All ${displayName(matching.manufacturer) ?? "unknown"} devices`;
   }
+  // A placeholder product name keeps the product-wide wording.
+  const product = displayName(matching.product) ?? "unknown product";
   const version = displayName(matching.version);
   if (version) return `${product} ${version} only`;
   if (matching.versionRange) return `${product} ${matching.versionRange}`;

@@ -98,7 +98,7 @@ describe("appliesToLabel", () => {
     ).toBe("All Siemens devices");
   });
 
-  it("treats the '-' placeholder name as missing", () => {
+  it("keeps the product wording for a '-' placeholder product name", () => {
     expect(
       appliesToLabel({
         ...base,
@@ -106,6 +106,6 @@ describe("appliesToLabel", () => {
         version: null,
         versionRange: null,
       }),
-    ).toBe("All Siemens devices");
+    ).toBe("All unknown product versions");
   });
 });

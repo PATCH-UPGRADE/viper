@@ -1,7 +1,7 @@
 "use client";
 
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type DragEvent, type ReactNode, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,16 @@ import { cn } from "@/lib/utils";
 // Types
 // ============================================================================
 
+/**
+ * Files dragged anywhere over the drawer go to the one tab that has a drop
+ * zone. During the drag its trigger lights up and `overlay` covers whatever
+ * tab is open. The drop opens the tab and hands over the files.
+ */
+export interface DrawerDropZone {
+  overlay: ReactNode;
+  onDrop: (files: File[]) => void;
+}
+
 export interface DrawerTab {
   value: string;
   label: string;
@@ -30,6 +40,7 @@ export interface DrawerTab {
   content: ReactNode;
   /** When true, renders content directly without ScrollArea or padding wrapper. */
   rawContent?: boolean;
+  dropZone?: DrawerDropZone;
 }
 
 interface DashboardDrawerShellProps {
@@ -40,6 +51,9 @@ interface DashboardDrawerShellProps {
   tabs: DrawerTab[];
   children?: ReactNode;
 }
+
+const dragHasFiles = (event: DragEvent) =>
+  Array.from(event.dataTransfer.types).includes("Files");
 
 // ============================================================================
 // DashboardDrawerShell
@@ -54,15 +68,68 @@ export function DashboardDrawerShell({
   children,
 }: DashboardDrawerShellProps) {
   const isMobile = useIsMobile();
+  const [activeTab, setActiveTab] = useState(tabs[0]?.value);
+  const [dragging, setDragging] = useState(false);
+  const dropTab = tabs.find((tab) => tab.dropZone);
+  const dropZone = dropTab?.dropZone;
+
+  const endDrag = () => setDragging(false);
+  const dragProps = dropTab &&
+    dropZone && {
+      onDragEnter: (event: DragEvent) => {
+        if (!dragHasFiles(event)) return;
+        event.preventDefault();
+        setDragging(true);
+      },
+      onDragOver: (event: DragEvent) => {
+        if (dragHasFiles(event)) event.preventDefault();
+      },
+      // Leave fires for every child the drag crosses, so a depth count needs
+      // every enter paired with a leave, and a re-render under the pointer
+      // breaks the pair. The pointer position decides instead: outside the
+      // drawer ends the drag.
+      onDragLeave: (event: DragEvent) => {
+        if (!dragHasFiles(event)) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const { clientX: x, clientY: y } = event;
+        if (
+          x <= rect.left ||
+          x >= rect.right ||
+          y <= rect.top ||
+          y >= rect.bottom
+        )
+          endDrag();
+      },
+      onDrop: (event: DragEvent) => {
+        if (!dragHasFiles(event)) return;
+        event.preventDefault();
+        endDrag();
+        const files = Array.from(event.dataTransfer.files);
+        if (files.length === 0) return;
+        setActiveTab(dropTab.value);
+        dropZone.onDrop(files);
+      },
+    };
 
   return (
     <Drawer
       direction={isMobile ? "bottom" : "right"}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        if (!next) {
+          endDrag();
+          // The shell stays mounted across rows, so each open starts on
+          // the first tab.
+          setActiveTab(tabs[0]?.value);
+        }
+        setOpen(next);
+      }}
     >
       {children && <DrawerTrigger asChild>{children}</DrawerTrigger>}
-      <DrawerContent className={isMobile ? "max-h-[85svh]" : "max-w-[70%]!"}>
+      <DrawerContent
+        className={isMobile ? "max-h-[85svh]" : "max-w-[70%]!"}
+        {...dragProps}
+      >
         <DrawerHeader className="border-b">
           <div className="flex items-center justify-between">
             <div className="space-y-1">
@@ -78,7 +145,8 @@ export function DashboardDrawerShell({
         </DrawerHeader>
 
         <Tabs
-          defaultValue={tabs[0]?.value}
+          value={activeTab}
+          onValueChange={setActiveTab}
           className="flex flex-1 flex-col min-h-0"
         >
           {/* The row scrolls sideways when the tabs don't fit. Its height is auto and each tab's
@@ -90,8 +158,14 @@ export function DashboardDrawerShell({
                 <TabsTrigger
                   key={tab.value}
                   value={tab.value}
-                  // Grow to fill the row, never shrink below the label.
-                  className="h-[34px] flex-[1_0_auto] gap-2"
+                  data-drop-target={
+                    dragging && dropTab?.value === tab.value ? true : undefined
+                  }
+                  // Grow to fill the row, never shrink below the label. The drop
+                  // target fills with the primary color. When it is also the
+                  // active tab, the style stacks both attributes to outrank the
+                  // active-tab style.
+                  className="h-[34px] flex-[1_0_auto] gap-2 data-[drop-target]:bg-primary data-[drop-target]:text-primary-foreground data-[drop-target]:data-[state=active]:bg-primary data-[drop-target]:data-[state=active]:text-primary-foreground data-[drop-target]:[&_[data-slot=badge]]:bg-background data-[drop-target]:[&_[data-slot=badge]]:text-primary"
                   // Bring a tab that's partly scrolled out of view fully into it.
                   onClick={(event) =>
                     event.currentTarget.scrollIntoView({
@@ -111,24 +185,32 @@ export function DashboardDrawerShell({
             })}
           </TabsList>
 
-          {tabs.map((tab) => (
-            <TabsContent
-              key={tab.value}
-              value={tab.value}
-              className="flex-1 m-0 overflow-hidden"
-            >
-              {tab.rawContent ? (
-                tab.content
-              ) : (
-                // Radix lays the viewport's content out as a table, so a line that can't wrap (a
-                // truncated description, a wide table) would widen the whole tab instead of
-                // truncating or scrolling on its own. Lay it out as a block.
-                <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:block!">
-                  <div className="p-6">{tab.content}</div>
-                </ScrollArea>
-              )}
-            </TabsContent>
-          ))}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {tabs.map((tab) => (
+              <TabsContent
+                key={tab.value}
+                value={tab.value}
+                className="flex-1 m-0 overflow-hidden"
+              >
+                {tab.rawContent ? (
+                  tab.content
+                ) : (
+                  // Radix lays the viewport's content out as a table, so a line that can't wrap (a
+                  // truncated description, a wide table) would widen the whole tab instead of
+                  // truncating or scrolling on its own. Lay it out as a block.
+                  <ScrollArea className="h-full [&_[data-slot=scroll-area-viewport]>div]:block!">
+                    <div className="p-6">{tab.content}</div>
+                  </ScrollArea>
+                )}
+              </TabsContent>
+            ))}
+            {dragging && dropZone && (
+              // No pointer events, so the drag keeps hitting the drawer below.
+              <div className="pointer-events-none absolute inset-0 z-30 m-3 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background/90 p-6">
+                {dropZone.overlay}
+              </div>
+            )}
+          </div>
         </Tabs>
       </DrawerContent>
     </Drawer>

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpenIcon,
   BugIcon,
   FileText,
   InboxIcon,
@@ -9,6 +10,7 @@ import {
   ServerIcon,
   Wrench,
 } from "lucide-react";
+import { useState } from "react";
 import { DashboardDrawerShell } from "@/components/dashboard-drawers";
 import { Badge } from "@/components/ui/badge";
 import { AIChat } from "@/features/chat/components/chat";
@@ -18,6 +20,12 @@ import {
   SuggestedQuestionsProvider,
 } from "@/features/chat/context/suggested-questions-context";
 import type { UserRole } from "@/features/chat/utils";
+import {
+  AssetDocumentationTab,
+  DocumentationDropOverlay,
+} from "@/features/device-artifacts/components/asset-documentation-tab";
+import { UploadDocumentationDialog } from "@/features/device-artifacts/components/upload-documentation-dialog";
+import { useAssetDeviceArtifacts } from "@/features/device-artifacts/hooks/use-device-artifacts";
 import { LinkedNotificationsTable } from "@/features/inbox/components/linked-notifications-table";
 import { useLinkedNotifications } from "@/features/inbox/hooks/use-notifications";
 import { DrawerIssuesList } from "@/features/issues/components/issue";
@@ -76,6 +84,12 @@ export function AssetDashboardDrawer({
     enabled: open,
   });
   const linkedWorkOrders = useLinkedWorkOrders(entity, 1, { enabled: open });
+  const documentation = useAssetDeviceArtifacts(asset.id, 1, {
+    enabled: open,
+  });
+  // Files dropped on the drawer or chosen on the Documentation tab. The
+  // upload dialog is open while there are any.
+  const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
   const suggestedQuestions: Partial<Record<UserRole, SuggestedQuestion[]>> = {
     CISO: [
@@ -160,6 +174,25 @@ export function AssetDashboardDrawer({
       ),
     },
     {
+      value: "documentation",
+      label: "Documentation",
+      icon: BookOpenIcon,
+      count: documentation.isPlaceholderData
+        ? undefined
+        : documentation.data?.totalCount,
+      content: (
+        <AssetDocumentationTab
+          key={asset.id}
+          asset={asset}
+          onFilesChosen={setDroppedFiles}
+        />
+      ),
+      dropZone: {
+        overlay: <DocumentationDropOverlay />,
+        onDrop: setDroppedFiles,
+      },
+    },
+    {
       value: "vulnerabilities",
       label: "Vulnerabilities",
       icon: BugIcon,
@@ -206,14 +239,23 @@ export function AssetDashboardDrawer({
   );
 
   return (
-    <DashboardDrawerShell
-      open={open}
-      setOpen={setOpen}
-      title={<AssetDrawerTitle asset={asset} />}
-      description={description}
-      tabs={tabs}
-    >
-      {children}
-    </DashboardDrawerShell>
+    <>
+      <DashboardDrawerShell
+        open={open}
+        setOpen={setOpen}
+        title={<AssetDrawerTitle asset={asset} />}
+        description={description}
+        tabs={tabs}
+      >
+        {children}
+      </DashboardDrawerShell>
+      {droppedFiles.length > 0 && (
+        <UploadDocumentationDialog
+          asset={asset}
+          files={droppedFiles}
+          onClose={() => setDroppedFiles([])}
+        />
+      )}
+    </>
   );
 }

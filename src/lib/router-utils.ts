@@ -470,7 +470,7 @@ export async function resolveMatchingId(
  * create that loses the race throws P2002; we re-read the winner's row. Runs on
  * the autocommit client for the same reason as resolveManufacturer.
  */
-async function findOrCreateMatching(
+export async function findOrCreateMatching(
   where: MatchingLike & { versionStatus: VersionStatus },
 ): Promise<string> {
   const find = () => prisma.deviceGroupMatching.findFirst({ where });

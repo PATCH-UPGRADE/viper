@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { externalMappingSelect } from "@/features/integrations/core/urls";
 import { PlatformEnum } from "@/generated/prisma";
-import { createPaginatedResponseSchema } from "@/lib/pagination";
+import {
+  createPaginatedResponseSchema,
+  paginationInputSchema,
+} from "@/lib/pagination";
 import {
   createIntegrationInputSchema,
   deviceGroupMatchingResponseSchema,
@@ -14,6 +17,7 @@ import {
   artifactWrapperSelect,
   artifactWrapperWithUrlsSchema,
 } from "../artifacts/types";
+import { UPLOAD_SCOPES } from "./upload-scope";
 
 const canonicalRefInclude = {
   select: { canonicalName: true, canonicalDisplayName: true },
@@ -34,6 +38,31 @@ export const deviceArtifactInputSchema = z.object({
   artifacts: z
     .array(artifactInputSchema)
     .min(1, "at least one artifact is required"),
+});
+
+export const assetDeviceArtifactsInputSchema = paginationInputSchema.extend({
+  assetId: z.string(),
+});
+
+/**
+ * One file per record. The size is signed into the upload URL. `Artifact.size`
+ * is a Prisma `Int`, so a file over 2 GiB cannot be stored.
+ */
+export const createForAssetInputSchema = z.object({
+  assetId: z.string(),
+  scope: z.enum(UPLOAD_SCOPES),
+  files: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(255),
+        size: z
+          .int()
+          .positive()
+          .max(2 ** 31 - 1),
+      }),
+    )
+    .min(1)
+    .max(25),
 });
 
 export const integrationDeviceArtifactInputSchema =

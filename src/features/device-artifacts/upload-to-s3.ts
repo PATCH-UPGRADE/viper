@@ -9,7 +9,8 @@ const STALL_TIMEOUT_MS = 60_000;
  * PUT one file to its presigned URL from the browser. XMLHttpRequest, because
  * fetch reports no upload progress. The URL signs the content length, which
  * the browser sets from the file itself. The content type is not signed, so
- * the header only decides what storage records for the object.
+ * the header only decides what storage records for the object, and so what
+ * the download link opens as: a PDF with its own type opens inline.
  */
 export function uploadFileToS3(
   file: File,
@@ -27,7 +28,10 @@ export function uploadFileToS3(
       }, STALL_TIMEOUT_MS);
     };
     xhr.open("PUT", uploadUrl);
-    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader(
+      "Content-Type",
+      file.type || "application/octet-stream",
+    );
     xhr.upload.onprogress = (event) => {
       armStall();
       if (event.lengthComputable) onProgress(event.loaded / event.total);

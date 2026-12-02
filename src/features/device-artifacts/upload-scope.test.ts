@@ -14,7 +14,7 @@ describe("scopesForAsset", () => {
     expect(scopesForAsset({ ...full, versionId: null })).toEqual(["product"]);
     expect(
       scopesForAsset({ ...full, productId: null, versionId: null }),
-    ).toEqual(["manufacturer"]);
+    ).toEqual([]);
     expect(
       scopesForAsset({
         manufacturerId: null,
@@ -53,21 +53,10 @@ describe("scopeMatchingsForAsset", () => {
     ]);
   });
 
-  it("offers the manufacturer alone when there is no product", () => {
+  it("offers nothing without a product, even with a manufacturer", () => {
     expect(
       scopeMatchingsForAsset({ ...full, productId: null, versionId: null }),
-    ).toEqual([
-      {
-        scope: "manufacturer",
-        matching: {
-          manufacturerId: "m",
-          productId: null,
-          versionId: null,
-          versionRange: null,
-          versionStatus: "KNOWN",
-        },
-      },
-    ]);
+    ).toEqual([]);
   });
 });
 

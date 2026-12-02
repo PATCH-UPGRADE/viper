@@ -202,21 +202,16 @@ describe("deviceArtifactsRouter.uploadScopes", () => {
     });
   });
 
-  it("offers only the manufacturer when the asset has no product", async () => {
+  it("offers nothing when the asset has no product", async () => {
     const caller = setup();
     mockPrisma.asset.findUnique.mockResolvedValue({
       ...asset,
       productId: null,
       versionId: null,
     });
-    mockPrisma.asset.count.mockResolvedValue(9);
 
-    expect(await caller.uploadScopes({ assetId: "a1" })).toEqual([
-      { scope: "manufacturer", assetCount: 9 },
-    ]);
-    expect(mockPrisma.asset.count.mock.calls[0][0].where).toEqual({
-      OR: [{ manufacturerId: "m1" }],
-    });
+    expect(await caller.uploadScopes({ assetId: "a1" })).toEqual([]);
+    expect(mockPrisma.asset.count).not.toHaveBeenCalled();
   });
 });
 

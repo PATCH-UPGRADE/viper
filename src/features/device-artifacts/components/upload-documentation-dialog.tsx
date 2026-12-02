@@ -65,11 +65,6 @@ function scopeText(asset: UploadDialogAsset, scope: UploadScope) {
         title: `All versions of ${product}`,
         detail: `Every ${manufacturer} ${product}, whatever version it runs.`,
       };
-    case "manufacturer":
-      return {
-        title: `All ${manufacturer} devices`,
-        detail: `Every ${manufacturer} device, whatever product it is.`,
-      };
   }
 }
 
@@ -229,8 +224,8 @@ export function UploadDocumentationDialog({
 
         {scopes.length === 0 ? (
           <p className="text-sm text-destructive">
-            This asset has no manufacturer, so its documents have nothing to
-            apply to.
+            This asset has no known product, so documentation cannot be added
+            from it.
           </p>
         ) : (
           <fieldset disabled={phase !== "pick"} className="flex flex-col gap-2">

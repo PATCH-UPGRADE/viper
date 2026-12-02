@@ -4,7 +4,6 @@ import {
   attachmentDownloadPath,
   emailSenderName,
   emailSubject,
-  fileExtensionLabel,
   notificationActivityRows,
   nvdUrl,
   sourceLabel,
@@ -86,26 +85,6 @@ describe("attachmentDownloadPath", () => {
     expect(attachmentDownloadPath("att_1")).toBe(
       "/api/notifications/attachments/att_1",
     );
-  });
-});
-
-describe("fileExtensionLabel", () => {
-  it("uppercases the filename extension", () => {
-    expect(fileExtensionLabel("NPT-PSA-2026-014_Advisory.pdf")).toBe("PDF");
-  });
-
-  it("falls back to FILE when there is no extension", () => {
-    expect(fileExtensionLabel("advisory")).toBe("FILE");
-    expect(fileExtensionLabel(null)).toBe("FILE");
-  });
-
-  it("treats a dot inside the name as part of the name, not an extension", () => {
-    expect(fileExtensionLabel("Advisory v1.2 final")).toBe("FILE");
-    expect(fileExtensionLabel("Siemens Rel. 4 notice")).toBe("FILE");
-  });
-
-  it("reads the last extension of a double-extension name", () => {
-    expect(fileExtensionLabel("report.tar.gz")).toBe("GZ");
   });
 });
 

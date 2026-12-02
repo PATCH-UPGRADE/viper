@@ -187,10 +187,10 @@ export function AssetDashboardDrawer({
           onFilesChosen={setDroppedFiles}
         />
       ),
-      dropZone: {
-        overlay: <DocumentationDropOverlay />,
-        onDrop: setDroppedFiles,
-      },
+      // No product, nothing to apply a document to, so the drop zone is off.
+      dropZone: asset.productId
+        ? { overlay: <DocumentationDropOverlay />, onDrop: setDroppedFiles }
+        : undefined,
     },
     {
       value: "vulnerabilities",

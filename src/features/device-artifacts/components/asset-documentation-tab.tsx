@@ -26,13 +26,18 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   type AssetNameFields,
   getAssetIdentifier,
 } from "@/features/assets/utils";
 import { usePagedRows } from "@/hooks/use-paged-rows";
 import { authClient } from "@/lib/auth-client";
 import { relativeTime } from "@/lib/date-utils";
-import { formatFileSize } from "@/lib/utils";
+import { fileExtensionLabel, formatFileSize } from "@/lib/utils";
 import {
   useAssetDeviceArtifacts,
   useRemoveDeviceArtifact,
@@ -46,13 +51,14 @@ const COLUMN_COUNT = 4;
  * The device artifacts that apply to the asset a drawer is open on, one row
  * per file, behind a "load more" button, under a banner that takes files.
  * A drop anywhere on the drawer goes to the same handler as `onFilesChosen`,
- * through the tab's drop zone.
+ * through the tab's drop zone. Without a known product there is nothing an
+ * upload can apply to, so the banner's button is disabled and says why.
  */
 export function AssetDocumentationTab({
   asset,
   onFilesChosen,
 }: {
-  asset: AssetNameFields;
+  asset: AssetNameFields & { productId: string | null };
   onFilesChosen: (files: File[]) => void;
 }) {
   const [page, setPage] = useState(1);
@@ -68,6 +74,7 @@ export function AssetDocumentationTab({
     <>
       <UploadBanner
         identifier={getAssetIdentifier(asset)}
+        canUpload={asset.productId !== null}
         onFilesChosen={onFilesChosen}
       />
       {data && data.totalCount === 0 ? (
@@ -126,12 +133,23 @@ export function AssetDocumentationTab({
 
 function UploadBanner({
   identifier,
+  canUpload,
   onFilesChosen,
 }: {
   identifier: string;
+  canUpload: boolean;
   onFilesChosen: (files: File[]) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const button = (
+    <Button
+      variant="outline"
+      disabled={!canUpload}
+      onClick={() => input.current?.click()}
+    >
+      Choose files
+    </Button>
+  );
   return (
     <div className="mb-4 flex items-center gap-3 rounded-md border px-4 py-3">
       <UploadIcon className="size-5 shrink-0 text-muted-foreground" />
@@ -140,13 +158,29 @@ function UploadBanner({
           Add documentation for {identifier}
         </div>
         <p className="text-xs text-muted-foreground">
-          Drop files anywhere on this drawer or choose them. You'll specify what
-          device versions your documentation applies to.
+          {canUpload
+            ? "Drop files anywhere on this drawer or choose them. You'll specify what device versions your documentation applies to."
+            : "Documentation applies to a product or one of its versions."}
         </p>
       </div>
-      <Button variant="outline" onClick={() => input.current?.click()}>
-        Choose files
-      </Button>
+      {canUpload ? (
+        button
+      ) : (
+        <Tooltip>
+          {/* A disabled button gets no pointer events, so the wrapper takes
+              the hover and the focus for the tooltip. */}
+          <TooltipTrigger asChild>
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to reach the tooltip that explains the disabled button. */}
+            <span tabIndex={0} className="rounded-md">
+              {button}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs">
+            This asset has no known product, so there is nothing the
+            documentation can apply to.
+          </TooltipContent>
+        </Tooltip>
+      )}
       <input
         ref={input}
         type="file"
@@ -163,14 +197,6 @@ function UploadBanner({
       />
     </div>
   );
-}
-
-/** The chip text: the file extension, or the artifact type when there is none. */
-function fileKind(
-  artifact: DeviceArtifactResponse["artifacts"][number]["latestArtifact"],
-): string {
-  const extension = artifact.name?.match(/\.([a-z0-9]{1,5})$/i)?.[1];
-  return extension ? extension.toUpperCase() : artifact.artifactType;
 }
 
 /**
@@ -215,7 +241,9 @@ function DocumentRow({
               <span className="font-medium">{name}</span>
             )}
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <Badge variant="secondary">{fileKind(artifact)}</Badge>
+              <Badge variant="secondary">
+                {fileExtensionLabel(artifact.name, artifact.artifactType)}
+              </Badge>
               {artifact.size != null && (
                 <span>{formatFileSize(Number(artifact.size))}</span>
               )}

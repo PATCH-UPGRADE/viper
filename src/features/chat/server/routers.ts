@@ -1,6 +1,6 @@
 import z from "zod";
 import prisma from "@/lib/db";
-
+import { isEnabled } from "@/lib/features/server";
 import { createTRPCRouter, featureProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 import {
@@ -55,6 +55,8 @@ export const chatRouter = createTRPCRouter({
       z.object({ report: z.string().nullable(), title: z.string().nullable() }),
     )
     .query(async ({ input, ctx }) => {
+      // this helps to block old threads still ask for their report but with reports off
+      if (!isEnabled("reports")) return { report: null, title: null };
       const thread = await prisma.chatThread.findFirst({
         where: { id: input.threadId, userId: ctx.auth.user.id },
         select: { report: { select: { content: true, title: true } } },

@@ -110,7 +110,7 @@ export function AssetDashboardDrawer({
   const visibleQuestions = suggestedQuestions[userRole] ?? [];
 
   const chatTab = {
-    value: "chat",
+    value: FEATURE_CHAT,
     label: "AI Chat",
     icon: MessageSquare,
     content: (

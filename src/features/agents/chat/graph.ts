@@ -32,7 +32,7 @@ const HANDOFF_WITH_REPORTS = ` The advisor owns the rest of the turn and can nei
   they also want the plan saved as a report, say in your reply that you will write it when
   they ask again, because the plan does not exist yet.`;
 
-const HANDOFF_NOTES_ONLY = ` The advisor owns the rest of the turn and can neither record notes nor write reports.
+const HANDOFF_NOTES_ONLY = ` The advisor owns the rest of the turn and can neither record notes.
   So if the user also states a durable fact, call record_note before you hand off.`;
 
 const REPORT_TOOL_LINES = ` 

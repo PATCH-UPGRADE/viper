@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import z from "zod";
 import prisma from "@/lib/db";
 import { isEnabled } from "@/lib/features/server";
@@ -16,7 +17,10 @@ export const chatRouter = createTRPCRouter({
     .output(fetchThreadsResponseSchema)
     .query(async ({ input, ctx }) => {
       const threads = await prisma.chatThread.findMany({
-        where: { userId: ctx.auth.user.id },
+        where: {
+          userId: ctx.auth.user.id,
+        },
+        ...(isEnabled("reports") ? {} : { reportId: null }),
         skip: input.offset,
         take: input.limit,
         select: chatThreadListSelect,
@@ -136,6 +140,12 @@ export const chatRouter = createTRPCRouter({
         }),
         "Chat thread",
       );
+      if (thread.reportId && !isEnabled("reports")) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Chat thread not found",
+        });
+      }
       // The FK sits on ChatThread, so the report row isn't cascaded — drop it
       // too, atomically. NOTE: this assumes 1:1 — once a ChatReport can be
       // shared by many threads (see the schema comment), this must check for

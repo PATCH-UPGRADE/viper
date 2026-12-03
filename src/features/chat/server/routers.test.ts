@@ -215,4 +215,38 @@ describe("chatRouter — feature flags", () => {
       title: null,
     });
   });
+
+  it("with reports on, the thread list still includes report threads", async () => {
+    const caller = setup();
+    mockPrisma.chatThread.findMany.mockResolvedValue([]);
+
+    await caller.getManyThreads({ limit: 50 });
+
+    expect(mockPrisma.chatThread.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: FAKE_USER_ID } }),
+    );
+  });
+
+  it("with reports off, deleting a report thread returns NOT_FOUND and deletes nothing", async () => {
+    turnOff("reports");
+    const caller = setup();
+    mockPrisma.chatThread.findFirst.mockResolvedValue({ reportId: "rep-9" });
+
+    await expect(caller.deleteThread({ threadId: "t9" })).rejects.toMatchObject(
+      NOT_FOUND,
+    );
+
+    expect(mockPrisma.chatThread.delete).not.toHaveBeenCalled();
+    expect(mockPrisma.chatReport.delete).not.toHaveBeenCalled();
+  });
+
+  it("with reports off, deleting a plain chat thread still works", async () => {
+    turnOff("reports");
+    const caller = setup();
+    mockPrisma.chatThread.findFirst.mockResolvedValue({ reportId: null });
+
+    await expect(caller.deleteThread({ threadId: "t10" })).resolves.toEqual({
+      success: true,
+    });
+  });
 });

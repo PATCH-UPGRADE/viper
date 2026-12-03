@@ -11,13 +11,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { cn, formatFileSize } from "@/lib/utils";
+import { cn, fileExtensionLabel, formatFileSize } from "@/lib/utils";
 import type { NotificationDetailSource, RawEmailPayload } from "../types";
-import {
-  attachmentDownloadPath,
-  emailSenderName,
-  fileExtensionLabel,
-} from "./shared";
+import { attachmentDownloadPath, emailSenderName } from "./shared";
 
 export function EmailSourceModal({
   source,

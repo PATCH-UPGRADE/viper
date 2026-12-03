@@ -1,7 +1,10 @@
 import { type Column, createColumnHelper } from "@tanstack/react-table";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { withNuqsTestingAdapter } from "nuqs/adapters/testing";
+import {
+  NuqsTestingAdapter,
+  withNuqsTestingAdapter,
+} from "nuqs/adapters/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaginatedResponse } from "@/lib/pagination";
 import { DataTable, SortableHeader } from "./data-table";
@@ -312,6 +315,33 @@ describe("DataTable sort headers", () => {
     expect(screen.getByLabelText("Sort by Email")).toBeVisible();
   });
 
+  it("follows a sort change in the URL from outside the table", async () => {
+    const table = (
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />
+    );
+    const { rerender } = render(
+      <NuqsTestingAdapter hasMemory searchParams="?sort=name">
+        {table}
+      </NuqsTestingAdapter>,
+    );
+    expect(screen.getByLabelText("Sort by Name, ascending")).toBeVisible();
+
+    rerender(
+      <NuqsTestingAdapter hasMemory searchParams="">
+        {table}
+      </NuqsTestingAdapter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Sort by Name")).toBeVisible(),
+    );
+    expect(screen.getByLabelText("Sort by Email, descending")).toBeVisible();
+  });
+
   it("goes back to the first page when the sort changes", async () => {
     const user = userEvent.setup();
     const onUrlUpdate = vi.fn();
@@ -345,7 +375,7 @@ describe("DataTable sort headers", () => {
         paginatedData={mockPaginatedData}
         defaultSort="-email"
       />,
-      { wrapper: withNuqsTestingAdapter({ onUrlUpdate }) },
+      { wrapper: withNuqsTestingAdapter({ onUrlUpdate, hasMemory: true }) },
     );
     const lastSort = () =>
       onUrlUpdate.mock.calls.at(-1)?.[0].searchParams.get("sort");

@@ -5,12 +5,14 @@ import {
   type ColumnDef,
   type ExpandedState,
   flexRender,
+  functionalUpdate,
   getCoreRowModel,
   getExpandedRowModel,
   type Row,
   type RowData,
   type SortingState,
   type Table as TableType,
+  type Updater,
   useReactTable,
   type VisibilityState,
 } from "@tanstack/react-table";
@@ -260,10 +262,12 @@ export function DataTable<
   defaultSort = "",
 }: DataTableProps<TData, TValue, TNestedData, TNestedValue>) {
   const [params, setParams] = usePaginationParams();
-  const [sorting, setSorting] = React.useState<SortingState>(() =>
+  const [isPending, startTransition] = React.useTransition();
+  // The URL holds the sort. The transition keeps the old URL value until the
+  // new rows arrive, so the optimistic value shows the arrow at the click.
+  const [sorting, setOptimisticSorting] = React.useOptimistic(
     fromSortParam(params.sort),
   );
-  const [isPending, startTransition] = React.useTransition();
   const [expandedRows, setExpandedRows] = React.useState<Set<string>>(
     new Set(),
   );
@@ -288,18 +292,17 @@ export function DataTable<
     pageSize: paginatedData.pageSize,
   };
 
-  // Starts at the sort from the URL, so the mount does not write `sort` back.
-  const prevSortingRef = React.useRef(toSortParam(sorting));
-
-  React.useEffect(() => {
-    const sortParam = toSortParam(sorting);
-    if (sortParam !== prevSortingRef.current) {
-      prevSortingRef.current = sortParam;
-      startTransition(() => {
-        setParams((prev) => ({ ...prev, sort: sortParam, page: 1 }));
-      });
-    }
-  }, [sorting, setParams]);
+  const handleSortingChange = (updater: Updater<SortingState>) => {
+    const next = functionalUpdate(updater, sorting);
+    startTransition(async () => {
+      setOptimisticSorting(next);
+      await setParams((prev) => ({
+        ...prev,
+        sort: toSortParam(next),
+        page: 1,
+      }));
+    });
+  };
 
   const hasNestedTable = nestedColumns && nestedDataKey;
   const isInlineNested = !!(inlineNestedRows && nestedDataKey);
@@ -309,7 +312,7 @@ export function DataTable<
     columns,
     getCoreRowModel: getCoreRowModel(),
     manualSorting: true,
-    onSortingChange: setSorting,
+    onSortingChange: handleSortingChange,
     onColumnVisibilityChange: setColumnVisibility,
     state: {
       sorting: sorting.length > 0 ? sorting : fromSortParam(defaultSort),

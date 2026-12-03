@@ -199,9 +199,13 @@ export function UploadDocumentationDialog({
                     size="icon"
                     className="size-6"
                     aria-label={`Remove ${state.file.name}`}
-                    onClick={() =>
-                      setFiles((prev) => prev.filter((_, i) => i !== index))
-                    }
+                    onClick={() => {
+                      // With no file left there is nothing to do but close.
+                      if (count === 1) onClose();
+                      else {
+                        setFiles((prev) => prev.filter((_, i) => i !== index));
+                      }
+                    }}
                   >
                     <XIcon className="size-3.5" />
                   </Button>
@@ -215,11 +219,6 @@ export function UploadDocumentationDialog({
               )}
             </li>
           ))}
-          {count === 0 && (
-            <li className="px-3 py-2 text-sm text-muted-foreground">
-              No files left to upload.
-            </li>
-          )}
         </ul>
 
         {scopes.length === 0 ? (
@@ -274,7 +273,7 @@ export function UploadDocumentationDialog({
               <Button variant="outline" onClick={onClose} disabled={busy}>
                 Cancel
               </Button>
-              <Button onClick={upload} disabled={busy || !scope || count === 0}>
+              <Button onClick={upload} disabled={busy || !scope}>
                 <UploadIcon />
                 {busy
                   ? "Uploading…"

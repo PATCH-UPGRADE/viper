@@ -19,8 +19,8 @@ export const chatRouter = createTRPCRouter({
       const threads = await prisma.chatThread.findMany({
         where: {
           userId: ctx.auth.user.id,
+          ...(isEnabled("reports") ? {} : { reportId: null }),
         },
-        ...(isEnabled("reports") ? {} : { reportId: null }),
         skip: input.offset,
         take: input.limit,
         select: chatThreadListSelect,

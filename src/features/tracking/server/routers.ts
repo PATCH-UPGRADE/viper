@@ -152,6 +152,17 @@ const parseSort = createSortParser(
   [{ updatedAt: "desc" }],
 );
 
+// Postgres puts nulls first in a descending sort. Unscheduled work orders stay
+// at the end in both directions.
+const ticketOrderBy = (
+  sort: string,
+): Prisma.WorkOrderTicketOrderByWithRelationInput[] =>
+  parseSort(sort).map((order) =>
+    order.scheduledAt
+      ? { scheduledAt: { sort: order.scheduledAt, nulls: "last" } }
+      : order,
+  );
+
 const ticketLinkedCount = (count: {
   issues: number;
   vulnerabilities: number;
@@ -407,7 +418,7 @@ export const trackingRouter = createTRPCRouter({
             orderBy: { createdAt: "asc" },
           },
         },
-        orderBy: parseSort(input.sort),
+        orderBy: ticketOrderBy(input.sort),
       });
 
       const items = tickets.map((t) => {
@@ -714,7 +725,7 @@ export const trackingRouter = createTRPCRouter({
       return fetchPaginated(prisma.workOrderTicket, input, {
         where: { AND: filters },
         include: workOrderListInclude,
-        orderBy: parseSort(input.sort),
+        orderBy: ticketOrderBy(input.sort),
       });
     }),
 

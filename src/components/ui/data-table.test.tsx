@@ -265,6 +265,103 @@ describe("DataTable", () => {
   });
 });
 
+describe("DataTable sort headers", () => {
+  it("shows the sort from the URL and does not write it back on mount", () => {
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable columns={mockColumns} paginatedData={mockPaginatedData} />,
+      {
+        wrapper: withNuqsTestingAdapter({
+          searchParams: "?sort=-name",
+          onUrlUpdate,
+        }),
+      },
+    );
+
+    expect(screen.getByLabelText("Sort by Name, descending")).toBeVisible();
+    expect(screen.getByLabelText("Sort by Email")).toBeVisible();
+    expect(onUrlUpdate).not.toHaveBeenCalled();
+  });
+
+  it("shows the default sort while no column is sorted", () => {
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />,
+      { wrapper: withNuqsTestingAdapter({ onUrlUpdate }) },
+    );
+
+    expect(screen.getByLabelText("Sort by Email, descending")).toBeVisible();
+    expect(onUrlUpdate).not.toHaveBeenCalled();
+  });
+
+  it("prefers the sort from the URL to the default sort", () => {
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />,
+      { wrapper: withNuqsTestingAdapter({ searchParams: "?sort=name" }) },
+    );
+
+    expect(screen.getByLabelText("Sort by Name, ascending")).toBeVisible();
+    expect(screen.getByLabelText("Sort by Email")).toBeVisible();
+  });
+
+  it("goes back to the first page when the sort changes", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={{ ...mockPaginatedData, page: 3 }}
+      />,
+      {
+        wrapper: withNuqsTestingAdapter({
+          searchParams: "?page=3",
+          onUrlUpdate,
+        }),
+      },
+    );
+
+    await user.click(screen.getByLabelText("Sort by Name"));
+
+    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalled());
+    const { searchParams } = onUrlUpdate.mock.lastCall?.[0] ?? {};
+    expect(searchParams.get("sort")).toBe("name");
+    expect(searchParams.get("page")).toBeNull();
+  });
+
+  it("cycles from the default sort to ascending, descending, then back", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />,
+      { wrapper: withNuqsTestingAdapter({ onUrlUpdate }) },
+    );
+    const lastSort = () =>
+      onUrlUpdate.mock.calls.at(-1)?.[0].searchParams.get("sort");
+
+    await user.click(screen.getByLabelText("Sort by Email, descending"));
+    await waitFor(() => expect(lastSort()).toBe("email"));
+
+    await user.click(screen.getByLabelText("Sort by Email, ascending"));
+    await waitFor(() => expect(lastSort()).toBe("-email"));
+
+    await user.click(screen.getByLabelText("Sort by Email, descending"));
+    await waitFor(() => expect(lastSort()).toBeNull());
+    expect(screen.getByLabelText("Sort by Email, descending")).toBeVisible();
+  });
+});
+
 describe("SortableHeader", () => {
   it("renders header text", () => {
     const mockColumn: Partial<Column<TestData, unknown>> = {

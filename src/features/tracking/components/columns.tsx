@@ -149,8 +149,9 @@ export const trackingColumns: ColumnDef<TrackingTicketChildRow>[] = [
     cell: ({ row }) => row.original.assignee?.name ?? "Unassigned",
   },
   {
-    id: "scheduled",
+    id: "scheduledAt",
     accessorKey: "scheduledAt",
+    meta: { title: "Scheduled" },
     sortDescFirst: false,
     header: ({ column }) => (
       <SortableHeader header="Scheduled" column={column} />
@@ -254,15 +255,17 @@ export const trackingColumns: ColumnDef<TrackingTicketChildRow>[] = [
     },
   },
   {
-    id: "created",
+    id: "createdAt",
     accessorKey: "createdAt",
+    meta: { title: "Created" },
     sortDescFirst: false,
     header: ({ column }) => <SortableHeader header="Created" column={column} />,
     cell: ({ row }) => formatShortDate(row.original.createdAt),
   },
   {
-    id: "updated",
+    id: "updatedAt",
     accessorKey: "updatedAt",
+    meta: { title: "Updated" },
     sortDescFirst: false,
     header: ({ column }) => <SortableHeader header="Updated" column={column} />,
     cell: ({ row }) => formatShortDate(row.original.updatedAt),

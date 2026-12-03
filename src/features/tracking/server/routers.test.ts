@@ -1771,6 +1771,18 @@ describe("trackingRouter sort param", () => {
         mockPrisma.workOrderTicket.findMany.mock.calls[0][0].orderBy,
       ).toEqual([{ updatedAt: "desc" }]);
     });
+
+    it.each([
+      ["scheduledAt", "asc"],
+      ["-scheduledAt", "desc"],
+    ])("puts unscheduled work orders last for %s", async (sort, direction) => {
+      const caller = setup();
+      emptyResults();
+      await caller.getMany({ ...baseGetManyInput, sort });
+      expect(
+        mockPrisma.workOrderTicket.findMany.mock.calls[0][0].orderBy,
+      ).toEqual([{ scheduledAt: { sort: direction, nulls: "last" } }]);
+    });
   });
 
   describe("list", () => {
@@ -1780,7 +1792,7 @@ describe("trackingRouter sort param", () => {
       await caller.list({ ...baseListInput, sort: "-scheduledAt" });
       expect(
         mockPrisma.workOrderTicket.findMany.mock.calls[0][0].orderBy,
-      ).toEqual([{ scheduledAt: "desc" }]);
+      ).toEqual([{ scheduledAt: { sort: "desc", nulls: "last" } }]);
     });
 
     it("defaults to updatedAt desc when sort is empty", async () => {

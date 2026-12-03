@@ -54,6 +54,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { type PaginatedResponse, usePaginationParams } from "@/lib/pagination";
+import { sortFieldKey } from "@/lib/sort";
 import { cn } from "@/lib/utils";
 
 declare module "@tanstack/react-table" {
@@ -197,6 +198,15 @@ function NestedTable<TNestedData, TNestedValue>({
 // DataTable
 // ---------------------------------------------------------------------------
 
+const toSortParam = (sorting: SortingState) =>
+  sorting.map((s) => `${s.desc ? "-" : ""}${s.id}`).join(",");
+
+const fromSortParam = (sort: string): SortingState =>
+  sort
+    .split(",")
+    .filter(Boolean)
+    .map((part) => ({ id: sortFieldKey(part), desc: part.startsWith("-") }));
+
 interface DataTableProps<
   TData,
   TValue,
@@ -224,6 +234,12 @@ interface DataTableProps<
    * set can change without the page number changing.
    */
   resetKey?: string | number;
+  /**
+   * The order the server applies when the `sort` URL param is empty, in the
+   * same `field` / `-field` format. Its headers show the sort arrow while no
+   * column is sorted.
+   */
+  defaultSort?: string;
 }
 
 export function DataTable<
@@ -241,9 +257,12 @@ export function DataTable<
   nestedDataKey,
   inlineNestedRows,
   resetKey,
+  defaultSort = "",
 }: DataTableProps<TData, TValue, TNestedData, TNestedValue>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
-  const [_params, setParams] = usePaginationParams();
+  const [params, setParams] = usePaginationParams();
+  const [sorting, setSorting] = React.useState<SortingState>(() =>
+    fromSortParam(params.sort),
+  );
   const [isPending, startTransition] = React.useTransition();
   const [expandedRows, setExpandedRows] = React.useState<Set<string>>(
     new Set(),
@@ -269,16 +288,15 @@ export function DataTable<
     pageSize: paginatedData.pageSize,
   };
 
-  const prevSortingRef = React.useRef<string>("");
+  // Starts at the sort from the URL, so the mount does not write `sort` back.
+  const prevSortingRef = React.useRef(toSortParam(sorting));
 
   React.useEffect(() => {
-    const sortParam = sorting
-      .map((s) => `${s.desc ? "-" : ""}${s.id}`)
-      .join(",");
+    const sortParam = toSortParam(sorting);
     if (sortParam !== prevSortingRef.current) {
       prevSortingRef.current = sortParam;
       startTransition(() => {
-        setParams((prev) => ({ ...prev, sort: sortParam }));
+        setParams((prev) => ({ ...prev, sort: sortParam, page: 1 }));
       });
     }
   }, [sorting, setParams]);
@@ -294,7 +312,7 @@ export function DataTable<
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
     state: {
-      sorting,
+      sorting: sorting.length > 0 ? sorting : fromSortParam(defaultSort),
       columnVisibility,
       pagination,
       ...(isInlineNested ? { expanded: expandedTanstack } : {}),

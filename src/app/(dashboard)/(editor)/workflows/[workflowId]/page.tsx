@@ -8,6 +8,7 @@ import {
 import { EditorHeader } from "@/features/editor/components/editor-header";
 import { prefetchWorkflow } from "@/features/workflows/server/prefetch";
 import { requireAuth } from "@/lib/auth-utils";
+import { requireFeature } from "@/lib/features/server";
 import { HydrateClient } from "@/trpc/server";
 
 interface PageProps {
@@ -18,6 +19,7 @@ interface PageProps {
 
 const Page = async ({ params }: PageProps) => {
   await requireAuth();
+  requireFeature("workflows");
 
   const { workflowId } = await params;
   prefetchWorkflow(workflowId);

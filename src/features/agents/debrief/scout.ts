@@ -11,7 +11,7 @@ import {
   recordFindingTool,
   renderFindings,
 } from "./findings";
-import { SCOUT_SYSTEM_PROMPT } from "./prompts";
+import { scoutSystemPrompt } from "./prompts";
 
 export const MAX_FINDINGS_CHARS = 20_000;
 
@@ -45,7 +45,7 @@ function buildScoutGraph() {
   return buildAgentGraph({
     model,
     tools,
-    systemMessage: new SystemMessage(SCOUT_SYSTEM_PROMPT),
+    systemMessage: new SystemMessage(scoutSystemPrompt()),
     preload: loadPersistentNotesMarkdown,
   });
 }

@@ -2,11 +2,14 @@ import "server-only";
 import { tool } from "@langchain/core/tools";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import type { Features } from "@/config/features";
 import { ASSET_SORT_DESCRIPTION } from "@/features/assets/server/routers";
 import { NOTIFICATION_SORT_DESCRIPTION } from "@/features/inbox/server/routers";
 import { VULNERABILITY_SORT_DESCRIPTION } from "@/features/vulnerabilities/server/routers";
+import { getFeatures } from "@/lib/features/server";
 import { createAgentCaller } from "@/trpc/agent-caller";
 
+export type CatalogFeatures = Pick<Features, "workflows">;
 /**
  * Read-only tRPC procedures the agent may call on demand. Being a fixed enum of
  * query procedures, mutations are not representable — the agent cannot write.
@@ -48,8 +51,34 @@ REQUIRES_APPROVAL means it waits for sign-off. A work order with "relation":
 "sharedVulnerability" addresses a vulnerability that the item also names, so call it
 related work, not work filed for that item. "direct" means it was filed for that item.`;
 
+const WORKFLOW_PROCEDURES: ReadonlySet<PlatformProcedure> =
+  new Set<PlatformProcedure>([
+    "assets.getManyByWorkflow",
+    "workflows.getManyByAsset",
+    "workflows.getManyForLlm",
+  ]);
+
+export function platformQueryProcedures(
+  features: CatalogFeatures,
+): PlatformProcedure[] {
+  const allowed: PlatformProcedure[] = [];
+  for (const procedure of PLATFORM_QUERY_PROCEDURES) {
+    if (!features.workflows && WORKFLOW_PROCEDURES.has(procedure)) continue;
+    allowed.push(procedure);
+  }
+  return allowed;
+}
+
+const ASSETS_BY_WORKFLOW_LINE =
+  "- assets.getManyByWorkflow — assets used in a clinical workflow. input: { id } (workflow id)\n";
+const WORKFLOW_PROCEDURE_LINE =
+  "- workflows.getManyByAsset — clinical workflows that use an asset. input: { id } (asset id)\n- workflows.getManyForLlm — list/search all clinical workflows. input: { search?, page?, pageSize? }\n";
+const WORKFLOWS_DEFINITION =
+  "'Workflows' represent how devices are used in clinical contexts/for patient care.";
+
 /** Condensed, prompt-injectable catalog of the allowlisted read procedures. */
-export const PLATFORM_CATALOG = `Paging, sorting, and dates for query_platform_data:
+export function platformCatalog(features: CatalogFeatures): string {
+  return `Paging, sorting, and dates for query_platform_data:
 A getMany returns one page: { items, page, pageSize, totalCount, totalPages, hasNextPage }.
 pageSize is 10 by default and at most 100 unless a procedure says otherwise. totalCount
 counts every matching row, not only this page.
@@ -89,9 +118,9 @@ Available read-only procedures for query_platform_data:
   An entry with a "contract" is serviced under that agreement: cite its title when you
   say who owns the work, and do not schedule past its "effectiveTo" date without
   saying that the contract ends first. A null contract still means a real manager.
-- assets.getManyByWorkflow — assets used in a clinical workflow. input: { id } (workflow id)
-- assets.getManyByVersion — assets that run one product version. input: { id, search?, page?, pageSize? } (version id)
+  ${features.workflows ? ASSETS_BY_WORKFLOW_LINE : ""}- assets.getManyByVersion — assets that run one product version. input: { id, search?, page?, pageSize? } (version id)
 - assets.getUtilization — one asset's utilization schedule, as a readable summary. input: { id }
+
 - vulnerabilities.getMany — list/search vulnerabilities (CVEs). input: { search?, page?, pageSize?, sort?, lastUpdatedStartTime?, lastUpdatedEndTime? }
   sort: ${VULNERABILITY_SORT_DESCRIPTION}
   Most severe: { sort: "severity,-epss" }. Least severe: { sort: "-severity,epss" }.
@@ -103,7 +132,7 @@ Available read-only procedures for query_platform_data:
   their version.id, not vulnerabilities.getManyByAsset for each asset.
 - remediations.getMany — list/search remediations. input: { search?, page?, pageSize? }
 - remediations.getOne — one remediation by id. input: { id }
-- deviceTypes.getMany — every device type (id, slug, displayName; a workflow node's deviceTypeIds are these ids) with its assetCount, the hospital's number of assets of that type, whatever their status. untypedAssetCount is the assets with no device type; while it is above 0, a count is only a minimum. input: {}
+- deviceTypes.getMany — every device type (id, slug, displayName${features.workflows ? "; a workflow node's deviceTypeIds are these ids" : ""}) with its assetCount, the hospital's number of assets of that type, whatever their status. untypedAssetCount is the assets with no device type; while it is above 0, a count is only a minimum. input: {}
 - manufacturers.getMany — list/search device manufacturers. input: { search?, page?, pageSize? } — search matches a name or an alias.
 - manufacturers.getOne — one manufacturer by id. input: { id }
 - products.getManyByManufacturer — list/search one manufacturer's products, each with its device type. input: { id, search?, page?, pageSize? } (manufacturer id)
@@ -114,15 +143,13 @@ Available read-only procedures for query_platform_data:
 - versions.getOne — one version by id, with its UDI-DI and product. input: { id }
   An asset's manufacturer, product, and version carry their ids. For the full record,
   send an id to manufacturers.getOne, products.getOne, or versions.getOne.
-- workflows.getManyByAsset — clinical workflows that use an asset. input: { id } (asset id)
-- workflows.getManyForLlm — list/search all clinical workflows. input: { search?, page?, pageSize? }
+${features.workflows ? WORKFLOW_PROCEDURE_LINE : ""}
 - notifications.getMany — list/search inbox notifications. input: { search?, page?, pageSize?, priority?, type?, sort?, lastUpdatedStartTime?, lastUpdatedEndTime? } — priority and type are optional arrays; omit them for everything. priority values: Critical, High, Monitor, Defer, Unsorted. type values: Advisory, Recall, UpdateAvailable, Other. sort: ${NOTIFICATION_SORT_DESCRIPTION} pageSize is capped at 10 here and a larger request is clamped, so read totalCount and step through with page. Most urgent: { sort: "priority" }. New or changed since a time: { lastUpdatedStartTime: "<ISO datetime>", sort: "priority" }.
 - notifications.getOne — one notification by id, with the affected-asset counts per matching rule and the ids of the vulnerabilities it references. input: { id }
 - tracking.getManyForLlm — list top-level work orders (the hospital's tickets for work being done). A sub-ticket is listed in its parent's "children", not as its own row, except with a departmentId that its parent does not have. input: { notificationId?, vulnerabilityId?, assetId?, departmentId?, status?, search?, page?, pageSize? } — status is an optional array of TO_DO, IN_PROGRESS, REQUIRES_APPROVAL, DONE; omit it to get every work order that is not DONE. pageSize is capped at 20. Each row lists at most 5 vulnerabilities (_count.vulnerabilities is the total) and up to 10 sub-tickets that are not DONE (_count.children counts every sub-ticket).
 - tracking.getOneForLlm — one work order by id, with its description, sub-tickets, up to 20 assets (each with its own status and external ticket ids; _count.assets is the total), remediations, external ticket ids, and its 5 newest comments, newest first. input: { id }
 
-'Workflows' represent how devices are used in clinical contexts/for patient care.
-
+${features.workflows ? WORKFLOWS_DEFINITION : ""}
 'Notifications' are the hospital's inbox: vendor advisories, recalls, and update
 announcements that arrive from vendors and feeds. Each carries a triaged priority and
 the matching rules it was matched to.
@@ -158,6 +185,7 @@ To follow one, call query_platform_data again with that entry's "procedure" and 
 verbatim. Use only ids that appear in retrieved data (e.g. an asset's id); never
 invent them. When a patch/service window matters, follow the asset's "_links.utilization"
 to get a readable schedule summary.`;
+}
 
 const workOrdersLink = (input: Record<string, string>) => ({
   procedure: "tracking.getManyForLlm",
@@ -445,7 +473,9 @@ export type Retrieval = Promise<string>[];
 export function makeQueryPlatformDataTool(
   userId: string,
   retrieval?: Retrieval,
+  features: CatalogFeatures = getFeatures(),
 ) {
+  const procedures = platformQueryProcedures(features);
   const lookup = async (
     procedure: PlatformProcedure,
     input: Record<string, unknown> | undefined,
@@ -481,12 +511,11 @@ export function makeQueryPlatformDataTool(
     },
     {
       name: "query_platform_data",
-      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, clinical workflows, inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities or workflows).
-
-${PLATFORM_CATALOG}`,
+      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities or workflows).
+${platformCatalog(features)}`,
       schema: z.object({
         procedure: z
-          .enum(PLATFORM_QUERY_PROCEDURES)
+          .enum(procedures as [PlatformProcedure, ...PlatformProcedure[]])
           .describe(
             "Which read-only procedure to call (see the catalog in the description).",
           ),

@@ -1,6 +1,6 @@
 import "server-only";
 import {
-  PLATFORM_CATALOG,
+  platformCatalog,
   WORK_ORDER_STATUS_GUIDE,
 } from "@/features/agents/tools/query-platform-tool";
 import {
@@ -9,6 +9,7 @@ import {
   DEBRIEF_PLACEHOLDER,
   type DebriefBullet,
 } from "@/features/debrief/types";
+import { getFeatures } from "@/lib/features/server";
 
 const deviceAbsolutesRule = (when: string, then: string) =>
   `Write "only", "all", "every", "none", "sole", or "single" about the hospital's devices only
@@ -36,7 +37,8 @@ const WRITER_DEVICE_ABSOLUTES_RULE = deviceAbsolutesRule(
  * each finding with record_finding, and the platform attaches the work orders
  * before the per-department writer turns the findings into bullets.
  */
-export const SCOUT_SYSTEM_PROMPT = `You are VIPER's morning scout for a hospital.
+export const scoutSystemPrompt =
+  () => `You are VIPER's morning scout for a hospital.
 
 Once a day you read the platform and decide what the hospital needs to know
 today. You do not write the final brief. Another agent does that, once per
@@ -47,7 +49,7 @@ Fetch what you need with query_platform_data. Nothing is in your context up
 front. Answer only from what you retrieve. Never invent an id, a CVSS score, a
 version, or a hostname.
 
-${PLATFORM_CATALOG}
+${platformCatalog(getFeatures())}
 </data_access>
 
 <what_to_look_for>

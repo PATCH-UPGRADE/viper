@@ -1,4 +1,5 @@
 import "server-only";
+import type { Features } from "@/config/features";
 import {
   RECOMMENDATION_ROLE_INSTRUCTIONS,
   type UserRole,
@@ -207,11 +208,16 @@ have not retrieved in this conversation is refused; look it up first. Mark missi
 </reports_view>`;
 
 export function buildRecommendationSystemPrompt(
+  features: Pick<Features, "reports">,
   role: UserRole,
   fromReports = false,
   focus = "",
 ): string {
-  const reportInstructions = fromReports ? REPORTS_VIEW : REPORT_UNAVAILABLE;
+  let reportInstructions = "";
+  if (features.reports) {
+    reportInstructions = fromReports ? REPORTS_VIEW : REPORT_UNAVAILABLE;
+  }
+
   return `${RECOMMENDATION_PROMPT}
 
 ${reportInstructions}

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { USER_ROLES } from "@/features/chat/utils";
+import { allFeatures } from "@/test/features";
 import { buildSystemPrompt as chatPrompt } from "../chat/graph";
 import { buildRecommendationSystemPrompt as recommendationsPrompt } from "../chat/recommendation-prompt";
 
@@ -17,8 +18,8 @@ import { buildRecommendationSystemPrompt as recommendationsPrompt } from "../cha
 // Any role: the work order guidance is role-independent.
 const ROLE = USER_ROLES[0];
 const PROMPTS: [string, string][] = [
-  ["chat", chatPrompt(ROLE)],
-  ["recommendations", recommendationsPrompt(ROLE)],
+  ["chat", chatPrompt(allFeatures(), ROLE)],
+  ["recommendations", recommendationsPrompt(allFeatures(), ROLE)],
 ];
 
 describe.each(PROMPTS)("%s agent prompt", (_name, prompt) => {

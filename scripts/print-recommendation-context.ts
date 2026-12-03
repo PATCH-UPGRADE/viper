@@ -28,6 +28,7 @@ async function main() {
   const { buildRecommendationSystemPrompt } = await import(
     "@/features/agents/chat/recommendation-prompt"
   );
+  const { getFeatures } = await import("@/lib/features/server");
   const { loadPersistentNotesMarkdown } = await import(
     "@/features/agents/shared/notes-preload"
   );
@@ -43,7 +44,7 @@ async function main() {
 
   try {
     // The system message the recommendation node prepends to every model call.
-    const systemPrompt = buildRecommendationSystemPrompt(role);
+    const systemPrompt = buildRecommendationSystemPrompt(getFeatures(), role);
 
     // The deterministic context buildAgentGraph injects as a HumanMessage in its
     // "preload" node, before the agent's first turn.

@@ -45,6 +45,7 @@ async function main() {
   );
   const { buildSystemPrompt } = await import("@/features/agents/chat/graph");
   const { buildAgentTools } = await import("@/features/agents/tools/registry");
+  const { getFeatures } = await import("@/lib/features/server");
   const { loadPersistentNotesMarkdown } = await import(
     "@/features/agents/shared/notes-preload"
   );
@@ -55,12 +56,14 @@ async function main() {
     select: { id: true },
   });
 
+  const features = getFeatures();
+
   const chatModel = createChatModel("scripts.recommendation-routing").bindTools(
-    buildAgentTools(user.id, "routing-check"),
+    buildAgentTools(user.id, "routing-check", features),
   );
 
   const system = new SystemMessage(
-    buildSystemPrompt("hospital administration"),
+    buildSystemPrompt(features, "hospital administration"),
   );
   const notes = new HumanMessage(
     `(Context for you)\n${await loadPersistentNotesMarkdown()}`,

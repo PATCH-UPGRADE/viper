@@ -5,6 +5,7 @@
 import "server-only";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
+import type { Features } from "@/config/features";
 import { REQUEST_RECOMMENDATION_TOOL } from "../shared/recommendation-window";
 import { makeRecordNoteTool } from "./note-tool";
 import {
@@ -57,16 +58,18 @@ const askUserQuestions = tool(
     }),
   },
 );
-
-const requestRecommendation = tool(
-  async () => "Consulting the remediation advisor.",
-  {
+const requestRecommendation = (features: AgentToolFeatures) =>
+  tool(async () => async () => "Consulting the remediation advisor.", {
     name: REQUEST_RECOMMENDATION_TOOL,
     description:
-      "Hand this conversation to the remediation advisor. Call it first and on its own whenever the user wants a decision or plan rather than facts, even when the message names a device or is vague. Do not look anything up or ask clarifying questions first: the advisor does both. Decisions and plans: what to fix or do first; whether to patch now, wait, mitigate or accept the risk; how to protect a device that can't be patched; whether a device is safe to keep using; when to schedule downtime; how a fix affects patient care; any follow-up to a recommendation it gave. Examples: 'Is there a patch for this CVE?' is a fact, 'Should we apply it?' is a decision. 'Which devices run this firmware?' is a fact, 'Which should we fix first?' is a decision. 'What does KEV mean?' is a definition, 'Is MRI-01 safe to keep using?' is a decision. Not for lookups, counts, definitions, recording notes, or writing reports.",
+      "Hand this conversation to the remediation advisor. Call it first and on its own whenever the user wants a decision or plan rather than facts, even when the message names a device or is vague. Do not look anything up or ask clarifying questions first: the advisor does both. Decisions and plans: what to fix or do first; whether to patch now, wait, mitigate or accept the risk; how to protect a device that can't be patched; whether a device is safe to keep using; when to schedule downtime; how a fix affects patient care; any follow-up to a recommendation it gave. Examples: 'Is there a patch for this CVE?' is a fact, 'Should we apply it?' is a decision. 'Which devices run this firmware?' is a fact, 'Which should we fix first?' is a decision. 'What does KEV mean?' is a definition, 'Is MRI-01 safe to keep using?' is a decision. " +
+      (features.reports
+        ? "Not for lookups, counts, definitions, recording notes, or writing reports."
+        : "Not for lookups, counts, definitions, recording notes."),
     schema: z.object({}),
-  },
-);
+  });
+
+export type AgentToolFeatures = Pick<Features, "reports">;
 
 /**
  * All model-facing tools, bound to a user and the thread being written to. The chat
@@ -74,18 +77,26 @@ const requestRecommendation = tool(
  * A tool added here must be described in the chat prompt, and in the recommendation node prompt
  * too if the recommendation node may call it.
  */
-export function buildAgentTools(userId: string, reportThreadId: string) {
+export function buildAgentTools(
+  userId: string,
+  reportThreadId: string,
+  features: AgentToolFeatures,
+) {
   // What was looked up this turn; report tools only accept citations to it.
   const retrieval: Retrieval = [];
   return [
     makeQueryPlatformDataTool(userId, retrieval),
     askUserQuestions,
-    requestRecommendation,
+    requestRecommendation(features),
     ...makeWorkOrderTools(userId),
     makeRecordNoteTool(userId),
-    makeSearchReportTool(userId, reportThreadId),
-    makeReadReportTool(userId, reportThreadId),
-    makeEditReportTool(userId, reportThreadId, retrieval),
-    makeWriteReportTool(userId, reportThreadId, retrieval),
+    ...(features.reports
+      ? [
+          makeSearchReportTool(userId, reportThreadId),
+          makeReadReportTool(userId, reportThreadId),
+          makeEditReportTool(userId, reportThreadId, retrieval),
+          makeWriteReportTool(userId, reportThreadId, retrieval),
+        ]
+      : []),
   ];
 }

@@ -27,6 +27,7 @@ import type {
   AssetForMarkdown,
   VulnerabilityForMarkdown,
 } from "@/lib/markdown";
+import { allFeatures } from "@/test/features";
 import { buildAgentGraph } from "../shared/build-graph";
 import { buildChatGraph, buildSystemPrompt } from "./graph";
 
@@ -44,33 +45,38 @@ const graphConfig = () => vi.mocked(buildAgentGraph).mock.calls[0][0];
 
 describe("chat system prompt — write_report", () => {
   it("describes write_report in the tool list", () => {
-    expect(buildSystemPrompt("hospital administration")).toMatch(
+    expect(buildSystemPrompt(allFeatures(), "hospital administration")).toMatch(
       /write_report: create or replace/,
     );
   });
 
   it("tells the model how to cite records and what happens to a bad citation", () => {
-    const prompt = buildSystemPrompt("hospital administration");
+    const prompt = buildSystemPrompt(allFeatures(), "hospital administration");
     expect(prompt).toContain("[MRI-01](/assets/<id>)");
     expect(prompt).toMatch(/not retrieved[\s\S]*is refused/);
   });
 
   it("tells the model to say so instead of leaving the report looking complete", () => {
-    expect(buildSystemPrompt("hospital administration")).toMatch(
+    expect(buildSystemPrompt(allFeatures(), "hospital administration")).toMatch(
       /"Not available"/,
     );
   });
 
   it("adds the reports bias only when fromReports is set", () => {
     const marker = /<surface>The user is on the reports view/;
-    expect(buildSystemPrompt("hospital administration", true)).toMatch(marker);
-    expect(buildSystemPrompt("hospital administration")).not.toMatch(marker);
+    expect(
+      buildSystemPrompt(allFeatures(), "hospital administration", true),
+    ).toMatch(marker);
+    expect(
+      buildSystemPrompt(allFeatures(), "hospital administration"),
+    ).not.toMatch(marker);
   });
 
   it("preloads notes only and registers the report tools", async () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const config = graphConfig();
@@ -88,7 +94,7 @@ describe("chat system prompt — write_report", () => {
 
 describe("chat system prompt — request_recommendation", () => {
   it("describes request_recommendation and tells the model to call it before fetching", () => {
-    const prompt = buildSystemPrompt("hospital administration");
+    const prompt = buildSystemPrompt(allFeatures(), "hospital administration");
     expect(prompt).toMatch(
       /request_recommendation: hand the turn to the remediation advisor/,
     );
@@ -100,7 +106,7 @@ describe("chat system prompt — request_recommendation", () => {
   // record_note nor write_report, so a combined request loses that half unless
   // the chat model is told to handle it before handing the turn over.
   it("says what to do when the same message also asks for a note or a report", () => {
-    const prompt = buildSystemPrompt("hospital administration");
+    const prompt = buildSystemPrompt(allFeatures(), "hospital administration");
     expect(prompt).toMatch(/can neither\s+record notes nor write reports/);
     expect(prompt).toMatch(/call\s+record_note before you hand off/);
     expect(prompt).toMatch(
@@ -112,6 +118,7 @@ describe("chat system prompt — request_recommendation", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const requestRecommendation = graphConfig().tools.find(
@@ -132,6 +139,7 @@ describe("chat system prompt — request_recommendation", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const config = graphConfig();
@@ -160,6 +168,7 @@ describe("focus record", () => {
       threadId: "thread",
       userRole: "IT staff",
       assetData: asset,
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const config = graphConfig();
@@ -181,6 +190,7 @@ describe("focus record", () => {
       userId: "user",
       threadId: "thread",
       vulnerabilityData: vulnerability,
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const config = graphConfig();
@@ -198,6 +208,7 @@ describe("focus record", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const config = graphConfig();
@@ -228,6 +239,7 @@ describe("reports view", () => {
       userId: "user",
       threadId: "thread",
       fromReports: true,
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     expect(recommendationToolNames()).toEqual(
@@ -242,6 +254,7 @@ describe("reports view", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     for (const toolName of reportTools) {
@@ -254,8 +267,12 @@ describe("reports view", () => {
 
   it("tells the chat model the advisor writes the report on the reports view", () => {
     const marker = /on this view the advisor writes the report itself/;
-    expect(buildSystemPrompt("hospital administration", true)).toMatch(marker);
-    expect(buildSystemPrompt("hospital administration")).not.toMatch(marker);
+    expect(
+      buildSystemPrompt(allFeatures(), "hospital administration", true),
+    ).toMatch(marker);
+    expect(
+      buildSystemPrompt(allFeatures(), "hospital administration"),
+    ).not.toMatch(marker);
   });
 });
 
@@ -264,6 +281,7 @@ describe("recommendation model configuration", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     return constructedModelFields.find(
@@ -283,6 +301,7 @@ describe("recommendation model configuration", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     expect(constructedModelFields[0]?.reasoning).toEqual({ effort: "none" });
@@ -292,6 +311,7 @@ describe("recommendation model configuration", () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
+      features: allFeatures(),
       loadNotes: async () => "Hospital notes",
     });
     const fields = constructedModelFields.find(
@@ -312,7 +332,10 @@ describe("buildSystemPrompt — current date", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-21T15:00:00Z"));
     try {
-      const prompt = buildSystemPrompt("hospital administration");
+      const prompt = buildSystemPrompt(
+        allFeatures(),
+        "hospital administration",
+      );
       expect(prompt).toContain("Today is 2026-10-21 (UTC).");
       expect(prompt).not.toContain("15:00");
     } finally {

@@ -3,6 +3,7 @@ import { renderReportDocx } from "@/features/reports/server/report-docx";
 import { renderReportPdf } from "@/features/reports/server/report-pdf";
 import { getSession } from "@/lib/auth-utils";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 
 const FORMATS = {
   pdf: {
@@ -32,6 +33,8 @@ export async function GET(
   if (!session?.user?.id) {
     return new Response("Unauthorized", { status: 401 });
   }
+
+  if (!isEnabled("reports")) return new Response("Not found", { status: 404 });
 
   const format = new URL(req.url).searchParams.get("format") ?? "pdf";
   if (!Object.hasOwn(FORMATS, format)) {

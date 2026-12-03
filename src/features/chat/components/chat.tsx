@@ -77,6 +77,7 @@ import {
 } from "@/features/work-orders/schemas";
 import { authClient } from "@/lib/auth-client";
 import { MONTHS_SHORT } from "@/lib/date-utils";
+import { useFeature } from "@/lib/features/client";
 import { cn, humanize } from "@/lib/utils";
 
 interface AIChatProps {
@@ -975,6 +976,7 @@ function ChatInner({
   const [input, setInput] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const reportsEnabled = useFeature("reports");
 
   const isAgentBusy = status === "submitted" || status === "streaming";
 
@@ -1110,12 +1112,13 @@ function ChatInner({
       {status === "error" && error && (
         <ChatError error={error} onClear={clearError} />
       )}
-
-      <ReportAttachment
-        threadId={currentThreadId}
-        title={reportTitle}
-        report={report}
-      />
+      {reportsEnabled && (
+        <ReportAttachment
+          threadId={currentThreadId}
+          title={reportTitle}
+          report={report}
+        />
+      )}
 
       <ChatInputForm
         input={input}

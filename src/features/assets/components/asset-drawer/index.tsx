@@ -33,6 +33,7 @@ import { RemediationCardList } from "@/features/remediations/components/remediat
 import { LinkedWorkOrdersTable } from "@/features/tracking/components/linked-work-orders-table";
 import { useLinkedWorkOrders } from "@/features/tracking/hooks/use-tracking";
 import { relativeTime } from "@/lib/date-utils";
+import { useFeature } from "@/lib/features/client";
 import type { AssetWithIssueRelations } from "../../types";
 import {
   getAssetDeviceTypeLabel,
@@ -48,6 +49,8 @@ interface AssetDashboardDrawerProps {
   setOpen: (open: boolean) => void;
   children?: React.ReactNode;
 }
+
+const FEATURE_CHAT = "chat";
 
 /**
  * An asset with no product falls back to getAssetTitle (its device type, or "Unknown Asset").
@@ -73,6 +76,7 @@ export function AssetDashboardDrawer({
   children,
 }: AssetDashboardDrawerProps) {
   const { userRole } = useChatUI();
+  const chatEnabled = useFeature(FEATURE_CHAT);
 
   const remediations = securityRemediationsOf(asset.issues);
   // The tab badges read the first page's total. The tables share that page
@@ -135,6 +139,17 @@ export function AssetDashboardDrawer({
   };
   const visibleQuestions = suggestedQuestions[userRole] ?? [];
 
+  const chatTab = {
+    value: FEATURE_CHAT,
+    label: "AI Chat",
+    icon: MessageSquare,
+    content: (
+      <SuggestedQuestionsProvider questions={visibleQuestions}>
+        <AIChat config={{ assetId: asset.id }} />
+      </SuggestedQuestionsProvider>
+    ),
+    rawContent: true,
+  };
   const tabs = [
     {
       value: "overview",
@@ -212,17 +227,7 @@ export function AssetDashboardDrawer({
       count: remediations.length,
       content: <RemediationCardList remediations={remediations} />,
     },
-    {
-      value: "chat",
-      label: "AI Chat",
-      icon: MessageSquare,
-      content: (
-        <SuggestedQuestionsProvider questions={visibleQuestions}>
-          <AIChat config={{ assetId: asset.id }} />
-        </SuggestedQuestionsProvider>
-      ),
-      rawContent: true,
-    },
+    ...(chatEnabled ? [chatTab] : []),
   ];
 
   const description = (

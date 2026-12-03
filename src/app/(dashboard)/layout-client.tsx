@@ -5,18 +5,21 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { ChatPanel } from "@/features/chat/components/chat-panel";
 import { useChatUI } from "@/features/chat/context/chat-panel-context";
+import { useFeature } from "@/lib/features/client";
 
 const DEFAULT_WIDTH = 400;
 const MAX_WIDTH = 800;
+const FEATURE_CHAT = "chat";
 
 // split out Inner part into a client component so can use useChatUI and useRef hooks
 const LayoutInner = ({ children }: { children: React.ReactNode }) => {
   const { state } = useChatUI();
+  const chatEnabled = useFeature(FEATURE_CHAT);
 
   const [chatWidth, setChatWidth] = useState(DEFAULT_WIDTH);
   const isDragging = useRef(false);
 
-  const isOpen = state !== "collapsed";
+  const isOpen = chatEnabled && state !== "collapsed";
 
   const onDragStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();

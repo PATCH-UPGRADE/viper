@@ -166,21 +166,36 @@ export function fromStored(
 /**
  * Stores values with each foreign key and set member as `{ id, label }`, so
  * that history stays readable after the referenced row is deleted. Looks each
- * label up once.
+ * label up once, and a set's labels with one query, because a PATCH stores the
+ * whole set and a work order can have hundreds of assets.
  */
 export function storedForm(
   def: AnyEntityDefinition,
   tx: ProvenanceTransaction,
 ) {
   const labels = new Map<string, string>();
+  const keyOf = (field: string, id: string) => `${field}:${id}`;
+
+  /** The members of a set, with their labels. */
+  const members = async (
+    field: string,
+    ids: readonly string[],
+  ): Promise<Labeled[]> => {
+    const missing = ids.filter((id) => !labels.has(keyOf(field, id)));
+    if (missing.length > 0) {
+      const found = await def.sets[field].labels(tx, missing);
+      for (const id of missing) {
+        labels.set(keyOf(field, id), found.get(id) ?? id);
+      }
+    }
+    return ids.map((id) => ({ id, label: labels.get(keyOf(field, id)) ?? id }));
+  };
 
   /** A foreign key or set member, with its label. */
   const member = async (field: string, id: string): Promise<Labeled> => {
-    const findLabel = isSet(def, field)
-      ? def.sets[field].label
-      : def.labels[field];
-    const key = `${field}:${id}`;
-    const label = labels.get(key) ?? (await findLabel?.(tx, id)) ?? id;
+    if (isSet(def, field)) return (await members(field, [id]))[0];
+    const key = keyOf(field, id);
+    const label = labels.get(key) ?? (await def.labels[field]?.(tx, id)) ?? id;
     labels.set(key, label);
     return { id, label };
   };
@@ -189,11 +204,7 @@ export function storedForm(
     field: string,
     value: Prisma.JsonValue,
   ): Promise<Prisma.JsonValue> => {
-    if (isSet(def, field)) {
-      const members: Labeled[] = [];
-      for (const id of value as string[]) members.push(await member(field, id));
-      return members;
-    }
+    if (isSet(def, field)) return members(field, value as string[]);
     if (!def.labels[field] || value === null) return value;
     return member(field, value as string);
   };
@@ -206,5 +217,5 @@ export function storedForm(
     return stored as Prisma.InputJsonObject;
   };
 
-  return { member, of, ofAll };
+  return { member, members, of, ofAll };
 }

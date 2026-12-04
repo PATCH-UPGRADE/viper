@@ -1,5 +1,6 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma";
+import type { TransactionClient } from "@/lib/db";
 import { asRaw } from "@/lib/db-raw";
 import type {
   EntityDefinition,
@@ -65,6 +66,11 @@ export const notificationEntity = {
       where: { id },
       data: data as Prisma.NotificationUncheckedUpdateInput,
       select: { id: true },
+    }),
+  updateMany: (client, where, data) =>
+    asRaw(client as TransactionClient).notification.updateMany({
+      where: where as Prisma.NotificationWhereInput,
+      data: data as Prisma.NotificationUncheckedUpdateManyInput,
     }),
 } as const satisfies EntityDefinition<"Notification">;
 

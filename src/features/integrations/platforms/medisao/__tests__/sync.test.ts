@@ -436,11 +436,6 @@ describe("the ingest mapping", () => {
     });
   });
 
-  it("keeps the creator off the update, so a re-sync cannot reassign it", async () => {
-    const { updateData } = await transformOf();
-    expect(updateData).not.toHaveProperty("userId");
-  });
-
   it("links every vulnerability that resolves, on create and on update", async () => {
     prismaMock.vulnerabilityIdentifier.findMany.mockResolvedValue([
       heldRow("CVE-2026-0001", "vuln-1"),

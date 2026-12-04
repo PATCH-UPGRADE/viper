@@ -8,11 +8,15 @@ import {
   type CreateInputs,
   ENTITIES,
   type EntityInputs,
+  type EntityWhere,
+  type IgnoredInput,
+  type SetName,
   type TrackedEntityType,
 } from "./entities";
 import type {
   IntegrationOrigin,
   ObservationOrigin,
+  ProvenanceClient,
   ProvenanceTransaction,
 } from "./types";
 import {
@@ -66,27 +70,38 @@ export type ApplyObservationParams<E extends TrackedEntityType> = {
   /** Why the fields changed. Stored on each FieldChange. */
   reason?: string;
 } & (
-  | { kind: "SNAPSHOT"; origin: IntegrationOrigin }
-  | { kind: "PATCH"; origin: ObservationOrigin }
+  | { kind: "SNAPSHOT"; origin: IntegrationOrigin; sets?: never }
+  | { kind: "PATCH"; origin: ObservationOrigin; sets?: SetChange<E> }
 );
+
+/**
+ * The sets that a PATCH changes. Their rows are in other tables, so `write`
+ * changes them, after the entity is locked. Each named set is read before and
+ * after it runs, and the PATCH holds each one that changed, whole.
+ */
+export interface SetChange<E extends TrackedEntityType> {
+  names: readonly SetName<E>[];
+  write: (raw: RawTransactionClient) => Promise<unknown>;
+}
 
 /**
  * Records what a source said about an entity, and applies what changed.
  *
  * A SNAPSHOT is compared to what the same integration said last, so a stale
  * source that repeats itself doesn't overwrite a newer value. A PATCH is
- * compared to the golden record.
+ * compared to the golden record. Returns whether a tracked field or set of the
+ * golden record changed.
  */
 export async function applyObservation<E extends TrackedEntityType>(
   tx: ProvenanceTransaction,
   params: ApplyObservationParams<E>,
-): Promise<void> {
+): Promise<boolean> {
   const write = startWrite(tx, params);
   const { def } = write;
   const { stated, ignored } = splitInput(def, { ...params.fields });
-  // TODO VW-605 (PR 10): attach, detach and link change a set with a PATCH.
   const set = Object.keys(stated).find((field) => isSet(def, field));
-  if (set) throw new Error(`"${set}" can't be applied yet`);
+  if (set) throw new Error(`"${set}" is changed through \`sets\``);
+  const setNames = params.sets?.names ?? [];
 
   await def.lock(tx, write.entityId);
   const row = await readRow(write);
@@ -103,32 +118,85 @@ export async function applyObservation<E extends TrackedEntityType>(
       changed.length === 0 &&
       Object.keys(previous).length === Object.keys(stated).length
     : changed.length === 0;
-  if (isDuplicate) {
-    await updateGolden(write, ignored);
-    return;
+
+  let delta: Values = {};
+  if (!isDuplicate) {
+    const applyAs = splitInput(def, { ...params.applyAs }).stated;
+    const applied = pick(
+      { ...stated, ...applyAs },
+      fieldsToApply(def, stated, changed, params.apply),
+    );
+    for (const field of def.cleared?.(golden, applied) ?? []) {
+      applied[field as string] = null;
+    }
+    delta = pick(applied, changedFields(golden, applied));
   }
 
-  const applyAs = splitInput(def, { ...params.applyAs }).stated;
-  const applied = pick(
-    { ...stated, ...applyAs },
-    fieldsToApply(def, stated, changed, params.apply),
-  );
-  for (const field of def.cleared?.(golden, applied) ?? []) {
-    applied[field as string] = null;
-  }
-  const delta = pick(applied, changedFields(golden, applied));
-  if (!isTracked) {
+  const setsBefore = await readSets(def, tx, write.entityId, setNames);
+  await params.sets?.write(asRaw(tx));
+  const setsAfter = await readSets(def, tx, write.entityId, setNames);
+  const setDeltas = pick(setsAfter, changedFields(setsBefore, setsAfter));
+  const hasSetChange = Object.keys(setDeltas).length > 0;
+  const hasChange = Object.keys(delta).length > 0 || hasSetChange;
+
+  if (!isTracked || (isDuplicate && !hasSetChange)) {
     await updateGolden(write, { ...delta, ...ignored });
-    return;
+    return hasChange;
   }
 
-  const observationId = await insertObservation(
-    write,
-    params.kind,
-    params.kind === "SNAPSHOT" ? stated : pick(stated, changed),
-  );
+  const observationId = await insertObservation(write, params.kind, {
+    ...(params.kind === "SNAPSHOT" ? stated : pick(stated, changed)),
+    ...setDeltas,
+  });
   await updateGolden(write, { ...delta, ...ignored });
-  await insertFieldChanges(write, observationId, golden, delta);
+  await insertFieldChanges(
+    write,
+    observationId,
+    { ...golden, ...setsBefore },
+    { ...delta, ...setDeltas },
+  );
+  return hasChange;
+}
+
+/**
+ * Locks an entity's row as a write does, so that a caller can read it before
+ * it decides what to write. The write takes the same lock again.
+ */
+export async function lockEntity(
+  tx: ProvenanceTransaction,
+  entityType: TrackedEntityType,
+  entityId: string,
+): Promise<void> {
+  await ENTITIES[entityType].lock(tx, entityId);
+}
+
+/**
+ * Writes ignored columns, which have no history, so it writes no rows. It
+ * accepts only ignored fields, also at runtime, because a spread or a variable
+ * can add a field that the type doesn't allow. Returns how many rows changed.
+ */
+export async function updateIgnoredFields<E extends TrackedEntityType>(
+  client: ProvenanceClient,
+  entityType: E,
+  where: EntityWhere[E],
+  data: IgnoredInput<E>,
+): Promise<number> {
+  const def: AnyEntityDefinition = ENTITIES[entityType];
+  const columns = Object.entries(data).map(([field, value]) => {
+    if (!Object.hasOwn(def.fields, field) || def.fields[field] !== "ignored") {
+      throw new Error(`${def.model}.${field} isn't an ignored field`);
+    }
+    return [
+      field,
+      value === null && def.jsonFields.includes(field) ? Prisma.DbNull : value,
+    ];
+  });
+  const { count } = await def.updateMany(
+    client,
+    where,
+    Object.fromEntries(columns),
+  );
+  return count;
 }
 
 /**
@@ -379,22 +447,15 @@ async function insertFieldChanges(
     if (isSet(def, field)) {
       // One row per member: newValue only means attached, oldValue detached.
       const { added, removed } = setDelta(before[field], value);
-      const member = async (id: string) =>
-        (await stored.member(field, id)) as Prisma.InputJsonObject;
-      for (const id of added) {
+      const labeled = await stored.members(field, [...added, ...removed]);
+      for (const [index, labeledMember] of labeled.entries()) {
+        const member = labeledMember as Prisma.InputJsonObject;
+        const isAdded = index < added.length;
         data.push({
           ...base,
           field,
-          oldValue: Prisma.DbNull,
-          newValue: await member(id),
-        });
-      }
-      for (const id of removed) {
-        data.push({
-          ...base,
-          field,
-          oldValue: await member(id),
-          newValue: Prisma.DbNull,
+          oldValue: isAdded ? Prisma.DbNull : member,
+          newValue: isAdded ? member : Prisma.DbNull,
         });
       }
       continue;

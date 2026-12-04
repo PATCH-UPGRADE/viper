@@ -2,8 +2,8 @@ import type { AssetStatus } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import type { ObservationOrigin } from "@/lib/provenance/types";
 import {
-  applyObservation,
   createWithObservation,
+  updateIgnoredFields,
 } from "@/lib/provenance/write";
 import { deviceForSampleCpe } from "./device-groups";
 
@@ -460,25 +460,23 @@ export async function seedAssets(userId: string) {
       where: { id },
       select: { id: true },
     });
-    await prisma.$transaction(async (tx) => {
-      if (existing) {
-        // TODO VW-605 (PR 10): use updateIgnoredFields.
-        await applyObservation(tx, {
-          entityType: "ASSET",
-          entityId: id,
-          kind: "PATCH",
-          origin,
-          fields: { utilization: asset.utilization },
-        });
-        return;
-      }
-      const fields = { ...rest, status: status as AssetStatus, ...device };
-      await createWithObservation(
+    if (existing) {
+      await updateIgnoredFields(
+        prisma,
+        "ASSET",
+        { id },
+        { utilization: asset.utilization },
+      );
+      continue;
+    }
+    const fields = { ...rest, status: status as AssetStatus, ...device };
+    await prisma.$transaction((tx) =>
+      createWithObservation(
         tx,
         { entityType: "ASSET", fields, origin },
         (raw) => raw.asset.create({ data: { id, ...fields } }),
-      );
-    });
+      ),
+    );
   }
 
   console.log(`✅ Seeded ${seeded} assets`);

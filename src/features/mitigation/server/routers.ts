@@ -46,6 +46,8 @@ async function fileAcceptedTicket(
     ticket.platformPayload,
   );
   if (!checked.ok) {
+    // TODO VW-605 (PR 11): through updateIgnoredFields. It sets only ignored
+    // submission columns.
     await prisma.workOrderTicket.update({
       where: { id: ticket.id },
       data: {
@@ -217,8 +219,8 @@ export const mitigationRouter = createTRPCRouter({
             });
           }
 
-          // Each sub-ticket gets its own CREATE.
-          // TODO VW-605 (PR 10): and the parent a PATCH of its assets.
+          // Each sub-ticket gets its own CREATE, and each parent one PATCH of
+          // its assets.
           for (const ticket of promoted) {
             await attachMatchingAssets(tx, {
               parentTicketId: ticket.id,

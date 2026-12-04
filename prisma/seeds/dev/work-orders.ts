@@ -3,6 +3,7 @@ import {
   createAssetTickets,
   parentFieldsSelect,
 } from "@/features/tracking/server/asset-tickets";
+import { linkTickets, moveChild } from "@/features/tracking/server/ticket-sets";
 import {
   SourceChannel,
   TicketCategory,
@@ -428,11 +429,7 @@ const SEEN_BEFORE_COMMENT = new Date("2026-06-19T09:00:00Z");
 
 const SEEN_AFTER_COMMENT = new Date("2026-06-21T09:00:00Z");
 
-async function createWorkOrderTicket(
-  ticket: SampleTicket,
-  userId: string,
-  parentId: string | null,
-) {
+async function createWorkOrderTicket(ticket: SampleTicket, userId: string) {
   const departmentNames = Array.isArray(ticket.department)
     ? ticket.department
     : [ticket.department];
@@ -532,7 +529,6 @@ async function createWorkOrderTicket(
               departments: {
                 connect: departments.map((d) => ({ id: d.id })),
               },
-              parentId,
               creatorId: userId,
               // Stamp lastCommentAt for commented tickets, and the user's
               // last-seen before/after it to drive a realistic read/unread mix.
@@ -588,15 +584,20 @@ export async function seedWorkOrderTickets(userId: string) {
   const idBySummary = new Map<string, string>();
 
   for (const parent of SAMPLE_CHANGE_TICKETS) {
-    const created = await createWorkOrderTicket(parent, userId, null);
+    const created = await createWorkOrderTicket(parent, userId);
     idBySummary.set(created.summary, created.id);
     parentCount++;
-    // TODO VW-605 (PR 10): each child is a PATCH of the parent's children.
+    // Each child is attached after it is created, as a PATCH of the parent's
+    // children.
     for (const child of parent.children ?? []) {
-      const createdChild = await createWorkOrderTicket(
-        child,
-        userId,
-        created.id,
+      const createdChild = await createWorkOrderTicket(child, userId);
+      await prisma.$transaction((tx) =>
+        moveChild(tx, {
+          childId: createdChild.id,
+          from: null,
+          to: created.id,
+          origin: { source: "MANUAL", actorUserId: userId },
+        }),
       );
       idBySummary.set(createdChild.summary, createdChild.id);
       childCount++;
@@ -620,11 +621,13 @@ async function seedRelatedTicketLinks(
     if (!aId || !bId) {
       throw new Error(`Related-ticket seed: missing "${a}" or "${b}"`);
     }
-    const [ticketAId, ticketBId] = aId < bId ? [aId, bId] : [bId, aId];
-    // TODO VW-605 (PR 10): a PATCH of each ticket's links.
-    await prisma.workOrderTicketLink.create({
-      data: { ticketAId, ticketBId, reason },
-    });
+    await prisma.$transaction((tx) =>
+      linkTickets(tx, {
+        ticketIds: [aId, bId],
+        reason,
+        origin: { source: "MANUAL", actorUserId: userId },
+      }),
+    );
     await prisma.ticketActivity.createMany({
       data: [
         {

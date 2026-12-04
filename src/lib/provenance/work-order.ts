@@ -1,6 +1,7 @@
 import "server-only";
 import { assetNameSelect, getAssetDisplayName } from "@/features/assets/utils";
 import type { Prisma } from "@/generated/prisma";
+import type { TransactionClient } from "@/lib/db";
 import { asRaw } from "@/lib/db-raw";
 import type {
   EntityDefinition,
@@ -91,13 +92,18 @@ const groups = {
   schedule: ["scheduledAt", "scheduledEndTime"],
 } as const satisfies Record<string, readonly TrackedColumn[]>;
 
-const ticketSummary = async (tx: ProvenanceTransaction, id: string) =>
-  (
-    await tx.workOrderTicket.findUnique({
-      where: { id },
-      select: { summary: true },
-    })
-  )?.summary;
+const ticketSummaries = async (
+  tx: ProvenanceTransaction,
+  ids: readonly string[],
+) =>
+  new Map(
+    (
+      await tx.workOrderTicket.findMany({
+        where: { id: { in: [...ids] } },
+        select: { id: true, summary: true },
+      })
+    ).map((ticket) => [ticket.id, ticket.summary]),
+  );
 
 const sets = {
   departments: {
@@ -109,13 +115,15 @@ const sets = {
           select: { id: true },
         })
       ).map((department) => department.id),
-    label: async (tx, id) =>
-      (
-        await tx.department.findUnique({
-          where: { id },
-          select: { name: true },
-        })
-      )?.name,
+    labels: async (tx, ids) =>
+      new Map(
+        (
+          await tx.department.findMany({
+            where: { id: { in: [...ids] } },
+            select: { id: true, name: true },
+          })
+        ).map((department) => [department.id, department.name]),
+      ),
   },
   // Members are assets. Attaching one creates a sub-ticket, which is a member
   // here and not in `children`.
@@ -128,13 +136,15 @@ const sets = {
           select: { assetId: true },
         })
       ).map((assetTicket) => assetTicket.assetId),
-    label: async (tx, id) => {
-      const asset = await tx.asset.findUnique({
-        where: { id },
-        select: assetNameSelect,
-      });
-      return asset ? getAssetDisplayName(asset) : undefined;
-    },
+    labels: async (tx, ids) =>
+      new Map(
+        (
+          await tx.asset.findMany({
+            where: { id: { in: [...ids] } },
+            select: assetNameSelect,
+          })
+        ).map((asset) => [asset.id, getAssetDisplayName(asset)]),
+      ),
   },
   children: {
     relations: ["children"],
@@ -145,7 +155,7 @@ const sets = {
           select: { id: true },
         })
       ).map((child) => child.id),
-    label: ticketSummary,
+    labels: ticketSummaries,
   },
   // A link is a row with the ticket on either side. Members are the tickets on
   // the other side.
@@ -160,7 +170,7 @@ const sets = {
       ).map((link) =>
         link.ticketAId === id ? link.ticketBId : link.ticketAId,
       ),
-    label: ticketSummary,
+    labels: ticketSummaries,
   },
 } as const satisfies EntityDefinition<"WorkOrderTicket">["sets"];
 
@@ -203,6 +213,11 @@ export const workOrderEntity = {
       where: { id },
       data: data as Prisma.WorkOrderTicketUncheckedUpdateInput,
       select: { id: true },
+    }),
+  updateMany: (client, where, data) =>
+    asRaw(client as TransactionClient).workOrderTicket.updateMany({
+      where: where as Prisma.WorkOrderTicketWhereInput,
+      data: data as Prisma.WorkOrderTicketUncheckedUpdateManyInput,
     }),
 } as const satisfies EntityDefinition<"WorkOrderTicket">;
 

@@ -11,6 +11,7 @@ import {
   attachNote,
   attachNotes,
 } from "@/features/notes/server/get-relevant-notes";
+import { deleteAssetTicket } from "@/features/tracking/server/asset-tickets";
 import {
   IssueStatus,
   type Prisma,
@@ -30,7 +31,7 @@ import {
   paginationInputSchema,
 } from "@/lib/pagination";
 import { assetColumns } from "@/lib/provenance/asset";
-import { requestOrigin } from "@/lib/provenance/origin";
+import { requestOrigin, ruleOrigin } from "@/lib/provenance/origin";
 import { attachSources } from "@/lib/provenance/read";
 import {
   applyObservation,
@@ -718,10 +719,18 @@ export const assetsRouter = createTRPCRouter({
     .output(assetResponseSchema)
     .mutation(async ({ ctx, input }) => {
       return prisma.$transaction(async (tx) => {
-        // TODO VW-605 (PR 10): write a TOMBSTONE for each of these tickets.
-        await tx.workOrderTicket.deleteMany({
-          where: { ticket: { assetId: input.id } },
+        // The asset's sub-tickets go with it, by a rule that acts for the user.
+        const assetTickets = await tx.assetTicket.findMany({
+          where: { assetId: input.id },
+          select: { parentTicketId: true, ticketId: true },
+          orderBy: { parentTicketId: "asc" },
         });
+        for (const assetTicket of assetTickets) {
+          await deleteAssetTicket(tx, {
+            ...assetTicket,
+            origin: ruleOrigin(ctx.auth.user.id),
+          });
+        }
         return deleteWithObservation(
           tx,
           {

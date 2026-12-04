@@ -2,6 +2,7 @@
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { assetNameSelect } from "@/features/assets/utils";
+import { lockEntity } from "@/lib/provenance/write";
 
 vi.mock("server-only", () => ({}));
 
@@ -69,16 +70,53 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
-const { mockPromoteDraft } = vi.hoisted(() => ({ mockPromoteDraft: vi.fn() }));
+const { mockPromoteDraft, mockApplyObservation, mockUpdateIgnoredFields } =
+  vi.hoisted(() => ({
+    mockPromoteDraft: vi.fn(),
+    // A PATCH runs the callback that writes its sets, and writes its fields.
+    mockApplyObservation: vi.fn(
+      async (
+        // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+        tx: any,
+        params: {
+          entityId: string;
+          fields: object;
+          sets?: {
+            names: string[];
+            // biome-ignore lint/suspicious/noExplicitAny: as above
+            write: (raw: any) => Promise<unknown>;
+          };
+        },
+      ) => {
+        await params.sets?.write(tx);
+        if (Object.keys(params.fields).length > 0) {
+          await tx.workOrderTicket.update({
+            where: { id: params.entityId },
+            data: params.fields,
+          });
+        }
+        return true;
+      },
+    ),
+    mockUpdateIgnoredFields: vi.fn(async () => 1),
+  }));
 
-// The provenance rows are tested in write.test.ts. Here a create only runs its
-// callback.
+// The provenance rows are tested in write.test.ts. Here a create or delete only
+// runs its callback.
 vi.mock("@/lib/provenance/write", () => ({
   promoteDraft: mockPromoteDraft,
+  applyObservation: mockApplyObservation,
+  updateIgnoredFields: mockUpdateIgnoredFields,
+  lockEntity: vi.fn(),
   createWithObservation: vi.fn(
     // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
     async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
       create(tx),
+  ),
+  deleteWithObservation: vi.fn(
+    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+    async (tx: any, _params: unknown, remove: (raw: any) => unknown) =>
+      remove(tx),
   ),
 }));
 
@@ -666,6 +704,17 @@ describe("trackingRouter.update", () => {
 });
 
 describe("trackingRouter.update — Done cascade", () => {
+  // A rule that acts for the user who finished the child.
+  const markedDone = (id: string) =>
+    expect.objectContaining({
+      entityId: id,
+      kind: "PATCH",
+      origin: { source: "AUTOMATION", actorUserId: FAKE_USER_ID },
+      fields: { status: "DONE" },
+      reason: "all-child-tickets-done",
+    });
+  const untouched = (id: string) => expect.objectContaining({ entityId: id });
+
   const mockCascadeParents = (
     parents: Record<
       string,
@@ -710,10 +759,9 @@ describe("trackingRouter.update — Done cascade", () => {
 
     await updateStatus("child-1", "DONE");
 
-    expect(mockPrisma.workOrderTicket.updateMany).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "parent-1", status: { not: "DONE" } },
-      }),
+    expect(mockApplyObservation).not.toHaveBeenCalledWith(
+      mockPrisma,
+      untouched("parent-1"),
     );
   });
 
@@ -743,10 +791,10 @@ describe("trackingRouter.update — Done cascade", () => {
 
     await updateStatus("child-1", "DONE");
 
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { id: "parent-1", status: { not: "DONE" } },
-      data: { status: "DONE" },
-    });
+    expect(mockApplyObservation).toHaveBeenCalledWith(
+      mockPrisma,
+      markedDone("parent-1"),
+    );
     expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         ticketId: "parent-1",
@@ -776,14 +824,14 @@ describe("trackingRouter.update — Done cascade", () => {
 
     await updateStatus("child-1", "DONE");
 
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { id: "parent-1", status: { not: "DONE" } },
-      data: { status: "DONE" },
-    });
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { id: "grandparent-1", status: { not: "DONE" } },
-      data: { status: "DONE" },
-    });
+    expect(mockApplyObservation).toHaveBeenCalledWith(
+      mockPrisma,
+      markedDone("parent-1"),
+    );
+    expect(mockApplyObservation).toHaveBeenCalledWith(
+      mockPrisma,
+      markedDone("grandparent-1"),
+    );
   });
 
   it("leaves a parent whose status a platform locks", async () => {
@@ -802,10 +850,9 @@ describe("trackingRouter.update — Done cascade", () => {
 
     await updateStatus("child-1", "DONE");
 
-    expect(mockPrisma.workOrderTicket.updateMany).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "parent-1", status: { not: "DONE" } },
-      }),
+    expect(mockApplyObservation).not.toHaveBeenCalledWith(
+      mockPrisma,
+      untouched("parent-1"),
     );
     expect(mockPrisma.ticketActivity.create).not.toHaveBeenCalledWith(
       expect.objectContaining({
@@ -830,10 +877,10 @@ describe("trackingRouter.update — Done cascade", () => {
 
     await updateStatus("child-1", "DONE");
 
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { id: "parent-1", status: { not: "DONE" } },
-      data: { status: "DONE" },
-    });
+    expect(mockApplyObservation).toHaveBeenCalledWith(
+      mockPrisma,
+      markedDone("parent-1"),
+    );
   });
 
   it("does not update or re-log a parent that's already Done", async () => {
@@ -849,16 +896,67 @@ describe("trackingRouter.update — Done cascade", () => {
 
     await updateStatus("child-1", "DONE");
 
-    expect(mockPrisma.workOrderTicket.updateMany).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "parent-1", status: { not: "DONE" } },
-      }),
+    expect(mockApplyObservation).not.toHaveBeenCalledWith(
+      mockPrisma,
+      untouched("parent-1"),
     );
     expect(mockPrisma.ticketActivity.create).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ ticketId: "parent-1" }),
       }),
     );
+  });
+
+  // A detach locks the parent and then the child, so Done, which can change
+  // the parent, has to lock in that order too or the two deadlock.
+  it("locks the ancestors, the root first, before the ticket", async () => {
+    const parentOf: Record<string, string | null> = {
+      "child-1": "parent-1",
+      "parent-1": "root-1",
+      "root-1": null,
+    };
+    mockPrisma.workOrderTicket.findUnique.mockImplementation(
+      async ({ where, select }) =>
+        select?.parentId && Object.keys(select).length === 1
+          ? { parentId: parentOf[where.id] ?? null }
+          : makeUpdateBefore({ status: "TO_DO" }),
+    );
+
+    await updateStatus("child-1", "DONE");
+
+    expect(vi.mocked(lockEntity).mock.calls.map(([, , id]) => id)).toEqual([
+      "root-1",
+      "parent-1",
+      "child-1",
+    ]);
+  });
+
+  // A ticket with no parent leaves none when it moves, so another change can
+  // put it under one between the read of its chain and its lock.
+  it("throws CONFLICT for a parent that appears before the ticket's lock", async () => {
+    let locked = false;
+    vi.mocked(lockEntity).mockImplementationOnce(async () => {
+      locked = true;
+    });
+    mockPrisma.workOrderTicket.findUnique.mockImplementation(
+      async ({ where, select }) =>
+        select?.parentId && Object.keys(select).length === 1
+          ? { parentId: where.id === "child-1" && locked ? "parent-1" : null }
+          : makeUpdateBefore({ status: "TO_DO" }),
+    );
+
+    await expect(updateStatus("child-1", "DONE")).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(mockApplyObservation).not.toHaveBeenCalled();
+  });
+
+  it("locks only the ticket for another status", async () => {
+    await updateStatus("child-1", "IN_PROGRESS");
+
+    expect(vi.mocked(lockEntity).mock.calls.map(([, , id]) => id)).toEqual([
+      "child-1",
+    ]);
   });
 });
 
@@ -1012,10 +1110,12 @@ describe("trackingRouter.addComment", () => {
     await caller.addComment({ ticketId: "t1", body: "Hello" });
 
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledTimes(1);
-    const arg = mockPrisma.workOrderTicket.update.mock.calls[0][0];
-    expect(arg.where).toEqual({ id: "t1" });
-    expect(arg.data.lastCommentAt).toBeInstanceOf(Date);
+    expect(mockUpdateIgnoredFields).toHaveBeenCalledExactlyOnceWith(
+      mockPrisma,
+      "WORK_ORDER",
+      { id: "t1" },
+      { lastCommentAt: expect.any(Date) },
+    );
   });
 
   it("trims whitespace and rejects empty bodies", async () => {
@@ -1820,19 +1920,31 @@ describe("trackingRouter sort param", () => {
 });
 
 describe("trackingRouter.attachChild", () => {
-  it("sets parentId on the child ticket when it isn't a dedicated asset-ticket", async () => {
+  it("moves the child from its parent, with a PATCH of each parent's children", async () => {
     const caller = setup();
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue({
-      ticket: null,
-    });
-    mockPrisma.workOrderTicket.update.mockResolvedValue({ id: "c1" });
+    mockPrisma.workOrderTicket.findUnique
+      .mockResolvedValueOnce({ parentId: "p0", ticket: null })
+      // p1 has no parent, so there is no cycle.
+      .mockResolvedValueOnce({ parentId: null });
 
     await caller.attachChild({ parentId: "p1", childId: "c1" });
 
-    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledWith({
-      where: { id: "c1" },
-      data: { parentId: "p1" },
-    });
+    expect(mockUpdateIgnoredFields).toHaveBeenCalledWith(
+      mockPrisma,
+      "WORK_ORDER",
+      { id: "c1", parentId: "p0" },
+      { parentId: "p1" },
+    );
+    // In id order, so two moves can't deadlock.
+    expect(
+      mockApplyObservation.mock.calls.map(([, params]) => [
+        params.entityId,
+        params.sets?.names,
+      ]),
+    ).toEqual([
+      ["p0", ["children"]],
+      ["p1", ["children"]],
+    ]);
   });
 
   it("rejects self-attachment", async () => {
@@ -1882,14 +1994,19 @@ describe("trackingRouter.attachChild", () => {
 describe("trackingRouter.detachChild", () => {
   it("clears parentId on the given ticket", async () => {
     const caller = setup();
-    mockPrisma.workOrderTicket.update.mockResolvedValue({ id: "c1" });
+    mockPrisma.workOrderTicket.findUnique.mockResolvedValue({
+      parentId: "p1",
+      ticket: null,
+    });
 
     await caller.detachChild({ ticketId: "c1" });
 
-    expect(mockPrisma.workOrderTicket.update).toHaveBeenCalledWith({
-      where: { id: "c1" },
-      data: { parentId: null },
-    });
+    expect(mockUpdateIgnoredFields).toHaveBeenCalledWith(
+      mockPrisma,
+      "WORK_ORDER",
+      { id: "c1", parentId: "p1" },
+      { parentId: null },
+    );
   });
 
   it("rejects detaching a ticket that's a dedicated asset-ticket", async () => {
@@ -2148,6 +2265,7 @@ describe("trackingRouter.detachAsset", () => {
     });
     expect(mockPrisma.workOrderTicket.delete).toHaveBeenCalledWith({
       where: { id: "child-9" },
+      select: { id: true },
     });
   });
 
@@ -2385,7 +2503,7 @@ describe("activity writes", () => {
   it("records CHILD_ATTACHED with the child's summary snapshot", async () => {
     const caller = setup();
     mockPrisma.workOrderTicket.findUnique
-      .mockResolvedValueOnce({ ticket: null })
+      .mockResolvedValueOnce({ parentId: null, ticket: null })
       .mockResolvedValueOnce({ parentId: null })
       .mockResolvedValueOnce({ id: "c1", summary: "Patch ICU pumps" });
 

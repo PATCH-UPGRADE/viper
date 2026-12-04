@@ -217,17 +217,24 @@ function addLinks(
  * schedule summary (assets.getUtilization). Assets with no data get no link.
  */
 // biome-ignore lint/suspicious/noExplicitAny: walking arbitrary tRPC result JSON
-function linkifyAsset(asset: Record<string, any>): void {
+function linkifyAsset(
+  asset: Record<string, any>,
+  features: CatalogFeatures,
+): void {
   const id = asset.id;
   if (typeof id !== "string") return;
   const hasUtilization = asset.utilization != null;
   delete asset.utilization;
   delete asset.vulnerabilitiesUrl;
   addLinks(asset, {
-    workflows: {
-      procedure: "workflows.getManyByAsset",
-      input: { id },
-    },
+    ...(features.workflows
+      ? {
+          workflows: {
+            procedure: "workflows.getManyByAsset",
+            input: { id },
+          },
+        }
+      : {}),
     vulnerabilities: {
       procedure: "vulnerabilities.getManyByAsset",
       input: { id },
@@ -390,25 +397,26 @@ function dropSelfLinks(value: unknown, call: PlatformCall): void {
 export function addNavigationLinks(
   value: unknown,
   call?: PlatformCall,
+  features: CatalogFeatures = getFeatures(),
 ): unknown {
-  linkEntities(value);
+  linkEntities(value, features);
   if (call) dropSelfLinks(value, call);
   return value;
 }
 
-function linkEntities(value: unknown): void {
+function linkEntities(value: unknown, features: CatalogFeatures): void {
   if (Array.isArray(value)) {
-    for (const item of value) linkEntities(item);
+    for (const item of value) linkEntities(item, features);
     return;
   }
   if (value === null || typeof value !== "object") return;
   // biome-ignore lint/suspicious/noExplicitAny: walking arbitrary tRPC result JSON
   const obj = value as Record<string, any>;
   if ("raw" in obj && "channel" in obj) stripSourcePayload(obj);
-  for (const key of Object.keys(obj)) linkEntities(obj[key]);
+  for (const key of Object.keys(obj)) linkEntities(obj[key], features);
   if ("canonicalName" in obj && "canonicalDisplayName" in obj)
     trimCanonicalRecord(obj);
-  if ("utilization" in obj) linkifyAsset(obj);
+  if ("utilization" in obj) linkifyAsset(obj, features);
   // hospitalImpact exists only on Notification
   if ("hospitalImpact" in obj) linkifyNotification(obj);
 
@@ -490,10 +498,14 @@ export function makeQueryPlatformDataTool(
         return `Unknown procedure: ${procedure}`;
       }
       const callInput = capPageSize(procedure, input) ?? {};
-      const result = addNavigationLinks(await fn(callInput), {
-        procedure,
-        input: callInput,
-      });
+      const result = addNavigationLinks(
+        await fn(callInput),
+        {
+          procedure,
+          input: callInput,
+        },
+        features,
+      );
       return JSON.stringify(result);
     } catch (error) {
       const message =

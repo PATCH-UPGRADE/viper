@@ -1,10 +1,11 @@
 // @vitest-environment node
 
 import { generateOpenApiDocument } from "trpc-to-openapi";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AFFECTED_ISSUE_SORT_KEYS } from "@/features/assets/server/effective-issue-sort";
 import { ASSET_SORT_DESCRIPTION } from "@/features/assets/server/routers";
 import { VULNERABILITY_SORT_DESCRIPTION } from "@/features/vulnerabilities/server/routers";
+import { resetFeaturesForTest } from "@/lib/features/server";
 import { createAgentCaller } from "@/trpc/agent-caller";
 import { appRouter } from "@/trpc/routers/_app";
 import {
@@ -17,6 +18,15 @@ import {
 } from "./query-platform-tool";
 
 const PLATFORM_CATALOG = platformCatalog({ workflows: true });
+
+beforeEach(() => {
+  vi.stubEnv("VIPER_FEATURES", "all");
+  resetFeaturesForTest();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 /** Every catalog bullet starts `- <router>.<procedure> — …`. */
 const CATALOG_LINE = /^- ([a-zA-Z]+\.[a-zA-Z]+) —/gm;
@@ -694,5 +704,23 @@ describe("workflows flag", () => {
       }),
     ).rejects.toThrow();
     expect(getManyForLlm).not.toHaveBeenCalled();
+  });
+  it("with workflows off, the tool's own results carry no workflows link", async () => {
+    vi.resetModules();
+    const getOne = vi.fn().mockResolvedValue({ id: "a_1", utilization: null });
+    vi.doMock("@/trpc/agent-caller", () => ({
+      createAgentCaller: () => ({ assets: { getOne } }),
+    }));
+
+    const { makeQueryPlatformDataTool } = await import("./query-platform-tool");
+    const output = await makeQueryPlatformDataTool(
+      "user_1",
+      undefined,
+      OFF,
+    ).invoke({
+      procedure: "assets.getOne",
+      input: { id: "a_1" },
+    });
+    expect(JSON.parse(output)._links).not.toHaveProperty("workflows");
   });
 });

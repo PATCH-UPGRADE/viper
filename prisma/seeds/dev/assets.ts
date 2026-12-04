@@ -420,6 +420,55 @@ const SAMPLE_ASSETS = [
     status: "Active",
     utilization: IMAGING_UTILIZATION,
   },
+  // ── Siemens Healthineers products named by teamplay Fleet advisories ────────
+  // Each runs a version that a real Fleet advisory names, so a synced advisory
+  // has assets to affect. See the matching CVEs in vulnerabilities.ts.
+  {
+    id: "rad-pacs-002",
+    ip: "10.40.2.30",
+    cpe: "cpe:2.3:a:siemens:syngo.plaza:vb30e:*:*:*:*:*:*:*",
+    role: "PACS Server",
+    networkSegment: "PACS-VLAN-41",
+    hostname: "PACS-PLAZA-001",
+    macAddress: "00:1A:2B:3C:51:30",
+    serialNumber: "SH-PLZ-2023-001",
+    location: {
+      building: "Data Center",
+      room: "Server Room A",
+    },
+    status: "Active",
+  },
+  ...Array.from({ length: 2 }, (_, i) => ({
+    id: `rad-via-00${i + 1}`,
+    ip: `10.40.2.${40 + i}`,
+    cpe: "cpe:2.3:a:siemens:syngo.via:vb20a:*:*:*:*:*:*:*",
+    role: "Radiology Reading Workstation",
+    networkSegment: "PACS-VLAN-41",
+    hostname: `RWS-SYNGOVIA-00${i + 1}`,
+    macAddress: `00:1A:2B:3C:51:${(0x40 + i).toString(16).toUpperCase()}`,
+    serialNumber: `SH-VIA-2020-00${i + 1}`,
+    location: {
+      building: "Imaging Department",
+      room: `Reading Room ${i + 1}`,
+    },
+    status: "Active",
+  })),
+  ...[
+    { building: "Emergency Department", room: "ED Lab Alcove" },
+    { building: "Critical Care", room: "ICU Point-of-Care Station" },
+    { building: "Surgical Services", room: "OR Core Lab" },
+  ].map((location, i) => ({
+    id: `lab-bg-00${i + 1}`,
+    ip: `10.90.2.${10 + i}`,
+    cpe: "cpe:2.3:h:siemens:rapidpoint_500:-:*:*:*:*:*:*:*",
+    role: "Blood Gas Analyzer",
+    networkSegment: "BIOMED-VLAN-90",
+    hostname: `BG-RP500-00${i + 1}`,
+    macAddress: `00:1A:2B:3C:92:${(0x10 + i).toString(16).toUpperCase()}`,
+    serialNumber: `SH-RP5-2014-00${i + 1}`,
+    location,
+    status: "Active",
+  })),
   // ── MedISAO integration test device ─────────────────────────────────────────
   // The only asset the MedISAO dev channel can reach. Without it every
   // advisory that syncs is stored but matches nothing in this hospital.

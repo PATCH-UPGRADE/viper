@@ -30,11 +30,6 @@ export function attachmentDownloadPath(attachmentId: string): string {
   return `/api/notifications/attachments/${attachmentId}`;
 }
 
-export function fileExtensionLabel(filename: string | null): string {
-  const extension = filename?.match(/\.([a-z0-9]{1,5})$/i)?.[1];
-  return extension ? extension.toUpperCase() : "FILE";
-}
-
 export type NotificationActivityRow =
   | {
       kind: "NOTIFICATION_CREATED";

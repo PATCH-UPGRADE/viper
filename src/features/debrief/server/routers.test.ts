@@ -25,6 +25,12 @@ vi.mock("@/inngest/events/debrief", () => ({
   requestDebrief: mockRequestDebrief,
 }));
 
+const { mockIsEnabled } = vi.hoisted(() => ({
+  mockIsEnabled: vi.fn<(key: string) => boolean>(),
+}));
+
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
+
 import { createCallerFactory } from "@/trpc/init";
 import { debriefBulletsSchema } from "../types";
 import { debriefRouter } from "./routers";
@@ -64,6 +70,7 @@ function readyRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockIsEnabled.mockImplementation(() => true);
   mockRequestDebrief.mockResolvedValue(true);
   mockPrisma.$transaction.mockImplementation(
     async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
@@ -308,5 +315,29 @@ describe("debrief.regenerate — when the dispatch fails", () => {
       queued: true,
     });
     expect(mockPrisma.debrief.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("debrief — the debrief flag", () => {
+  const NOT_FOUND = { code: "NOT_FOUND" };
+
+  it("with debrief off, both procedures return NOT_FOUND without touching the database", async () => {
+    mockIsEnabled.mockImplementation((key) => key !== "debrief");
+
+    await expect(caller.getForMyDepartment()).rejects.toMatchObject(NOT_FOUND);
+    await expect(caller.regenerate()).rejects.toMatchObject(NOT_FOUND);
+
+    expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.debrief.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.debrief.create).not.toHaveBeenCalled();
+    expect(mockRequestDebrief).not.toHaveBeenCalled();
+  });
+
+  it("with debrief on, getForMyDepartment works as before", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ departmentId: null });
+
+    await expect(caller.getForMyDepartment()).resolves.toBeNull();
+    expect(mockIsEnabled).toHaveBeenCalledWith("debrief");
   });
 });

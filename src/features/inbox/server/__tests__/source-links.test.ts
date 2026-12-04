@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ default: {} }));
 
-import { collectMappings, linked, stripMappings } from "../source-links";
+import {
+  collectMappings,
+  linked,
+  notificationWhereForAsset,
+  notificationWhereForVulnerability,
+  stripMappings,
+} from "../source-links";
 
 type Row = {
   id: string;
@@ -95,5 +101,68 @@ describe("stripMappings", () => {
     expect(stripMappings(sourceLinks)).toEqual([
       { sourceType: "Source", sourceRecord: { id: "src-1", channel: "Email" } },
     ]);
+  });
+});
+
+describe("notificationWhereForVulnerability", () => {
+  it("keeps a notification that names the vulnerability on a record that is not rejected", () => {
+    expect(notificationWhereForVulnerability("v1")).toEqual({
+      AND: [
+        {
+          sourceLinks: {
+            some: {
+              sourceRecord: {
+                vulnerabilities: { some: { vulnerabilityId: "v1" } },
+              },
+            },
+          },
+        },
+        {
+          sourceLinks: {
+            none: {
+              sourceRecord: {
+                vulnerabilities: {
+                  some: { vulnerabilityId: "v1", confidence: "Rejected" },
+                },
+              },
+            },
+          },
+        },
+      ],
+    });
+  });
+});
+
+describe("notificationWhereForAsset", () => {
+  it("accepts a direct asset link or any matching that applies, each unless rejected", () => {
+    const linking = (
+      kind: "assets" | "deviceGroupMatchings",
+      row: Record<string, string>,
+    ) => ({
+      AND: [
+        { sourceLinks: { some: { sourceRecord: { [kind]: { some: row } } } } },
+        {
+          sourceLinks: {
+            none: {
+              sourceRecord: {
+                [kind]: { some: { ...row, confidence: "Rejected" } },
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    expect(notificationWhereForAsset("a1", ["m1", "m2"])).toEqual({
+      OR: [
+        linking("assets", { assetId: "a1" }),
+        linking("deviceGroupMatchings", { deviceGroupMatchingId: "m1" }),
+        linking("deviceGroupMatchings", { deviceGroupMatchingId: "m2" }),
+      ],
+    });
+  });
+
+  it("falls back to the direct link alone when no matching applies", () => {
+    expect(notificationWhereForAsset("a1", []).OR).toHaveLength(1);
   });
 });

@@ -1,17 +1,28 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { type Prisma, ResourceType } from "@/generated/prisma";
 import prisma from "@/lib/db";
-import { paginationInputSchema } from "@/lib/pagination";
 import {
+  type DeviceIdentity,
+  deviceIdentitySelect,
+} from "@/lib/device-matching";
+import { type PaginationInput, paginationInputSchema } from "@/lib/pagination";
+import {
+  assetWhereForMatchings,
   createArtifactWrappers,
   fetchPaginated,
   findMatchingIdsForDevice,
+  findOrCreateMatching,
   findVersionIdentity,
   processIntegrationToken,
   resolveMatchingIdForDevice,
   transformArtifactWrapper,
 } from "@/lib/router-utils";
-import { processArtifactHosting } from "@/lib/s3";
+import {
+  buildDownloadUrl,
+  generateUploadUrl,
+  processArtifactHosting,
+} from "@/lib/s3";
 import { integrationResponseSchema } from "@/lib/schemas";
 import {
   baseProcedure,
@@ -20,6 +31,8 @@ import {
 } from "@/trpc/init";
 import { requireExistence, requireOwnership } from "@/trpc/middleware";
 import {
+  assetDeviceArtifactsInputSchema,
+  createForAssetInputSchema,
   deviceArtifactInclude,
   deviceArtifactInputSchema,
   deviceArtifactResponseSchema,
@@ -28,8 +41,12 @@ import {
   integrationDeviceArtifactInputSchema,
   paginatedDeviceArtifactResponseSchema,
 } from "../types";
+import { scopeMatchingsForAsset } from "../upload-scope";
 import { processDeviceArtifactIntegrationSync } from "./integration-sync";
-import { requestArtifactNoteExtraction } from "./request-note-extraction";
+import {
+  requestArtifactNoteExtraction,
+  requestArtifactNoteExtractions,
+} from "./request-note-extraction";
 
 // TODO: do something DRY with `createSearchFilter` in other routers
 const createSearchFilter = (search: string) => {
@@ -52,6 +69,30 @@ const createSearchFilter = (search: string) => {
       }
     : {};
 };
+
+/**
+ * One page of the device artifacts whose matchings apply to a device, by the
+ * loose rule: a device with no version still gets its product's documents.
+ */
+async function paginateDeviceArtifactsForDevice(
+  device: DeviceIdentity,
+  input: PaginationInput,
+) {
+  const matchingIds = await findMatchingIdsForDevice(device);
+  const idFilter = {
+    deviceGroupMatchings: { some: { id: { in: matchingIds } } },
+  };
+  const result = await fetchPaginated(prisma.deviceArtifact, input, {
+    where: input.search
+      ? { AND: [createSearchFilter(input.search), idFilter] }
+      : idFilter,
+    include: deviceArtifactInclude,
+  });
+  return {
+    ...result,
+    items: result.items.map(transformArtifactWrapper),
+  };
+}
 
 export const deviceArtifactsRouter = createTRPCRouter({
   // GET /api/deviceArtifacts - List all deviceArtifacts (any authenticated user can see all)
@@ -103,19 +144,125 @@ export const deviceArtifactsRouter = createTRPCRouter({
         await findVersionIdentity(input.id),
         "Version",
       );
-      const matchingIds = await findMatchingIdsForDevice(version);
-      const idFilter = {
-        deviceGroupMatchings: { some: { id: { in: matchingIds } } },
-      };
-      const result = await fetchPaginated(prisma.deviceArtifact, input, {
-        where: input.search
-          ? { AND: [createSearchFilter(input.search), idFilter] }
-          : idFilter,
-        include: deviceArtifactInclude,
+      return paginateDeviceArtifactsForDevice(version, input);
+    }),
+
+  // The device artifacts whose matchings apply to an asset, for the asset
+  // drawer. Drawer-only, so it is not on the external API or the chat tool.
+  getManyByAsset: protectedProcedure
+    .input(assetDeviceArtifactsInputSchema)
+    .output(paginatedDeviceArtifactResponseSchema)
+    .query(async ({ input }) => {
+      const asset = requireExistence(
+        await prisma.asset.findUnique({
+          where: { id: input.assetId },
+          select: deviceIdentitySelect,
+        }),
+        "Asset",
+      );
+      return paginateDeviceArtifactsForDevice(asset, input);
+    }),
+
+  // The scopes an upload from the asset drawer can apply to, each with the
+  // number of assets it covers, so the dialog can say what a choice means.
+  uploadScopes: protectedProcedure
+    .input(z.object({ assetId: z.string() }))
+    .query(async ({ input }) => {
+      const asset = requireExistence(
+        await prisma.asset.findUnique({
+          where: { id: input.assetId },
+          select: { manufacturerId: true, productId: true, versionId: true },
+        }),
+        "Asset",
+      );
+      return Promise.all(
+        scopeMatchingsForAsset(asset).map(async ({ scope, matching }) => ({
+          scope,
+          // Loose, as getManyByAsset lists, so the count names the assets
+          // whose Documentation tab will show the files.
+          assetCount: await prisma.asset.count({
+            where: await assetWhereForMatchings([matching], { loose: true }),
+          }),
+        })),
+      );
+    }),
+
+  // Documents dropped on the asset drawer. One record per file, on the one
+  // matching the chosen scope stands for, each with a presigned PUT URL the
+  // browser uploads to. The server never receives the bytes, which keeps the
+  // route under a function body limit on any host.
+  createForAsset: protectedProcedure
+    .input(createForAssetInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const asset = requireExistence(
+        await prisma.asset.findUnique({
+          where: { id: input.assetId },
+          select: { manufacturerId: true, productId: true, versionId: true },
+        }),
+        "Asset",
+      );
+      const matching = scopeMatchingsForAsset(asset).find(
+        (pair) => pair.scope === input.scope,
+      )?.matching;
+      if (!matching) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `This asset has no ${input.scope} to apply the documents to`,
+        });
+      }
+      const matchingId = await findOrCreateMatching(matching);
+      const userId = ctx.auth.user.id;
+
+      // Every URL first, then every record in one transaction: a failure
+      // leaves no record the client never heard of and cannot discard.
+      const targets = await Promise.all(
+        input.files.map(async (file) => {
+          const { uploadUrl, s3Key } = await generateUploadUrl(
+            file.name,
+            file.size,
+          );
+          return { file, uploadUrl, downloadUrl: buildDownloadUrl(s3Key) };
+        }),
+      );
+      const ids = await prisma.$transaction(async (tx) => {
+        const ids: string[] = [];
+        for (const { file, downloadUrl } of targets) {
+          const deviceArtifact = await tx.deviceArtifact.create({
+            data: {
+              role: "Documentation",
+              description: file.name,
+              deviceGroupMatchings: { connect: [{ id: matchingId }] },
+              userId,
+            },
+          });
+          await createArtifactWrappers(
+            tx,
+            [
+              {
+                name: file.name,
+                artifactType: "Documentation",
+                downloadUrl,
+                size: file.size,
+              },
+            ],
+            deviceArtifact.id,
+            "deviceArtifactId",
+            userId,
+          );
+          ids.push(deviceArtifact.id);
+        }
+        return ids;
       });
+
+      // The extractor polls S3 for the PDF, so it tolerates an upload that
+      // finishes after this returns.
+      await requestArtifactNoteExtractions(ids);
       return {
-        ...result,
-        items: result.items.map(transformArtifactWrapper),
+        uploads: targets.map((target, i) => ({
+          deviceArtifactId: ids[i],
+          name: target.file.name,
+          uploadUrl: target.uploadUrl,
+        })),
       };
     }),
 

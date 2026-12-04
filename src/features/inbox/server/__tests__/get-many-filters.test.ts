@@ -6,6 +6,8 @@ vi.mock("server-only", () => ({}));
 const { mockPrisma, mockGetSession } = vi.hoisted(() => ({
   mockPrisma: {
     notification: { count: vi.fn(), findMany: vi.fn() },
+    asset: { findUnique: vi.fn() },
+    deviceGroupMatching: { findMany: vi.fn() },
   },
   mockGetSession: vi.fn(),
 }));
@@ -19,6 +21,10 @@ vi.mock("@/lib/auth-utils", () => ({
 
 import { createCallerFactory } from "@/trpc/init";
 import { notificationsRouter } from "../routers";
+import {
+  notificationWhereForAsset,
+  notificationWhereForVulnerability,
+} from "../source-links";
 
 const createCaller = createCallerFactory(notificationsRouter);
 
@@ -66,6 +72,59 @@ describe("notifications.getMany filters", () => {
     const [findArgs] = mockPrisma.notification.findMany.mock.calls[0];
     expect(countArgs.where.AND).toContainEqual({ updatedAt });
     expect(findArgs.where.AND).toContainEqual({ updatedAt });
+  });
+
+  it("adds the vulnerability link filter to the count and the page query", async () => {
+    await setup().getMany({ vulnerabilityId: "v1" });
+
+    const expected = notificationWhereForVulnerability("v1");
+    const [countArgs] = mockPrisma.notification.count.mock.calls[0];
+    const [findArgs] = mockPrisma.notification.findMany.mock.calls[0];
+    expect(countArgs.where.AND).toContainEqual(expected);
+    expect(findArgs.where.AND).toContainEqual(expected);
+    expect(mockPrisma.asset.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("filters an asset by its direct links and the matchings that apply to it", async () => {
+    mockPrisma.asset.findUnique.mockResolvedValue({
+      id: "a1",
+      manufacturerId: "mf",
+      productId: "pr",
+      versionId: "ver-1",
+      version: { canonicalName: "1.0" },
+    });
+    mockPrisma.deviceGroupMatching.findMany.mockResolvedValue([
+      {
+        id: "applies",
+        manufacturerId: "mf",
+        productId: "pr",
+        versionId: null,
+        versionRange: null,
+      },
+      {
+        id: "other-version",
+        manufacturerId: "mf",
+        productId: "pr",
+        versionId: "ver-9",
+        versionRange: null,
+      },
+    ]);
+
+    await setup().getMany({ assetId: "a1" });
+
+    const [countArgs] = mockPrisma.notification.count.mock.calls[0];
+    expect(countArgs.where.AND).toContainEqual(
+      notificationWhereForAsset("a1", ["applies"]),
+    );
+  });
+
+  it("rejects an assetId that names no asset", async () => {
+    mockPrisma.asset.findUnique.mockResolvedValue(null);
+
+    await expect(setup().getMany({ assetId: "missing" })).rejects.toThrow(
+      /not found/i,
+    );
+    expect(mockPrisma.notification.count).not.toHaveBeenCalled();
   });
 
   it("adds no date filter when the fields are empty", async () => {

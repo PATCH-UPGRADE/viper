@@ -511,7 +511,7 @@ export function makeQueryPlatformDataTool(
     },
     {
       name: "query_platform_data",
-      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities${features.workflows ? " or workflows":""}).
+      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities${features.workflows ? " or workflows" : ""}).
 ${platformCatalog(features)}`,
       schema: z.object({
         procedure: z

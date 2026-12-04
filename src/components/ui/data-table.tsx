@@ -64,6 +64,11 @@ declare module "@tanstack/react-table" {
     cellClassName?: string;
     colSpan?: (row: Row<TData>) => number;
   }
+  // biome-ignore lint/correctness/noUnusedVariables: required for declaration merging
+  interface TableMeta<TData extends RowData> {
+    /** Long text wraps onto more lines instead of truncating with an ellipsis. */
+    wrapText?: boolean;
+  }
 }
 
 // ---------------------------------------------------------------------------

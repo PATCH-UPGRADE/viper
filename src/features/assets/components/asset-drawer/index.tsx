@@ -1,12 +1,16 @@
 "use client";
 
 import {
+  BookOpenIcon,
   BugIcon,
   FileText,
+  InboxIcon,
+  ListChecksIcon,
   MessageSquare,
   ServerIcon,
   Wrench,
 } from "lucide-react";
+import { useState } from "react";
 import { DashboardDrawerShell } from "@/components/dashboard-drawers";
 import { Badge } from "@/components/ui/badge";
 import { AIChat } from "@/features/chat/components/chat";
@@ -16,8 +20,18 @@ import {
   SuggestedQuestionsProvider,
 } from "@/features/chat/context/suggested-questions-context";
 import type { UserRole } from "@/features/chat/utils";
+import {
+  AssetDocumentationTab,
+  DocumentationDropOverlay,
+} from "@/features/device-artifacts/components/asset-documentation-tab";
+import { UploadDocumentationDialog } from "@/features/device-artifacts/components/upload-documentation-dialog";
+import { useAssetDeviceArtifacts } from "@/features/device-artifacts/hooks/use-device-artifacts";
+import { LinkedNotificationsTable } from "@/features/inbox/components/linked-notifications-table";
+import { useLinkedNotifications } from "@/features/inbox/hooks/use-notifications";
 import { DrawerIssuesList } from "@/features/issues/components/issue";
 import { RemediationCardList } from "@/features/remediations/components/remediations";
+import { LinkedWorkOrdersTable } from "@/features/tracking/components/linked-work-orders-table";
+import { useLinkedWorkOrders } from "@/features/tracking/hooks/use-tracking";
 import { relativeTime } from "@/lib/date-utils";
 import { useFeature } from "@/lib/features/client";
 import type { AssetWithIssueRelations } from "../../types";
@@ -26,6 +40,7 @@ import {
   getAssetTitle,
   securityRemediationsOf,
 } from "../../utils";
+import { TrackWorkOrdersSection } from "../asset-qr-pdf-link";
 import { assetStatusVariant, OverviewSection } from "./overview-section";
 
 interface AssetDashboardDrawerProps {
@@ -64,6 +79,21 @@ export function AssetDashboardDrawer({
   const chatEnabled = useFeature(FEATURE_CHAT);
 
   const remediations = securityRemediationsOf(asset.issues);
+  // The tab badges read the first page's total. The tables share that page
+  // from the cache. One drawer serves every row, so a badge shows nothing
+  // while the hook still holds the previous record's page. A closed drawer
+  // stays mounted, so its badges stop fetching.
+  const entity = { assetId: asset.id };
+  const linkedNotifications = useLinkedNotifications(entity, 1, {
+    enabled: open,
+  });
+  const linkedWorkOrders = useLinkedWorkOrders(entity, 1, { enabled: open });
+  const documentation = useAssetDeviceArtifacts(asset.id, 1, {
+    enabled: open,
+  });
+  // Files dropped on the drawer or chosen on the Documentation tab. The
+  // upload dialog is open while there are any.
+  const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
   const suggestedQuestions: Partial<Record<UserRole, SuggestedQuestion[]>> = {
     CISO: [
@@ -128,6 +158,56 @@ export function AssetDashboardDrawer({
       content: <OverviewSection asset={asset} />,
     },
     {
+      value: "inbox",
+      label: "Inbox",
+      icon: InboxIcon,
+      count: linkedNotifications.isPlaceholderData
+        ? undefined
+        : linkedNotifications.data?.totalCount,
+      content: (
+        <LinkedNotificationsTable
+          key={asset.id}
+          entity={entity}
+          emptyMessage="This asset isn't in any inbox items"
+        />
+      ),
+    },
+    {
+      value: "work-orders",
+      label: "Work Orders",
+      icon: ListChecksIcon,
+      count: linkedWorkOrders.isPlaceholderData
+        ? undefined
+        : linkedWorkOrders.data?.totalCount,
+      content: (
+        <LinkedWorkOrdersTable
+          key={asset.id}
+          entity={entity}
+          emptyMessage="This asset isn't in any work orders"
+          footer={<TrackWorkOrdersSection assetId={asset.id} />}
+        />
+      ),
+    },
+    {
+      value: "documentation",
+      label: "Documentation",
+      icon: BookOpenIcon,
+      count: documentation.isPlaceholderData
+        ? undefined
+        : documentation.data?.totalCount,
+      content: (
+        <AssetDocumentationTab
+          key={asset.id}
+          asset={asset}
+          onFilesChosen={setDroppedFiles}
+        />
+      ),
+      // No product, nothing to apply a document to, so the drop zone is off.
+      dropZone: asset.productId
+        ? { overlay: <DocumentationDropOverlay />, onDrop: setDroppedFiles }
+        : undefined,
+    },
+    {
       value: "vulnerabilities",
       label: "Vulnerabilities",
       icon: BugIcon,
@@ -164,14 +244,23 @@ export function AssetDashboardDrawer({
   );
 
   return (
-    <DashboardDrawerShell
-      open={open}
-      setOpen={setOpen}
-      title={<AssetDrawerTitle asset={asset} />}
-      description={description}
-      tabs={tabs}
-    >
-      {children}
-    </DashboardDrawerShell>
+    <>
+      <DashboardDrawerShell
+        open={open}
+        setOpen={setOpen}
+        title={<AssetDrawerTitle asset={asset} />}
+        description={description}
+        tabs={tabs}
+      >
+        {children}
+      </DashboardDrawerShell>
+      {droppedFiles.length > 0 && (
+        <UploadDocumentationDialog
+          asset={asset}
+          files={droppedFiles}
+          onClose={() => setDroppedFiles([])}
+        />
+      )}
+    </>
   );
 }

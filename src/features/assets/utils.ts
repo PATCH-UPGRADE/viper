@@ -62,7 +62,7 @@ const assetNameFieldsSelect = {
   serialNumber: true,
 } as const;
 
-type AssetNameFields = {
+export type AssetNameFields = {
   id: string;
   hostname?: string | null;
   ip?: string | null;

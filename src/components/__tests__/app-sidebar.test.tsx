@@ -53,7 +53,6 @@ describe("AppSidebar — feature flags", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
   });
-
   it("hides only the Workflows link with workflows off", () => {
     renderSidebar({ workflows: false });
 

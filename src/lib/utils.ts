@@ -113,3 +113,12 @@ export function formatFileSize(bytes: number): string {
 
   return `${parseFloat((bytes / k ** i).toFixed(2))} ${sizes[i]}`;
 }
+
+/** The chip text for a file: its extension in capitals, or the fallback. */
+export function fileExtensionLabel(
+  filename: string | null,
+  fallback = "FILE",
+): string {
+  const extension = filename?.match(/\.([a-z0-9]{1,5})$/i)?.[1];
+  return extension ? extension.toUpperCase() : fallback;
+}

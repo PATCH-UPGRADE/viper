@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  keepPreviousData,
   type QueryClient,
   useMutation,
   useQuery,
@@ -9,6 +10,8 @@ import {
 } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { PAGINATION } from "@/config/constants";
+import type { LinkedEntity } from "@/lib/linked-entity";
 import { useTRPC } from "@/trpc/client";
 import { useTrackingParams } from "./use-tracking-params";
 
@@ -28,6 +31,7 @@ const invalidateTicketAssetLinks = (
   queryClient.invalidateQueries(
     trpc.tracking.getOtherAssetWorkOrders.queryFilter(),
   );
+  queryClient.invalidateQueries(trpc.tracking.getManyLinked.queryFilter());
 };
 
 export const useSuspenseTrackingTickets = () => {
@@ -46,6 +50,24 @@ export const useSuspenseAssetWorkOrders = (assetId: string) => {
   return useSuspenseQuery(
     trpc.tracking.getManyByAssetId.queryOptions({ assetId }),
   );
+};
+
+/** One page of the work orders linked to an asset or a vulnerability. */
+export const useLinkedWorkOrders = (
+  entity: LinkedEntity,
+  page: number,
+  options: { enabled?: boolean } = {},
+) => {
+  const trpc = useTRPC();
+  return useQuery({
+    ...trpc.tracking.getManyLinked.queryOptions({
+      ...entity,
+      page,
+      pageSize: PAGINATION.DEFAULT_PAGE_SIZE,
+    }),
+    placeholderData: keepPreviousData,
+    ...options,
+  });
 };
 
 export const useSuspenseOtherAssetWorkOrders = (ticketId: string) => {
@@ -78,6 +100,9 @@ export const useUpdateTicket = (
           assetId
             ? trpc.tracking.getManyByAssetId.queryFilter({ assetId })
             : trpc.tracking.getManyByAssetId.queryFilter(),
+        );
+        queryClient.invalidateQueries(
+          trpc.tracking.getManyLinked.queryFilter(),
         );
         queryClient.invalidateQueries(
           trpc.tracking.getOtherAssetWorkOrders.queryFilter(),
@@ -422,6 +447,9 @@ export const useCreateTicket = () => {
         invalidateInterruptions();
         queryClient.invalidateQueries(
           trpc.tracking.getManyByAssetId.queryFilter(),
+        );
+        queryClient.invalidateQueries(
+          trpc.tracking.getManyLinked.queryFilter(),
         );
         queryClient.invalidateQueries(
           trpc.tracking.getOtherAssetWorkOrders.queryFilter(),

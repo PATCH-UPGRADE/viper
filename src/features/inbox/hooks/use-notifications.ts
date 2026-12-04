@@ -8,7 +8,9 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { PAGINATION } from "@/config/constants";
 import { getAssetTitle } from "@/features/assets/utils";
+import type { LinkedEntity } from "@/lib/linked-entity";
 import { useTRPC } from "@/trpc/client";
 import type { AffectedAssetsSummary } from "../types";
 import { useNotificationsParams } from "./use-notifications-params";
@@ -17,6 +19,28 @@ export const useSuspenseNotifications = () => {
   const trpc = useTRPC();
   const [params] = useNotificationsParams();
   return useSuspenseQuery(trpc.notifications.getMany.queryOptions(params));
+};
+
+/**
+ * One page of the notifications linked to an asset or a vulnerability. The
+ * drawer tables show no Assets column, so the page skips the asset counts.
+ */
+export const useLinkedNotifications = (
+  entity: LinkedEntity,
+  page: number,
+  options: { enabled?: boolean } = {},
+) => {
+  const trpc = useTRPC();
+  return useQuery({
+    ...trpc.notifications.getMany.queryOptions({
+      ...entity,
+      page,
+      pageSize: PAGINATION.DEFAULT_PAGE_SIZE,
+      withAssetCounts: false,
+    }),
+    placeholderData: keepPreviousData,
+    ...options,
+  });
 };
 
 export const useSuspenseNotification = (id: string) => {

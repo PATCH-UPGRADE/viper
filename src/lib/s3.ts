@@ -51,10 +51,11 @@ export const processArtifactHosting = async (artifacts: ArtifactInput[]) => {
   const processedArtifacts = await Promise.all(
     artifacts.map(async (art) => {
       if (art.hash && art.size && !art.downloadUrl) {
-        const { uploadUrl, s3Key, requiredHeader } = await generateUploadUrl(
+        const requiredHeader = normalizeMd5(art.hash);
+        const { uploadUrl, s3Key } = await generateUploadUrl(
           art.name ?? "artifact",
-          art.hash,
           art.size,
+          requiredHeader,
         );
 
         uploadInstructions.push({
@@ -74,27 +75,30 @@ export const processArtifactHosting = async (artifacts: ArtifactInput[]) => {
 };
 
 /**
- * Generates a presigned S3 PUT URL for uploading an artifact
+ * Generates a presigned S3 PUT URL for uploading an artifact. With a Base64
+ * MD5, S3 rejects a body that does not match it, and the uploader must send
+ * it as `Content-MD5`. Without one, a browser upload, the PUT is accepted as
+ * sent. The URL expires after one hour.
  */
 export async function generateUploadUrl(
   fileName: string,
-  hash: string,
   size: number,
+  contentMd5?: string,
 ) {
   const fileId = crypto.randomUUID();
-  const s3Key = `artifacts/${fileId}-${fileName}`;
-  const normalized_hash = normalizeMd5(hash);
+  // The key is stored as a plain URL, so it must hold only URL-safe characters.
+  const s3Key = `artifacts/${fileId}-${fileName.replace(/[^A-Za-z0-9._-]/g, "_")}`;
 
   const command = new PutObjectCommand({
     Bucket: process.env.S3_BUCKET_NAME,
     Key: s3Key,
     ContentLength: size,
-    ContentMD5: normalized_hash,
+    ...(contentMd5 && { ContentMD5: contentMd5 }),
     ContentType: "application/octet-stream",
   });
 
-  const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 }); // Expire upload URL after 1 hour
-  return { uploadUrl, s3Key, requiredHeader: normalized_hash };
+  const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+  return { uploadUrl, s3Key };
 }
 
 /**

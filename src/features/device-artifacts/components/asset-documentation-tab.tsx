@@ -34,6 +34,7 @@ import {
   type AssetNameFields,
   getAssetIdentifier,
 } from "@/features/assets/utils";
+import { ownerName } from "@/features/integrations/owner-name";
 import { usePagedRows } from "@/hooks/use-paged-rows";
 import { authClient } from "@/lib/auth-client";
 import { relativeTime } from "@/lib/date-utils";
@@ -217,9 +218,9 @@ function DocumentRow({
   const remove = useRemoveDeviceArtifact();
   const artifact = wrapper.latestArtifact;
   const name = artifact.name || artifact.artifactType;
-  const uploader =
-    record.externalMappings[0]?.integration.name ?? record.user.name;
-  const isOwner = currentUserId === record.user.id;
+  const uploader = ownerName(record.user, record.externalMappings);
+  // A record created by a sync has no owner, so no one can remove it as theirs.
+  const isOwner = record.user !== null && currentUserId === record.user.id;
   const holdsOthers = record.artifacts.length > 1;
 
   return (

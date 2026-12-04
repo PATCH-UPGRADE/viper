@@ -5,12 +5,14 @@ import {
   type ColumnDef,
   type ExpandedState,
   flexRender,
+  functionalUpdate,
   getCoreRowModel,
   getExpandedRowModel,
   type Row,
   type RowData,
   type SortingState,
   type Table as TableType,
+  type Updater,
   useReactTable,
   type VisibilityState,
 } from "@tanstack/react-table";
@@ -54,6 +56,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { type PaginatedResponse, usePaginationParams } from "@/lib/pagination";
+import { sortFieldKey } from "@/lib/sort";
 import { cn } from "@/lib/utils";
 
 declare module "@tanstack/react-table" {
@@ -197,6 +200,15 @@ function NestedTable<TNestedData, TNestedValue>({
 // DataTable
 // ---------------------------------------------------------------------------
 
+const toSortParam = (sorting: SortingState) =>
+  sorting.map((s) => `${s.desc ? "-" : ""}${s.id}`).join(",");
+
+const fromSortParam = (sort: string): SortingState =>
+  sort
+    .split(",")
+    .filter(Boolean)
+    .map((part) => ({ id: sortFieldKey(part), desc: part.startsWith("-") }));
+
 interface DataTableProps<
   TData,
   TValue,
@@ -224,6 +236,12 @@ interface DataTableProps<
    * set can change without the page number changing.
    */
   resetKey?: string | number;
+  /**
+   * The order the server applies when the `sort` URL param is empty, in the
+   * same `field` / `-field` format. Its headers show the sort arrow while no
+   * column is sorted.
+   */
+  defaultSort?: string;
 }
 
 export function DataTable<
@@ -241,10 +259,21 @@ export function DataTable<
   nestedDataKey,
   inlineNestedRows,
   resetKey,
+  defaultSort = "",
 }: DataTableProps<TData, TValue, TNestedData, TNestedValue>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
-  const [_params, setParams] = usePaginationParams();
+  const [params, setParams] = usePaginationParams();
   const [isPending, startTransition] = React.useTransition();
+  // The URL holds the sort. The transition keeps the old URL value until the
+  // new rows arrive, so the optimistic value shows the arrow at the click.
+  const urlSorting = React.useMemo(
+    () => fromSortParam(params.sort),
+    [params.sort],
+  );
+  const defaultSorting = React.useMemo(
+    () => fromSortParam(defaultSort),
+    [defaultSort],
+  );
+  const [sorting, setOptimisticSorting] = React.useOptimistic(urlSorting);
   const [expandedRows, setExpandedRows] = React.useState<Set<string>>(
     new Set(),
   );
@@ -269,19 +298,17 @@ export function DataTable<
     pageSize: paginatedData.pageSize,
   };
 
-  const prevSortingRef = React.useRef<string>("");
-
-  React.useEffect(() => {
-    const sortParam = sorting
-      .map((s) => `${s.desc ? "-" : ""}${s.id}`)
-      .join(",");
-    if (sortParam !== prevSortingRef.current) {
-      prevSortingRef.current = sortParam;
-      startTransition(() => {
-        setParams((prev) => ({ ...prev, sort: sortParam }));
-      });
-    }
-  }, [sorting, setParams]);
+  const handleSortingChange = (updater: Updater<SortingState>) => {
+    const next = functionalUpdate(updater, sorting);
+    startTransition(async () => {
+      setOptimisticSorting(next);
+      await setParams((prev) => ({
+        ...prev,
+        sort: toSortParam(next),
+        page: 1,
+      }));
+    });
+  };
 
   const hasNestedTable = nestedColumns && nestedDataKey;
   const isInlineNested = !!(inlineNestedRows && nestedDataKey);
@@ -291,10 +318,10 @@ export function DataTable<
     columns,
     getCoreRowModel: getCoreRowModel(),
     manualSorting: true,
-    onSortingChange: setSorting,
+    onSortingChange: handleSortingChange,
     onColumnVisibilityChange: setColumnVisibility,
     state: {
-      sorting,
+      sorting: sorting.length > 0 ? sorting : defaultSorting,
       columnVisibility,
       pagination,
       ...(isInlineNested ? { expanded: expandedTanstack } : {}),

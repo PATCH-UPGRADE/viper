@@ -1,7 +1,10 @@
 import { type Column, createColumnHelper } from "@tanstack/react-table";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { withNuqsTestingAdapter } from "nuqs/adapters/testing";
+import {
+  NuqsTestingAdapter,
+  withNuqsTestingAdapter,
+} from "nuqs/adapters/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaginatedResponse } from "@/lib/pagination";
 import { DataTable, SortableHeader } from "./data-table";
@@ -262,6 +265,130 @@ describe("DataTable", () => {
     );
 
     expect(screen.getByText("Rows per page")).toBeInTheDocument();
+  });
+});
+
+describe("DataTable sort headers", () => {
+  it("shows the sort from the URL and does not write it back on mount", () => {
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable columns={mockColumns} paginatedData={mockPaginatedData} />,
+      {
+        wrapper: withNuqsTestingAdapter({
+          searchParams: "?sort=-name",
+          onUrlUpdate,
+        }),
+      },
+    );
+
+    expect(screen.getByLabelText("Sort by Name, descending")).toBeVisible();
+    expect(screen.getByLabelText("Sort by Email")).toBeVisible();
+    expect(onUrlUpdate).not.toHaveBeenCalled();
+  });
+
+  it("shows the default sort while no column is sorted", () => {
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />,
+      { wrapper: withNuqsTestingAdapter({ onUrlUpdate }) },
+    );
+
+    expect(screen.getByLabelText("Sort by Email, descending")).toBeVisible();
+    expect(onUrlUpdate).not.toHaveBeenCalled();
+  });
+
+  it("prefers the sort from the URL to the default sort", () => {
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />,
+      { wrapper: withNuqsTestingAdapter({ searchParams: "?sort=name" }) },
+    );
+
+    expect(screen.getByLabelText("Sort by Name, ascending")).toBeVisible();
+    expect(screen.getByLabelText("Sort by Email")).toBeVisible();
+  });
+
+  it("follows a sort change in the URL from outside the table", async () => {
+    const table = (
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />
+    );
+    const { rerender } = render(
+      <NuqsTestingAdapter hasMemory searchParams="?sort=name">
+        {table}
+      </NuqsTestingAdapter>,
+    );
+    expect(screen.getByLabelText("Sort by Name, ascending")).toBeVisible();
+
+    rerender(
+      <NuqsTestingAdapter hasMemory searchParams="">
+        {table}
+      </NuqsTestingAdapter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Sort by Name")).toBeVisible(),
+    );
+    expect(screen.getByLabelText("Sort by Email, descending")).toBeVisible();
+  });
+
+  it("goes back to the first page when the sort changes", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={{ ...mockPaginatedData, page: 3 }}
+      />,
+      {
+        wrapper: withNuqsTestingAdapter({
+          searchParams: "?page=3",
+          onUrlUpdate,
+        }),
+      },
+    );
+
+    await user.click(screen.getByLabelText("Sort by Name"));
+
+    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalled());
+    const { searchParams } = onUrlUpdate.mock.lastCall?.[0] ?? {};
+    expect(searchParams.get("sort")).toBe("name");
+    expect(searchParams.get("page")).toBeNull();
+  });
+
+  it("cycles from the default sort to ascending, descending, then back", async () => {
+    const user = userEvent.setup();
+    const onUrlUpdate = vi.fn();
+    render(
+      <DataTable
+        columns={mockColumns}
+        paginatedData={mockPaginatedData}
+        defaultSort="-email"
+      />,
+      { wrapper: withNuqsTestingAdapter({ onUrlUpdate, hasMemory: true }) },
+    );
+    const lastSort = () =>
+      onUrlUpdate.mock.calls.at(-1)?.[0].searchParams.get("sort");
+
+    await user.click(screen.getByLabelText("Sort by Email, descending"));
+    await waitFor(() => expect(lastSort()).toBe("email"));
+
+    await user.click(screen.getByLabelText("Sort by Email, ascending"));
+    await waitFor(() => expect(lastSort()).toBe("-email"));
+
+    await user.click(screen.getByLabelText("Sort by Email, descending"));
+    await waitFor(() => expect(lastSort()).toBeNull());
+    expect(screen.getByLabelText("Sort by Email, descending")).toBeVisible();
   });
 });
 

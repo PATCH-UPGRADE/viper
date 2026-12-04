@@ -54,6 +54,7 @@ export const TrackingList = () => {
           isLoading={isFetching}
           // Collapse expanded sub-tickets when the result set changes.
           resetKey={`${search}|${sort}`}
+          defaultSort="-updatedAt"
           search={<TrackingSearch />}
           rowOnclick={(row) => {
             // Parents with sub-tickets expand on first click; a second click

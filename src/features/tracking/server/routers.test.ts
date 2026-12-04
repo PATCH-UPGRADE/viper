@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { assetNameSelect } from "@/features/assets/utils";
 import { lockEntity } from "@/lib/provenance/write";
 
 vi.mock("server-only", () => ({}));
@@ -30,9 +29,9 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
     ticketSeen: {
       upsert: vi.fn(),
     },
-    ticketActivity: {
-      create: vi.fn(),
-      createMany: vi.fn(),
+    // The detail response's history.
+    fieldChange: {
+      findMany: vi.fn(async () => []),
     },
     asset: {
       findMany: vi.fn(),
@@ -203,7 +202,7 @@ const makeTicketDetail = (overrides: Record<string, any> = {}): any => ({
   remediations: [],
   issues: [],
   comments: [],
-  activities: [],
+  rescheduleRequests: [],
   sourceLinks: [],
   externalMapping: null,
   notification: null,
@@ -271,8 +270,8 @@ const setup = () => {
   return createCaller({ req: {} as any });
 };
 
-// Minimal "before" shape for snapshotBeforeUpdate. Tests that exercise
-// specific diffs override this in-place.
+// The ticket that `update` reads before it writes. Tests that need other values
+// override them in place.
 // biome-ignore lint/suspicious/noExplicitAny: test fixture
 const makeUpdateBefore = (overrides: Record<string, any> = {}): any => ({
   summary: "Test ticket",
@@ -321,19 +320,7 @@ describe("trackingRouter.create", () => {
     isDraft: false,
   };
 
-  // What recordCreationActivity reads back from the parent it just wrote.
-  const creationRow = {
-    creatorId: FAKE_USER_ID,
-    category: "MAINTENANCE",
-    priority: "High",
-    sourceLabel: null,
-    notification: null,
-    vulnerabilities: [],
-    externalMapping: null,
-  };
-
   beforeEach(() => {
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(creationRow);
     // Every requested asset exists unless a test says otherwise.
     mockPrisma.asset.findMany.mockImplementation(
       ({ where }: { where: { id: { in: string[] } } }) =>
@@ -349,7 +336,7 @@ describe("trackingRouter.create", () => {
     );
   });
 
-  it("writes the parent for the current user, its creation activity, and one child per asset", async () => {
+  it("writes the parent for the current user, and one child per asset", async () => {
     const caller = setup();
     mockPrisma.workOrderTicket.create.mockResolvedValueOnce(parentRow);
 
@@ -374,22 +361,6 @@ describe("trackingRouter.create", () => {
       creatorId: FAKE_USER_ID,
       assigneeId: "u2",
       departments: { connect: [{ id: "d1" }] },
-    });
-
-    expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
-      data: {
-        ticketId: "parent-1",
-        userId: FAKE_USER_ID,
-        type: "WORK_ORDER_CREATED",
-        data: {
-          source: null,
-          advisoryTitle: null,
-          displayId: null,
-          externalRecordId: null,
-          category: "MAINTENANCE",
-          priority: "High",
-        },
-      },
     });
 
     // A repeated asset id gets one child.
@@ -795,13 +766,6 @@ describe("trackingRouter.update — Done cascade", () => {
       mockPrisma,
       markedDone("parent-1"),
     );
-    expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        ticketId: "parent-1",
-        type: "STATUS_CHANGED",
-        data: expect.objectContaining({ cause: "all-child-tickets-done" }),
-      }),
-    });
   });
 
   it("cascades completion through two levels", async () => {
@@ -854,11 +818,6 @@ describe("trackingRouter.update — Done cascade", () => {
       mockPrisma,
       untouched("parent-1"),
     );
-    expect(mockPrisma.ticketActivity.create).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ ticketId: "parent-1" }),
-      }),
-    );
   });
 
   it("cascades to a parent whose platform locks a different field", async () => {
@@ -883,7 +842,7 @@ describe("trackingRouter.update — Done cascade", () => {
     );
   });
 
-  it("does not update or re-log a parent that's already Done", async () => {
+  it("does not update a parent that's already Done", async () => {
     mockCascadeParents({
       "child-1": {
         parentId: "parent-1",
@@ -899,11 +858,6 @@ describe("trackingRouter.update — Done cascade", () => {
     expect(mockApplyObservation).not.toHaveBeenCalledWith(
       mockPrisma,
       untouched("parent-1"),
-    );
-    expect(mockPrisma.ticketActivity.create).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ ticketId: "parent-1" }),
-      }),
     );
   });
 
@@ -2167,8 +2121,8 @@ describe("trackingRouter.unlinkTicket", () => {
     const caller = setup();
     mockPrisma.workOrderTicketLink.findUnique.mockResolvedValue({
       reason: null,
-      ticketA: { id: "a1", summary: "Ticket A" },
-      ticketB: { id: "b1", summary: "Ticket B" },
+      ticketAId: "a1",
+      ticketBId: "b1",
     });
 
     const result = await caller.unlinkTicket({ linkId: "link-1" });
@@ -2249,7 +2203,6 @@ describe("trackingRouter.detachAsset", () => {
     const caller = setup();
     mockPrisma.assetTicket.findUnique.mockResolvedValue({
       ticketId: "child-9",
-      asset: { hostname: "host-9", ip: "10.0.0.9" },
     });
 
     await caller.detachAsset({ ticketId: "t1", assetId: "a1" });
@@ -2258,10 +2211,7 @@ describe("trackingRouter.detachAsset", () => {
       where: {
         parentTicketId_assetId: { parentTicketId: "t1", assetId: "a1" },
       },
-      select: {
-        ticketId: true,
-        asset: { select: assetNameSelect },
-      },
+      select: { ticketId: true },
     });
     expect(mockPrisma.workOrderTicket.delete).toHaveBeenCalledWith({
       where: { id: "child-9" },
@@ -2339,301 +2289,8 @@ describe("linked-asset include and output schema", () => {
   });
 });
 
-describe("activity writes", () => {
-  it("writes one STATUS_CHANGED activity row when status changes", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({ status: "TO_DO" }),
-    );
-
-    await caller.update({ id: "t1", status: "IN_PROGRESS" });
-
-    expect(mockPrisma.ticketActivity.createMany).toHaveBeenCalledTimes(1);
-    const [arg] = mockPrisma.ticketActivity.createMany.mock.calls[0];
-    expect(arg.data).toEqual([
-      expect.objectContaining({
-        ticketId: "t1",
-        userId: FAKE_USER_ID,
-        type: "STATUS_CHANGED",
-        data: { from: "TO_DO", to: "IN_PROGRESS" },
-      }),
-    ]);
-  });
-
-  it("writes nothing when the update is a no-op (status unchanged)", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({ status: "TO_DO" }),
-    );
-
-    await caller.update({ id: "t1", status: "TO_DO" });
-
-    expect(mockPrisma.ticketActivity.createMany).not.toHaveBeenCalled();
-  });
-
-  it("writes one PRIORITY_CHANGED activity row when priority changes", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({ priority: "High" }),
-    );
-
-    await caller.update({ id: "t1", priority: "Critical" });
-
-    expect(mockPrisma.ticketActivity.createMany).toHaveBeenCalledTimes(1);
-    const [arg] = mockPrisma.ticketActivity.createMany.mock.calls[0];
-    expect(arg.data).toEqual([
-      expect.objectContaining({
-        ticketId: "t1",
-        userId: FAKE_USER_ID,
-        type: "PRIORITY_CHANGED",
-        data: { from: "High", to: "Critical" },
-      }),
-    ]);
-  });
-
-  it("writes one SCHEDULED_END_CHANGED row when only the end time changes", async () => {
-    const start = new Date("2026-06-01T09:00:00Z");
-    const end = new Date("2026-06-01T10:30:00Z");
-    const later = new Date("2026-06-01T11:00:00Z");
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({ scheduledAt: start, scheduledEndTime: end }),
-    );
-
-    await setup().update({ id: "t1", scheduledEndTime: later });
-
-    const [arg] = mockPrisma.ticketActivity.createMany.mock.calls[0];
-    expect(arg.data).toEqual([
-      expect.objectContaining({
-        type: "SCHEDULED_END_CHANGED",
-        data: { from: end, to: later },
-      }),
-    ]);
-  });
-
-  it("writes only SCHEDULED_AT_CHANGED when the end moves with the start", async () => {
-    const start = new Date("2026-06-01T09:00:00Z");
-    const end = new Date("2026-06-01T10:30:00Z");
-    const newStart = new Date("2026-06-02T13:00:00Z");
-    const newEnd = new Date("2026-06-02T14:30:00Z");
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({ scheduledAt: start, scheduledEndTime: end }),
-    );
-
-    await setup().update({
-      id: "t1",
-      scheduledAt: newStart,
-      scheduledEndTime: newEnd,
-    });
-
-    const [arg] = mockPrisma.ticketActivity.createMany.mock.calls[0];
-    expect(arg.data).toEqual([
-      expect.objectContaining({
-        type: "SCHEDULED_AT_CHANGED",
-        data: { from: start, to: newStart },
-      }),
-    ]);
-  });
-
-  it("writes no SCHEDULED_END_CHANGED row when the end time is unchanged", async () => {
-    const start = new Date("2026-06-01T09:00:00Z");
-    const end = new Date("2026-06-01T10:30:00Z");
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({ scheduledAt: start, scheduledEndTime: end }),
-    );
-
-    await setup().update({ id: "t1", scheduledEndTime: new Date(end) });
-
-    expect(mockPrisma.ticketActivity.createMany).not.toHaveBeenCalled();
-  });
-
-  it("records assignee changes with before/after user snapshots", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({
-        assigneeId: "u1",
-        assignee: { id: "u1", name: "Alice" },
-      }),
-    );
-    mockPrisma.user.findUnique.mockResolvedValueOnce({
-      id: "u2",
-      name: "Bob",
-    });
-
-    await caller.update({ id: "t1", assigneeId: "u2" });
-
-    const [arg] = mockPrisma.ticketActivity.createMany.mock.calls[0];
-    expect(arg.data[0]).toMatchObject({
-      type: "ASSIGNEE_CHANGED",
-      data: {
-        from: { id: "u1", name: "Alice" },
-        to: { id: "u2", name: "Bob" },
-      },
-    });
-  });
-
-  it("records department add/remove diffs", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(
-      makeUpdateBefore({
-        departments: [
-          { id: "d-old", name: "Old", color: null },
-          { id: "d-keep", name: "Keep", color: null },
-        ],
-      }),
-    );
-    mockPrisma.department.findMany.mockResolvedValueOnce([
-      { id: "d-new", name: "New", color: "blue" },
-    ]);
-
-    await caller.update({
-      id: "t1",
-      departmentIds: ["d-keep", "d-new"],
-    });
-
-    const [arg] = mockPrisma.ticketActivity.createMany.mock.calls[0];
-    expect(arg.data[0]).toMatchObject({
-      type: "DEPARTMENTS_CHANGED",
-      data: {
-        added: [{ id: "d-new", name: "New", color: "blue" }],
-        removed: [{ id: "d-old", name: "Old", color: null }],
-      },
-    });
-  });
-
-  it("records CHILD_ATTACHED with the child's summary snapshot", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findUnique
-      .mockResolvedValueOnce({ parentId: null, ticket: null })
-      .mockResolvedValueOnce({ parentId: null })
-      .mockResolvedValueOnce({ id: "c1", summary: "Patch ICU pumps" });
-
-    await caller.attachChild({ parentId: "p1", childId: "c1" });
-
-    expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
-      data: {
-        ticketId: "p1",
-        userId: FAKE_USER_ID,
-        type: "CHILD_ATTACHED",
-        data: { childId: "c1", childSummary: "Patch ICU pumps" },
-      },
-    });
-  });
-
-  it("records ASSET_ATTACHED with the asset's hostname snapshot", async () => {
-    const caller = setup();
-    mockPrisma.asset.findUniqueOrThrow.mockResolvedValueOnce({
-      hostname: "host-icu-1",
-      ip: "10.0.0.1",
-    });
-
-    await caller.attachAsset({ ticketId: "t1", assetId: "a1" });
-
-    expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
-      data: {
-        ticketId: "t1",
-        userId: FAKE_USER_ID,
-        type: "ASSET_ATTACHED",
-        data: { assetId: "a1", assetLabel: "host-icu-1" },
-      },
-    });
-  });
-
-  it("records ASSET_DETACHED falling back to IP when hostname is null", async () => {
-    const caller = setup();
-    mockPrisma.assetTicket.findUnique.mockResolvedValue({
-      ticketId: "child-9",
-      asset: { hostname: null, ip: "10.0.0.42" },
-    });
-
-    await caller.detachAsset({ ticketId: "t1", assetId: "a1" });
-
-    expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
-      data: {
-        ticketId: "t1",
-        userId: FAKE_USER_ID,
-        type: "ASSET_DETACHED",
-        data: { assetId: "a1", assetLabel: "10.0.0.42" },
-      },
-    });
-  });
-
-  it("records TICKET_LINKED on both tickets, each naming the other", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicket.findMany.mockResolvedValue([
-      { id: "a1", summary: "Ticket A", isDraft: false },
-      { id: "b1", summary: "Ticket B", isDraft: false },
-    ]);
-    mockPrisma.workOrderTicketLink.create.mockResolvedValue({ id: "link-1" });
-
-    await caller.linkTicket({
-      ticketId: "a1",
-      relatedTicketId: "b1",
-      reason: "Same CVE",
-    });
-
-    expect(mockPrisma.ticketActivity.createMany).toHaveBeenCalledWith({
-      data: [
-        {
-          ticketId: "a1",
-          userId: FAKE_USER_ID,
-          type: "TICKET_LINKED",
-          data: {
-            relatedTicketId: "b1",
-            relatedTicketSummary: "Ticket B",
-            reason: "Same CVE",
-          },
-        },
-        {
-          ticketId: "b1",
-          userId: FAKE_USER_ID,
-          type: "TICKET_LINKED",
-          data: {
-            relatedTicketId: "a1",
-            relatedTicketSummary: "Ticket A",
-            reason: "Same CVE",
-          },
-        },
-      ],
-    });
-  });
-
-  it("records TICKET_UNLINKED on both tickets", async () => {
-    const caller = setup();
-    mockPrisma.workOrderTicketLink.findUnique.mockResolvedValue({
-      reason: null,
-      ticketA: { id: "a1", summary: "Ticket A" },
-      ticketB: { id: "b1", summary: "Ticket B" },
-    });
-
-    await caller.unlinkTicket({ linkId: "link-1" });
-
-    expect(mockPrisma.ticketActivity.createMany).toHaveBeenCalledWith({
-      data: [
-        {
-          ticketId: "a1",
-          userId: FAKE_USER_ID,
-          type: "TICKET_UNLINKED",
-          data: {
-            relatedTicketId: "b1",
-            relatedTicketSummary: "Ticket B",
-            reason: null,
-          },
-        },
-        {
-          ticketId: "b1",
-          userId: FAKE_USER_ID,
-          type: "TICKET_UNLINKED",
-          data: {
-            relatedTicketId: "a1",
-            relatedTicketSummary: "Ticket A",
-            reason: null,
-          },
-        },
-      ],
-    });
-  });
-
-  it("names the child ticket and the ASSET_ATTACHED row by serial number when the asset has no hostname or ip", async () => {
+describe("trackingRouter.attachAsset naming", () => {
+  it("names the child ticket by serial number when the asset has no hostname or ip", async () => {
     const caller = setup();
     mockPrisma.asset.findUniqueOrThrow.mockResolvedValueOnce({
       id: "a1",
@@ -2650,14 +2307,6 @@ describe("activity writes", () => {
         data: expect.objectContaining({ summary: "Test ticket — 63014" }),
       }),
     );
-    expect(mockPrisma.ticketActivity.create).toHaveBeenCalledWith({
-      data: {
-        ticketId: "t1",
-        userId: FAKE_USER_ID,
-        type: "ASSET_ATTACHED",
-        data: { assetId: "a1", assetLabel: "63014" },
-      },
-    });
   });
 });
 

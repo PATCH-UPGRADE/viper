@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
     notification: { findMany: vi.fn() },
-    ticketActivity: { findMany: vi.fn() },
+    fieldChange: { findMany: vi.fn() },
     asset: { findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     version: { findMany: vi.fn() },
     workOrderTicket: { findMany: vi.fn() },
@@ -77,7 +77,8 @@ describe("overview.recentUpdates", () => {
     mockPrisma.asset.groupBy.mockResolvedValue([]);
     mockPrisma.version.findMany.mockResolvedValue([]);
     mockPrisma.notification.findMany.mockResolvedValue([]);
-    mockPrisma.ticketActivity.findMany.mockResolvedValue([]);
+    mockPrisma.fieldChange.findMany.mockResolvedValue([]);
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([]);
     mockPrisma.asset.findMany.mockResolvedValue([]);
   });
 
@@ -122,15 +123,22 @@ describe("overview.recentUpdates", () => {
     }
 
     const since = new Date("2026-08-09T12:00:00.000Z");
-    const windowed = expect.objectContaining({
-      where: expect.objectContaining({ createdAt: { gte: since } }),
-    });
+    const windowed = (field: string) =>
+      expect.objectContaining({
+        where: expect.objectContaining({ [field]: { gte: since } }),
+      });
 
     // All three date-filtered queries must share one cutoff, or the chip
     // counts would describe different windows.
-    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(windowed);
-    expect(mockPrisma.ticketActivity.findMany).toHaveBeenCalledWith(windowed);
-    expect(mockPrisma.asset.findMany).toHaveBeenCalledWith(windowed);
+    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
+      windowed("createdAt"),
+    );
+    expect(mockPrisma.fieldChange.findMany).toHaveBeenCalledWith(
+      windowed("changedAt"),
+    );
+    expect(mockPrisma.asset.findMany).toHaveBeenCalledWith(
+      windowed("createdAt"),
+    );
   });
 
   it("ignores a matching the user rejected", async () => {
@@ -146,28 +154,44 @@ describe("overview.recentUpdates", () => {
     expect(result.advisories.count).toBe(0);
   });
 
-  it("collapses repeated status changes to the latest per ticket", async () => {
+  it("collapses repeated status changes to the latest per ticket, and skips deleted tickets", async () => {
     // Newest first, as the router orders them.
-    mockPrisma.ticketActivity.findMany.mockResolvedValue([
+    mockPrisma.fieldChange.findMany.mockResolvedValue([
       {
-        id: "a2",
-        data: { from: "IN_PROGRESS", to: "DONE" },
-        createdAt: new Date("2026-08-05T10:00:00Z"),
-        ticket: { id: "t1", summary: "Patch pumps" },
+        entityId: "t1",
+        oldValue: "IN_PROGRESS",
+        newValue: "DONE",
+        changedAt: new Date("2026-08-05T10:00:00Z"),
       },
       {
-        id: "a1",
-        data: { from: "TO_DO", to: "IN_PROGRESS" },
-        createdAt: new Date("2026-08-05T09:00:00Z"),
-        ticket: { id: "t1", summary: "Patch pumps" },
+        entityId: "deleted",
+        oldValue: "TO_DO",
+        newValue: "DONE",
+        changedAt: new Date("2026-08-05T09:30:00Z"),
       },
+      {
+        entityId: "t1",
+        oldValue: "TO_DO",
+        newValue: "IN_PROGRESS",
+        changedAt: new Date("2026-08-05T09:00:00Z"),
+      },
+    ]);
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([
+      { id: "t1", summary: "Patch pumps" },
     ]);
 
     const result = await caller.recentUpdates();
 
+    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ["t1", "deleted"] }, isDraft: false },
+      }),
+    );
     expect(result.workOrders.count).toBe(1);
-    expect(result.workOrders.items[0]).toMatchObject({
+    expect(result.workOrders.items[0]).toEqual({
       id: "t1",
+      summary: "Patch pumps",
+      changedAt: new Date("2026-08-05T10:00:00Z"),
       from: "IN_PROGRESS",
       to: "DONE",
     });

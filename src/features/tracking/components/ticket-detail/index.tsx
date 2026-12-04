@@ -190,7 +190,13 @@ const TicketDetailBody = ({
             <TicketActivityTimeline
               ticketId={data.id}
               comments={data.comments}
-              activities={data.activities}
+              history={data.history}
+              rescheduleRequests={data.rescheduleRequests}
+              creation={{
+                advisoryTitle: data.notification?.title ?? null,
+                displayId: data.vulnerabilities[0]?.displayId ?? null,
+                externalId: data.externalMapping?.externalId ?? null,
+              }}
             />
           </TabsContent>
 

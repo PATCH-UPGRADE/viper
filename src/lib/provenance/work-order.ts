@@ -78,7 +78,6 @@ const fields = {
   sourceLinks: "ignored",
   comments: "ignored",
   seenBy: "ignored",
-  activities: "ignored",
   externalMapping: "ignored",
   rescheduleRequests: "ignored",
 } as const satisfies FieldMap<"WorkOrderTicket">;

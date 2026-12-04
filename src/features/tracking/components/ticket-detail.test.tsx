@@ -333,7 +333,8 @@ const makeTicket = (
     parentId: null,
     creatorId: "u1",
     assigneeId: "u1",
-    activities: [],
+    history: [],
+    rescheduleRequests: [],
     externalMapping: null,
     lockedFields: [],
     sourceLinks: [],
@@ -1083,11 +1084,34 @@ const baseTicketDetail = (overrides: Record<string, unknown> = {}) => ({
   parentId: null,
   creatorId: "u1",
   assigneeId: "u2",
-  activities: [],
+  history: [],
+  rescheduleRequests: [],
   externalMapping: null,
   lockedFields: [],
   sourceLinks: [],
   notification: null,
+  ...overrides,
+});
+
+// One write in a ticket's history, by Alice at noon unless overridden.
+const historyWrite = (
+  id: string,
+  changes: Record<string, unknown>[],
+  overrides: Record<string, unknown> = {},
+) => ({
+  id,
+  kind: "PATCH",
+  source: "MANUAL",
+  integrationName: null,
+  actor: { id: "u1", name: "Alice", image: null },
+  reason: null,
+  observedAt: new Date("2026-05-15T12:00:00Z"),
+  changes: changes.map((change) => ({
+    oldValue: null,
+    newValue: null,
+    changedAt: new Date("2026-05-15T12:00:00Z"),
+    ...change,
+  })),
   ...overrides,
 });
 
@@ -1216,7 +1240,7 @@ describe("TicketDetailContent — view mode", () => {
     expect(screen.getByText("Biomed")).toBeInTheDocument();
   });
 
-  it("renders activity entries interleaved with comments in newest-first order", () => {
+  it("renders history entries interleaved with comments in newest-first order", () => {
     renderDetail({
       comments: [
         {
@@ -1232,76 +1256,56 @@ describe("TicketDetailContent — view mode", () => {
           },
         },
       ],
-      activities: [
-        {
-          id: "a1",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type: "STATUS_CHANGED",
-          data: { from: "TO_DO", to: "IN_PROGRESS" },
-          createdAt: new Date("2026-05-15T12:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
-        },
-        {
-          id: "a2",
-          ticketId: "ticket-1",
-          userId: "u2",
-          type: "ASSET_ATTACHED",
-          data: { assetId: "asset-x", assetLabel: "host-icu-1" },
-          createdAt: new Date("2026-05-15T14:00:00Z"),
-          user: { id: "u2", name: "Bob", image: null },
-        },
+      history: [
+        historyWrite("o1", [
+          { field: "status", oldValue: "TO_DO", newValue: "IN_PROGRESS" },
+        ]),
+        historyWrite(
+          "o2",
+          [
+            {
+              field: "assets",
+              newValue: { id: "asset-x", label: "host-icu-1" },
+              changedAt: new Date("2026-05-15T14:00:00Z"),
+            },
+          ],
+          { source: "INTEGRATION", integrationName: "ServiceNow", actor: null },
+        ),
       ],
     });
 
-    // Activities and comments both rendered
-    expect(
-      screen.getByLabelText("Activity: STATUS_CHANGED"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByLabelText("Activity: ASSET_ATTACHED"),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Comment")).toBeInTheDocument();
-
-    const statusEntry = screen.getByLabelText("Activity: STATUS_CHANGED");
+    const statusEntry = screen.getByLabelText("Activity: status");
     expect(within(statusEntry).getByText("Status")).toBeInTheDocument();
     expect(within(statusEntry).getByText("To Do")).toBeInTheDocument();
     expect(within(statusEntry).getByText("In Progress")).toBeInTheDocument();
 
-    // Asset label surfaces in the tagline
-    expect(screen.getByText("host-icu-1")).toBeInTheDocument();
+    // A set member's label, credited to the integration.
+    const assetEntry = screen.getByLabelText("Activity: assets");
+    expect(within(assetEntry).getByText("host-icu-1")).toBeInTheDocument();
+    expect(within(assetEntry).getByText("ServiceNow")).toBeInTheDocument();
 
     // Newest first: asset attach (14:00) before comment (13:00) before status
-    // change (12:00). Check by position in the timeline.
-    const items = screen.getAllByRole("listitem");
-    const orderedLabels = items.map(
-      (li) => li.getAttribute("aria-label") ?? "",
-    );
-    const statusIdx = orderedLabels.indexOf("Activity: STATUS_CHANGED");
-    const commentIdx = orderedLabels.indexOf("Comment");
-    const assetIdx = orderedLabels.indexOf("Activity: ASSET_ATTACHED");
-    expect(assetIdx).toBeGreaterThanOrEqual(0);
-    expect(commentIdx).toBeGreaterThan(assetIdx);
-    expect(statusIdx).toBeGreaterThan(commentIdx);
+    // change (12:00).
+    const labels = screen
+      .getAllByRole("listitem")
+      .map((li) => li.getAttribute("aria-label") ?? "");
+    const at = (label: string) => labels.indexOf(label);
+    expect(at("Activity: assets")).toBeGreaterThanOrEqual(0);
+    expect(at("Comment")).toBeGreaterThan(at("Activity: assets"));
+    expect(at("Activity: status")).toBeGreaterThan(at("Comment"));
   });
 
   it("keeps the comment box open above the activity list so nobody scrolls to comment", () => {
     renderDetail({
-      activities: [
-        {
-          id: "a1",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type: "ASSET_ATTACHED",
-          data: { assetId: "asset-x", assetLabel: "host-icu-1" },
-          createdAt: new Date("2026-05-15T14:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
-        },
+      history: [
+        historyWrite("o1", [
+          { field: "assets", newValue: { id: "a", label: "host-icu-1" } },
+        ]),
       ],
     });
 
     const commentBox = screen.getByPlaceholderText(/write a comment/i);
-    const newestRow = screen.getByLabelText("Activity: ASSET_ATTACHED");
+    const newestRow = screen.getByLabelText("Activity: assets");
     expect(
       commentBox.compareDocumentPosition(newestRow) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1311,103 +1315,120 @@ describe("TicketDetailContent — view mode", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows 'No activity yet' when there are no comments or activities", () => {
+  it("shows 'No activity yet' when there are no comments or history", () => {
     renderDetail();
     expect(screen.getByText(/no activity yet/i)).toBeInTheDocument();
   });
 
-  it("omits an unknown priority in a WORK_ORDER_CREATED entry without crashing", () => {
+  it("collapses a CREATE into one entry, and reads its advisory live", () => {
     renderDetail({
-      activities: [
-        {
-          id: "wc1",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type: "WORK_ORDER_CREATED",
-          data: {
-            source: "Fleet",
-            category: "PATCH",
-            priority: "NOT_A_PRIORITY",
-          },
-          createdAt: new Date("2026-05-15T12:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
-        },
+      notification: { id: "n-1", title: "ICU monitor advisory" },
+      history: [
+        historyWrite(
+          "o1",
+          [
+            { field: "summary", newValue: "Patch monitors" },
+            { field: "category", newValue: "PATCH" },
+            { field: "priority", newValue: "NOT_A_PRIORITY" },
+          ],
+          { kind: "CREATE" },
+        ),
       ],
     });
 
-    const entry = screen.getByLabelText("Activity: WORK_ORDER_CREATED");
+    const entry = screen.getByLabelText("Activity: created");
     expect(
       within(entry).getByText(/created this work order/i),
+    ).toBeInTheDocument();
+    expect(
+      within(entry).getByText(/advisory ICU monitor advisory/),
     ).toBeInTheDocument();
     // Known category still renders; the unknown priority is omitted (no crash).
     expect(within(entry).getByText("Category")).toBeInTheDocument();
     expect(within(entry).queryByText("Priority")).not.toBeInTheDocument();
-  });
-
-  it("renders a PRIORITY_CHANGED entry as label, old badge, new badge", () => {
-    renderDetail({
-      activities: [
-        {
-          id: "p1",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type: "PRIORITY_CHANGED",
-          data: { from: "High", to: "Critical" },
-          createdAt: new Date("2026-05-15T12:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
-        },
-      ],
-    });
-
-    const entry = screen.getByLabelText("Activity: PRIORITY_CHANGED");
-    expect(within(entry).getByText("Priority")).toBeInTheDocument();
-    expect(within(entry).getByText("High")).toBeInTheDocument();
-    expect(within(entry).getByText("Critical")).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Activity: summary"),
+    ).not.toBeInTheDocument();
   });
 
   it.each([
     [
-      "SCHEDULED_END_CHANGED",
+      "scheduledEndTime",
       { from: new Date(2026, 5, 1, 10, 30), to: new Date(2026, 5, 2, 14, 30) },
       /changed the end time from Jun 1, 2026 at 10:30 AM to Jun 2, 2026 at 2:30 PM/,
     ],
     [
-      "SCHEDULED_END_CHANGED",
-      { from: new Date(2026, 5, 1, 10, 30), to: new Date(2026, 5, 1, 11, 0) },
-      /changed the end time from 10:30 AM to 11:00 AM on Jun 1, 2026/,
-    ],
-    [
-      "SCHEDULED_END_CHANGED",
+      "scheduledEndTime",
       { from: null, to: new Date(2026, 5, 2, 14, 30) },
       /set the end time to Jun 2, 2026 at 2:30 PM/,
     ],
     [
-      "SCHEDULED_END_CHANGED",
-      { from: new Date(2026, 5, 1, 10, 30), to: null },
-      /cleared the end time/,
-    ],
-    [
-      "SCHEDULED_AT_CHANGED",
+      "scheduledAt",
       { from: new Date(2026, 5, 1, 9, 0), to: new Date(2026, 5, 1, 13, 0) },
       /rescheduled from 9:00 AM to 1:00 PM on Jun 1, 2026/,
     ],
-  ] as const)("renders a %s entry for %o", (type, data, text) => {
+  ] as const)("renders a %s change for %o", (field, { from, to }, text) => {
     renderDetail({
-      activities: [
+      history: [
+        historyWrite("o1", [
+          {
+            field,
+            oldValue: from?.toISOString() ?? null,
+            newValue: to.toISOString(),
+          },
+        ]),
+      ],
+    });
+
+    const entry = screen.getByLabelText(`Activity: ${field}`);
+    expect(within(entry).getByText(text)).toBeInTheDocument();
+  });
+
+  it("shows an approved reschedule once, and not the PATCH it wrote", () => {
+    const bob = { id: "u2", name: "Bob", image: null };
+    const proposedAt = new Date(2026, 5, 2, 13, 0);
+    renderDetail({
+      history: [
+        historyWrite(
+          "o1",
+          [
+            {
+              field: "scheduledAt",
+              oldValue: new Date(2026, 5, 1, 9, 0).toISOString(),
+              newValue: proposedAt.toISOString(),
+            },
+          ],
+          { actor: bob },
+        ),
+      ],
+      rescheduleRequests: [
         {
-          id: "e1",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type,
-          data,
-          createdAt: new Date("2026-05-15T12:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
+          id: "r1",
+          status: "APPROVED",
+          fromScheduledAt: new Date(2026, 5, 1, 9, 0),
+          proposedAt,
+          reason: null,
+          createdAt: new Date("2026-05-15T11:00:00Z"),
+          requestedBy: { id: "u1", name: "Alice", image: null },
+          decidedBy: bob,
+          // Written in the same transaction as the PATCH.
+          decidedAt: new Date("2026-05-15T12:00:00.400Z"),
+          decisionReason: null,
         },
       ],
     });
 
-    const entry = screen.getByLabelText(`Activity: ${type}`);
-    expect(within(entry).getByText(text)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Activity: reschedule requested"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText("Activity: reschedule approved")).getByText(
+        /asked for by Alice/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Activity: scheduledAt"),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -1869,50 +1890,41 @@ describe("TicketDetailContent — related tickets", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders TICKET_LINKED and TICKET_UNLINKED activities with the other ticket's summary", () => {
+  it("renders a link and an unlink with the other ticket's summary and the reason", () => {
+    const pacs = { id: "rt-1", label: "Patch PACS Server" };
     renderDetail({
-      activities: [
-        {
-          id: "a1",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type: "TICKET_LINKED",
-          data: {
-            relatedTicketId: "rt-1",
-            relatedTicketSummary: "Patch PACS Server",
-            reason: "Same EternalBlue exposure",
-          },
-          createdAt: new Date("2026-05-15T12:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
-        },
-        {
-          id: "a2",
-          ticketId: "ticket-1",
-          userId: "u1",
-          type: "TICKET_UNLINKED",
-          data: {
-            relatedTicketId: "rt-1",
-            relatedTicketSummary: "Patch PACS Server",
-            reason: null,
-          },
-          createdAt: new Date("2026-05-15T13:00:00Z"),
-          user: { id: "u1", name: "Alice", image: null },
-        },
+      history: [
+        historyWrite("o1", [{ field: "links", newValue: pacs }], {
+          reason: "Same EternalBlue exposure",
+        }),
+        historyWrite(
+          "o2",
+          [
+            {
+              field: "links",
+              oldValue: pacs,
+              changedAt: new Date("2026-05-15T13:00:00Z"),
+            },
+          ],
+          { reason: "Same EternalBlue exposure" },
+        ),
       ],
     });
 
-    const linked = screen.getByLabelText("Activity: TICKET_LINKED");
+    // Newest first: the unlink, then the link.
+    const [unlinked, linked] = screen.getAllByLabelText("Activity: links");
     expect(
-      within(linked).getByText(/linked related ticket/i),
+      within(linked).getByText(/^linked related ticket/i),
     ).toBeInTheDocument();
     expect(within(linked).getByText("Patch PACS Server")).toBeInTheDocument();
     expect(
       within(linked).getByText(/same eternalblue exposure/i),
     ).toBeInTheDocument();
-
-    const unlinked = screen.getByLabelText("Activity: TICKET_UNLINKED");
     expect(
       within(unlinked).getByText(/unlinked related ticket/i),
+    ).toBeInTheDocument();
+    expect(
+      within(unlinked).getByText(/same eternalblue exposure/i),
     ).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { CollapsibleSectionCard } from "@/components/collapsible-section-card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import type { ProvenanceSource } from "@/generated/prisma";
 import { AUTOMATION_USER_ID } from "@/lib/automation-user-id";
 import { formatScheduled } from "@/lib/date-utils";
 import { initialsOf } from "@/lib/string-utils";
@@ -30,7 +31,8 @@ export const VIPER_ACTOR: TimelineActor = {
   isAgent: true,
 };
 
-// TODO VW-605 (PR 12): use the observation's `source = AUTOMATION`.
+// For comments, which aren't provenance and have no observation. A write to a
+// tracked entity says it was VIPER's with its source: see actorFromObservation.
 const isAutomationActor = (user: { id: string }) =>
   user.id === AUTOMATION_USER_ID;
 
@@ -43,6 +45,33 @@ export const actorFromUser = (user: {
   image: user.image,
   isAgent: isAutomationActor(user),
 });
+
+const DELETED_USER = "Deleted user";
+
+/**
+ * Who made a write, from its observation. An integration shows its name at the
+ * time, and VIPER's own writes (a rule, an LLM, an email it read) show VIPER.
+ */
+export const actorFromObservation = (observation: {
+  source: ProvenanceSource;
+  integrationName: string | null;
+  actor: { name: string; image: string | null } | null;
+}): TimelineActor => {
+  switch (observation.source) {
+    case "INTEGRATION":
+      return { name: observation.integrationName, isAgent: false };
+    case "AUTOMATION":
+    case "EMAIL":
+      return VIPER_ACTOR;
+    case "MANUAL":
+    case "API_CLIENT": {
+      const { actor } = observation;
+      return actor
+        ? { name: actor.name, image: actor.image, isAgent: false }
+        : { name: DELETED_USER, isAgent: false };
+    }
+  }
+};
 
 const AgentBadge = () => (
   <Badge

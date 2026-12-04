@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attachSources } from "../read";
+import { attachSources, readHistory } from "../read";
 
 vi.mock("server-only", () => ({}));
 const { db } = vi.hoisted(() => ({
@@ -114,5 +114,76 @@ describe("attachSources", () => {
   it("runs no query for no items", async () => {
     expect(await attachSources("ASSET", [])).toEqual([]);
     expect(db.observation.groupBy).not.toHaveBeenCalled();
+  });
+});
+
+describe("readHistory", () => {
+  it("groups each observation's changes, in seq order", async () => {
+    const at = new Date("2026-12-01T10:00:00Z");
+    const ada = { id: "u1", name: "Ada", image: null };
+    const create = {
+      id: "o1",
+      kind: "CREATE",
+      source: "MANUAL",
+      integrationName: null,
+      observedAt: at,
+      actor: ada,
+    };
+    const patch = { ...create, id: "o2", kind: "PATCH" };
+    const row = (
+      observation: typeof create,
+      field: string,
+      newValue: unknown,
+      oldValue: unknown = null,
+    ) => ({
+      field,
+      oldValue,
+      newValue,
+      reason: null,
+      changedAt: at,
+      observation,
+    });
+    const pump = { id: "a1", label: "pump-1" };
+    const findMany = vi
+      .fn()
+      .mockResolvedValue([
+        row(create, "summary", "Patch pumps"),
+        row(create, "assigneeId", { id: "u1", label: "Ada" }),
+        row(patch, "assets", null, pump),
+      ]);
+
+    const history = await readHistory(
+      { fieldChange: { findMany } } as never,
+      "WORK_ORDER",
+      "t1",
+    );
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { entityType: "WORK_ORDER", entityId: "t1" },
+        orderBy: { seq: "asc" },
+      }),
+    );
+    const change = (
+      field: string,
+      newValue: unknown,
+      oldValue: unknown = null,
+    ) => ({
+      field,
+      oldValue,
+      newValue,
+      changedAt: at,
+    });
+    expect(history).toEqual([
+      {
+        ...create,
+        reason: null,
+        changes: [
+          change("summary", "Patch pumps"),
+          change("assigneeId", { id: "u1", label: "Ada" }),
+        ],
+      },
+      { ...patch, reason: null, changes: [change("assets", null, pump)] },
+    ]);
   });
 });

@@ -13,14 +13,16 @@ import {
   AssetStatus,
   IssueStatus,
   NotificationType,
+  ObservationKind,
   PlatformEnum,
   Priority,
   type Prisma,
+  ProvenanceSource,
+  RescheduleStatus,
   Severity,
   SourceChannel,
   SourceLinkType,
   SubmissionState,
-  TicketActivityType,
   TicketCategory,
   TicketStatus,
 } from "@/generated/prisma";
@@ -171,6 +173,24 @@ const relatedTicketRefSelect = {
 
 const relatedLinkSelect = { id: true, reason: true, createdAt: true } as const;
 
+/** The reason of the PATCH that sets a parent Done when its last child is. */
+export const ALL_CHILD_TICKETS_DONE = "all-child-tickets-done";
+
+const timelineUserSelect = { id: true, name: true, image: true } as const;
+
+export const rescheduleRequestSelect = {
+  id: true,
+  status: true,
+  fromScheduledAt: true,
+  proposedAt: true,
+  reason: true,
+  createdAt: true,
+  requestedBy: { select: timelineUserSelect },
+  decidedBy: { select: timelineUserSelect },
+  decidedAt: true,
+  decisionReason: true,
+} satisfies Prisma.RescheduleRequestSelect;
+
 export const ticketDetailInclude = {
   departments: {
     select: { id: true, name: true, color: true },
@@ -264,17 +284,10 @@ export const ticketDetailInclude = {
     },
     orderBy: { createdAt: "asc" as const },
   },
-  activities: {
-    include: {
-      user: {
-        select: {
-          id: true,
-          name: true,
-          image: true,
-        },
-      },
-    },
-    orderBy: { createdAt: "asc" as const },
+  // The timeline shows each request and its decision.
+  rescheduleRequests: {
+    select: rescheduleRequestSelect,
+    orderBy: { createdAt: "desc" as const },
   },
   sourceLinks: {
     select: {
@@ -346,6 +359,7 @@ export type TicketDetail = Omit<
   relatedTickets: RelatedTicketLink[];
   mitigationPlan: { title: string } | null;
   lockedFields: LockedField[];
+  history: z.infer<typeof ticketHistoryItemSchema>[];
 };
 
 // Include shape for the public list endpoint — base ticket fields plus the linked
@@ -715,23 +729,54 @@ const ticketIssueSchema = z.object({
   vulnerabilityId: z.string(),
 });
 
-const ticketActivityUserSchema = z.object({
+const timelineUserSchema = z.object({
   id: z.string(),
   name: z.string(),
   image: z.string().nullable(),
 });
 
-export const ticketActivitySchema = z.object({
+// One write to the ticket, from `readHistory`.
+const ticketHistoryItemSchema = z.object({
   id: z.string(),
-  ticketId: z.string(),
-  userId: z.string(),
-  type: z.enum(TicketActivityType),
-  // Shape varies by `type`; documented in the API description rather than
-  // enumerated in the schema (too noisy for OpenAPI).
-  // biome-ignore lint/suspicious/noExplicitAny: Json blob with type-specific shape
-  data: z.any() as z.ZodType<any>,
+  kind: z.enum(ObservationKind),
+  source: z.enum(ProvenanceSource),
+  integrationName: z
+    .string()
+    .nullable()
+    .describe(
+      "The integration's name at the time, when source is INTEGRATION.",
+    ),
+  actor: timelineUserSchema
+    .nullable()
+    .describe(
+      "Null once the user is deleted, and for most integration writes.",
+    ),
+  reason: z.string().nullable(),
+  observedAt: z.date(),
+  changes: z.array(
+    z.object({
+      field: z.string(),
+      // A foreign key or a set member is `{ id, label }`, and a time an ISO
+      // string. A set member in `newValue` only was attached, and in
+      // `oldValue` only was detached.
+      oldValue: z.unknown(),
+      newValue: z.unknown(),
+      changedAt: z.date(),
+    }),
+  ),
+});
+
+const rescheduleRequestSchema = z.object({
+  id: z.string(),
+  status: z.enum(RescheduleStatus),
+  fromScheduledAt: z.date().nullable(),
+  proposedAt: z.date(),
+  reason: z.string().nullable(),
   createdAt: z.date(),
-  user: ticketActivityUserSchema,
+  requestedBy: timelineUserSchema,
+  decidedBy: timelineUserSchema.nullable(),
+  decidedAt: z.date().nullable(),
+  decisionReason: z.string().nullable(),
 });
 
 export const workOrderDetailResponseSchema = z.object({
@@ -776,7 +821,10 @@ export const workOrderDetailResponseSchema = z.object({
   remediations: z.array(detailLinkedRemediationSchema),
   issues: z.array(ticketIssueSchema),
   comments: z.array(ticketCommentResponseSchema),
-  activities: z.array(ticketActivitySchema),
+  history: z
+    .array(ticketHistoryItemSchema)
+    .describe("Every write that changed the ticket, oldest first."),
+  rescheduleRequests: z.array(rescheduleRequestSchema),
   sourceLinks: z.array(ticketSourceSchema),
   externalMapping: ticketExternalMappingSchema.nullable(),
   // Fields a platform owns. The edit form disables them, and an update that

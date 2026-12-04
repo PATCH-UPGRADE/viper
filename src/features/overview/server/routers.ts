@@ -6,7 +6,8 @@ import {
 } from "@/features/inbox/server/source-links";
 import {
   NotificationType,
-  TicketActivityType,
+  ObservationKind,
+  ProvenanceEntityType,
   type TicketStatus,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
@@ -96,35 +97,49 @@ const changeGroup = <T>(items: T[], count = items.length): ChangeGroup<T> => ({
   truncated: items.length > CHANGE_ROW_LIMIT,
 });
 
-type StatusChangeRow = {
-  data: unknown;
-  createdAt: Date;
-  ticket: { id: string; summary: string };
-};
-
 /**
- * One row per ticket, carrying its most recent status change. Expects the rows
- * newest-first: a ticket touched three times in the window still counts once.
+ * The work orders whose status changed since `since`, one row per ticket with
+ * its latest change, newest first. A ticket changed three times in the window
+ * still counts once. Creating a ticket isn't a status change.
  */
-const activitiesToWorkOrders = (statusChanges: StatusChangeRow[]) => {
-  const latestByTicket = new Map<string, StatusChangeRow>();
-  for (const change of statusChanges) {
-    if (!latestByTicket.has(change.ticket.id)) {
-      latestByTicket.set(change.ticket.id, change);
+async function recentStatusChanges(since: Date) {
+  const changes = await prisma.fieldChange.findMany({
+    where: {
+      entityType: ProvenanceEntityType.WORK_ORDER,
+      field: "status",
+      changedAt: { gte: since },
+      observation: { kind: { not: ObservationKind.CREATE } },
+    },
+    select: { entityId: true, oldValue: true, newValue: true, changedAt: true },
+    orderBy: { seq: "desc" },
+  });
+  const latestByTicket = new Map<string, (typeof changes)[number]>();
+  for (const change of changes) {
+    if (!latestByTicket.has(change.entityId)) {
+      latestByTicket.set(change.entityId, change);
     }
   }
 
-  return [...latestByTicket.values()].map((change) => {
-    const data = change.data as { from?: string; to?: string };
+  // FieldChange has no relation to the ticket. A deleted ticket keeps its
+  // history, so a change whose ticket isn't found here is left out.
+  const tickets = await prisma.workOrderTicket.findMany({
+    where: { id: { in: [...latestByTicket.keys()] }, isDraft: false },
+    select: { id: true, summary: true },
+  });
+  const summaryById = new Map(tickets.map(({ id, summary }) => [id, summary]));
+
+  return [...latestByTicket.values()].flatMap((change) => {
+    const summary = summaryById.get(change.entityId);
+    if (summary === undefined) return [];
     return {
-      id: change.ticket.id,
-      summary: change.ticket.summary,
-      changedAt: change.createdAt,
-      from: (data.from ?? null) as TicketStatus | null,
-      to: (data.to ?? null) as TicketStatus | null,
+      id: change.entityId,
+      summary,
+      changedAt: change.changedAt,
+      from: change.oldValue as TicketStatus | null,
+      to: change.newValue as TicketStatus | null,
     };
   });
-};
+}
 
 type NewAssetRow = Parameters<typeof deviceLabel>[0] & {
   manufacturerId: string | null;
@@ -243,21 +258,7 @@ export const overviewRouter = createTRPCRouter({
           ],
         }),
 
-        // One row per status change. Collapsed to the latest change per ticket
-        // below, so a ticket touched twice still counts once.
-        prisma.ticketActivity.findMany({
-          where: {
-            type: TicketActivityType.STATUS_CHANGED,
-            createdAt: { gte: since },
-            ticket: { isDraft: false },
-          },
-          select: {
-            data: true,
-            createdAt: true,
-            ticket: { select: { id: true, summary: true } },
-          },
-          orderBy: { createdAt: "desc" },
-        }),
+        recentStatusChanges(since),
 
         prisma.asset.findMany({
           where: { createdAt: { gte: since } },
@@ -294,7 +295,7 @@ export const overviewRouter = createTRPCRouter({
 
     const advisories = byType(NotificationType.Advisory);
     const recalls = byType(NotificationType.Recall);
-    const workOrders = changeGroup(activitiesToWorkOrders(statusChanges));
+    const workOrders = changeGroup(statusChanges);
 
     return {
       advisories,

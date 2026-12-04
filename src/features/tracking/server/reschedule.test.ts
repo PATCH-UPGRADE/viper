@@ -18,7 +18,6 @@ const { mockPrisma } = vi.hoisted(() => {
       findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
-    ticketActivity: { create: vi.fn() },
     // biome-ignore lint/suspicious/noExplicitAny: callback shape varies
     $transaction: vi.fn(async (cb: (tx: any) => Promise<unknown>) =>
       cb(prisma),
@@ -63,7 +62,8 @@ const ask = (input = {}) =>
   caller.requestReschedule({ ticketId: "t1", proposedAt, ...input });
 const decide = (decision: "approve" | "decline" | "cancel", reason?: string) =>
   caller.decideReschedule({ requestId: "r1", decision, reason });
-const activity = () => mockPrisma.ticketActivity.create.mock.calls[0][0].data;
+const decision = () =>
+  mockPrisma.rescheduleRequest.updateMany.mock.calls[0][0].data;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -85,7 +85,7 @@ beforeEach(() => {
 });
 
 describe("requestReschedule", () => {
-  it("creates the request and its activity", async () => {
+  it("creates the request", async () => {
     await ask();
 
     expect(mockPrisma.rescheduleRequest.create.mock.calls[0][0].data).toEqual({
@@ -95,7 +95,6 @@ describe("requestReschedule", () => {
       proposedAt,
       reason: null,
     });
-    expect(activity()).toMatchObject({ type: "RESCHEDULE_REQUESTED" });
   });
 
   it.each([
@@ -139,7 +138,10 @@ describe("decideReschedule", () => {
         where: { parentId: "t1", ticket: { isNot: null }, scheduledAt: from },
       }),
     );
-    expect(activity()).toMatchObject({ type: "RESCHEDULE_APPROVED" });
+    expect(decision()).toMatchObject({
+      status: "APPROVED",
+      decisionReason: null,
+    });
   });
 
   it("leaves a device that was moved after the read", async () => {
@@ -156,19 +158,19 @@ describe("decideReschedule", () => {
   });
 
   it.each([
-    ["decline", "RESCHEDULE_DECLINED", "someone"],
-    ["cancel", "RESCHEDULE_CANCELLED", "me"],
+    ["decline", "DECLINED", "someone"],
+    ["cancel", "CANCELLED", "me"],
   ] as const)(
     "%s leaves the time alone and keeps the reason",
-    async (decision, type, requestedById) => {
+    async (choice, status, requestedById) => {
       mockPrisma.rescheduleRequest.findUnique.mockResolvedValue({
         ...request,
         requestedById,
       });
-      await decide(decision, "Because");
+      await decide(choice, "Because");
 
       expect(mockApplyObservation).not.toHaveBeenCalled();
-      expect(activity()).toMatchObject({ type, data: { reason: "Because" } });
+      expect(decision()).toMatchObject({ status, decisionReason: "Because" });
     },
   );
 

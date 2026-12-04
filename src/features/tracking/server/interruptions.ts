@@ -7,6 +7,7 @@ import {
   TicketStatus,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { readHistory } from "@/lib/provenance/read";
 import { plural } from "@/lib/utils";
 import { type Availability, ticketDetailInclude } from "../types";
 
@@ -357,17 +358,11 @@ export const getInterruptionDetail = async (userId: string, id: string) => {
             },
           },
           comments: ticketDetailInclude.comments,
-          activities: ticketDetailInclude.activities,
-          rescheduleRequests: {
-            orderBy: { createdAt: "desc" },
-            select: {
-              id: true,
-              status: true,
-              proposedAt: true,
-              reason: true,
-              requestedBy: { select: { id: true, name: true } },
-            },
-          },
+          rescheduleRequests: ticketDetailInclude.rescheduleRequests,
+          // What the timeline's "created" entry names, read live.
+          notification: { select: { title: true } },
+          vulnerabilities: { select: { displayId: true }, take: 1 },
+          externalMapping: { select: { externalId: true } },
         },
       })
     : null;
@@ -376,7 +371,7 @@ export const getInterruptionDetail = async (userId: string, id: string) => {
   }
   const workOrder = ticket.ticket?.parentTicket ?? ticket;
   // Devices on the work order that this department does not manage.
-  const [elsewhere, related] = await Promise.all([
+  const [elsewhere, related, history] = await Promise.all([
     prisma.assetTicket.findMany({
       where: {
         parentTicketId: workOrder.id,
@@ -398,10 +393,17 @@ export const getInterruptionDetail = async (userId: string, id: string) => {
       },
       select: { proposedAt: true, requestedBy: { select: { name: true } } },
     }),
+    readHistory(prisma, "WORK_ORDER", ticket.id),
   ]);
   return {
     comments: ticket.comments,
-    activities: ticket.activities,
+    history,
+    rescheduleRequests: ticket.rescheduleRequests,
+    creation: {
+      advisoryTitle: ticket.notification?.title ?? null,
+      displayId: ticket.vulnerabilities[0]?.displayId ?? null,
+      externalId: ticket.externalMapping?.externalId ?? null,
+    },
     seenBy: workOrder.seenBy.map(({ seenAt, user }) => ({
       readAt: seenAt,
       user,

@@ -29,9 +29,6 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
     assetTicket: {
       findUnique: vi.fn(),
     },
-    ticketActivity: {
-      create: vi.fn(),
-    },
     // The router uses prisma.$transaction(async (tx) => {...}) — invoke the
     // callback with the same mocked client so call assertions still work.
     $transaction: vi.fn(

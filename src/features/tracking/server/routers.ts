@@ -31,6 +31,8 @@ import {
   paginationInputSchema,
 } from "@/lib/pagination";
 import { requestOrigin } from "@/lib/provenance/origin";
+import { readHistory } from "@/lib/provenance/read";
+import type { ProvenanceClient } from "@/lib/provenance/types";
 import {
   applyObservation,
   createWithObservation,
@@ -71,14 +73,6 @@ import {
   workOrderLlmFilterSchema,
   workOrderLlmSelect,
 } from "../types";
-import {
-  recordAssetActivity,
-  recordChildActivity,
-  recordCreationActivity,
-  recordLinkActivity,
-  recordUpdateActivities,
-  snapshotBeforeUpdate,
-} from "./activities";
 import {
   CREATE_TRANSACTION_TIMEOUT_MS,
   cascadeDoneStatus,
@@ -247,15 +241,20 @@ const withRelatedTickets = <
   };
 };
 
-const toTicketDetail = <
+// FieldChange has no relation to the ticket, so its history is a second query.
+// Inside a transaction, pass it, so the history has what it just wrote.
+const toTicketDetail = async <
   T extends {
+    id: string;
     externalMapping: Parameters<typeof lockedFieldsFor>[0];
   } & Parameters<typeof withRelatedTickets>[0],
 >(
+  client: ProvenanceClient,
   row: T,
 ) => ({
   ...withRelatedTickets(row),
   lockedFields: lockedFieldsFor(row.externalMapping),
+  history: await readHistory(client, "WORK_ORDER", row.id),
 });
 
 type ScheduleWindow = {
@@ -679,7 +678,7 @@ export const trackingRouter = createTRPCRouter({
         where: { id: input.id },
         include: ticketDetailInclude,
       });
-      return toTicketDetail(requireExistence(ticket, "Ticket"));
+      return toTicketDetail(prisma, requireExistence(ticket, "Ticket"));
     }),
 
   list: protectedProcedure
@@ -799,14 +798,11 @@ export const trackingRouter = createTRPCRouter({
                   },
                   select: { id: true, ...parentFieldsSelect },
                 });
-                // TODO VW-605 (PR 12): the CREATE replaces this.
-                await recordCreationActivity(tx, created.id);
                 await createAssetTickets(tx, {
                   parentTicketId: created.id,
                   parent: created,
                   assets,
                   origin,
-                  actorId: ctx.auth.user.id,
                 });
                 return created;
               },
@@ -816,7 +812,7 @@ export const trackingRouter = createTRPCRouter({
               where: { id: parent.id },
               include: ticketDetailInclude,
             });
-            return toTicketDetail(created);
+            return toTicketDetail(tx, created);
           },
           { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
         )
@@ -870,7 +866,10 @@ export const trackingRouter = createTRPCRouter({
         } else {
           await lockEntity(tx, "WORK_ORDER", id);
         }
-        const before = await snapshotBeforeUpdate(tx, id);
+        const before = await tx.workOrderTicket.findUnique({
+          where: { id },
+          select: { scheduledAt: true, scheduledEndTime: true },
+        });
         if (!before) {
           throw new TRPCError({
             code: "NOT_FOUND",
@@ -905,17 +904,16 @@ export const trackingRouter = createTRPCRouter({
         });
         if (pushed) await recordPushedEdit(tx, id, pushed);
 
-        await recordUpdateActivities(tx, id, ctx.auth.user.id, before, input);
         if (rest.status === TicketStatus.DONE) {
           await cascadeDoneStatus(tx, id, ctx.auth.user.id);
         }
 
-        // Re-fetch so the response includes the freshly-written activity rows.
+        // Re-fetch so the response includes the edit and its history.
         const updated = await tx.workOrderTicket.findUniqueOrThrow({
           where: { id },
           include: ticketDetailInclude,
         });
-        return toTicketDetail(updated);
+        return toTicketDetail(tx, updated);
       });
     }),
 
@@ -953,17 +951,9 @@ export const trackingRouter = createTRPCRouter({
           to: input.parentId,
           origin: requestOrigin(ctx.auth),
         });
-        const updated = await tx.workOrderTicket.findUniqueOrThrow({
+        return tx.workOrderTicket.findUniqueOrThrow({
           where: { id: input.childId },
         });
-        await recordChildActivity(
-          tx,
-          input.parentId,
-          ctx.auth.user.id,
-          input.childId,
-          "attached",
-        );
-        return updated;
       });
     }),
 
@@ -971,8 +961,7 @@ export const trackingRouter = createTRPCRouter({
     .input(z.object({ ticketId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       return prisma.$transaction(async (tx) => {
-        // Snapshot the parent id BEFORE we null it out, since the activity
-        // belongs on the parent's timeline.
+        // Read the parent before it is cleared: its PATCH records the detach.
         const child = requireExistence(
           await tx.workOrderTicket.findUnique({
             where: { id: input.ticketId },
@@ -993,19 +982,9 @@ export const trackingRouter = createTRPCRouter({
           to: null,
           origin: requestOrigin(ctx.auth),
         });
-        const updated = await tx.workOrderTicket.findUniqueOrThrow({
+        return tx.workOrderTicket.findUniqueOrThrow({
           where: { id: input.ticketId },
         });
-        if (child.parentId) {
-          await recordChildActivity(
-            tx,
-            child.parentId,
-            ctx.auth.user.id,
-            input.ticketId,
-            "detached",
-          );
-        }
-        return updated;
       });
     }),
 
@@ -1059,7 +1038,7 @@ export const trackingRouter = createTRPCRouter({
         .$transaction(async (tx) => {
           const tickets = await tx.workOrderTicket.findMany({
             where: { id: { in: [input.ticketId, input.relatedTicketId] } },
-            select: { id: true, summary: true, isDraft: true },
+            select: { id: true, isDraft: true },
           });
           const self = tickets.find((t) => t.id === input.ticketId);
           const other = tickets.find((t) => t.id === input.relatedTicketId);
@@ -1076,20 +1055,11 @@ export const trackingRouter = createTRPCRouter({
               message: "Cannot link a draft work order",
             });
           }
-          const reason = input.reason || null;
           const linkId = await linkTickets(tx, {
             ticketIds: [self.id, other.id],
-            reason,
+            reason: input.reason || null,
             origin: requestOrigin(ctx.auth),
           });
-          await recordLinkActivity(
-            tx,
-            ctx.auth.user.id,
-            "linked",
-            self,
-            other,
-            reason,
-          );
           return { linkId, ticketIds: [self.id, other.id] };
         })
         .catch((error) => {
@@ -1110,35 +1080,18 @@ export const trackingRouter = createTRPCRouter({
         const link = requireExistence(
           await tx.workOrderTicketLink.findUnique({
             where: { id: input.linkId },
-            select: {
-              reason: true,
-              ticketA: { select: { id: true, summary: true } },
-              ticketB: { select: { id: true, summary: true } },
-            },
+            select: { reason: true, ticketAId: true, ticketBId: true },
           }),
           "Link",
         );
         // Unlinking deletes the reason, so each ticket's PATCH keeps it.
         await unlinkTickets(tx, {
-          link: {
-            id: input.linkId,
-            ticketAId: link.ticketA.id,
-            ticketBId: link.ticketB.id,
-            reason: link.reason,
-          },
+          link: { id: input.linkId, ...link },
           origin: requestOrigin(ctx.auth),
         });
-        await recordLinkActivity(
-          tx,
-          ctx.auth.user.id,
-          "unlinked",
-          link.ticketA,
-          link.ticketB,
-          link.reason,
-        );
         return {
           linkId: input.linkId,
-          ticketIds: [link.ticketA.id, link.ticketB.id],
+          ticketIds: [link.ticketAId, link.ticketBId],
         };
       });
     }),
@@ -1210,16 +1163,15 @@ export const trackingRouter = createTRPCRouter({
                 parentTicketId: input.ticketId,
                 assetId: input.assetId,
                 origin,
-                actorId: ctx.auth.user.id,
               }),
           );
-          // Re-fetch so activities and the just-attached asset are in the
+          // Re-fetch so the just-attached asset and its history are in the
           // response.
           const refetched = await tx.workOrderTicket.findUniqueOrThrow({
             where: { id: input.ticketId },
             include: ticketDetailInclude,
           });
-          return toTicketDetail(refetched);
+          return toTicketDetail(tx, refetched);
         })
         .catch((error) => {
           if (isUniqueViolation(error)) {
@@ -1254,10 +1206,7 @@ export const trackingRouter = createTRPCRouter({
               assetId: input.assetId,
             },
           },
-          select: {
-            ticketId: true,
-            asset: { select: assetNameSelect },
-          },
+          select: { ticketId: true },
         });
         if (!assetTicket) {
           throw new TRPCError({
@@ -1265,14 +1214,6 @@ export const trackingRouter = createTRPCRouter({
             message: "Asset is not linked to this ticket",
           });
         }
-        await recordAssetActivity(
-          tx,
-          input.ticketId,
-          ctx.auth.user.id,
-          input.assetId,
-          "detached",
-          assetTicket.asset,
-        );
         await deleteAssetTicket(tx, {
           parentTicketId: input.ticketId,
           ticketId: assetTicket.ticketId,
@@ -1282,7 +1223,7 @@ export const trackingRouter = createTRPCRouter({
           where: { id: input.ticketId },
           include: ticketDetailInclude,
         });
-        return toTicketDetail(refetched);
+        return toTicketDetail(tx, refetched);
       });
     }),
 
@@ -1475,26 +1416,13 @@ export const trackingRouter = createTRPCRouter({
         if (pending > 0) {
           throw badRequest("A request is already waiting for a decision");
         }
-        const request = await tx.rescheduleRequest.create({
+        await tx.rescheduleRequest.create({
           data: {
             ticketId,
             requestedById: userId,
             fromScheduledAt: ticket.scheduledAt,
             proposedAt,
             reason: reason || null,
-          },
-        });
-        await tx.ticketActivity.create({
-          data: {
-            ticketId,
-            userId,
-            type: "RESCHEDULE_REQUESTED",
-            data: {
-              requestId: request.id,
-              from: ticket.scheduledAt,
-              to: proposedAt,
-              reason: request.reason,
-            },
           },
         });
       });
@@ -1512,7 +1440,6 @@ export const trackingRouter = createTRPCRouter({
       const userId = ctx.auth.user.id;
       const request = await prisma.rescheduleRequest.findUnique({
         where: { id: input.requestId },
-        include: { requestedBy: { select: { id: true, name: true } } },
       });
       if (!request) {
         throw new TRPCError({
@@ -1532,7 +1459,6 @@ export const trackingRouter = createTRPCRouter({
         });
       }
       const approve = input.decision === "approve";
-      const reason = approve ? null : input.reason || null;
       const status = RESCHEDULE_STATUS[input.decision];
       return prisma.$transaction(async (tx) => {
         const { count } = await tx.rescheduleRequest.updateMany({
@@ -1541,6 +1467,7 @@ export const trackingRouter = createTRPCRouter({
             status,
             decidedById: userId,
             decidedAt: new Date(),
+            decisionReason: approve ? null : input.reason || null,
           },
         });
         if (count !== 1) {
@@ -1554,20 +1481,6 @@ export const trackingRouter = createTRPCRouter({
             actorUserId: userId,
           });
         }
-        await tx.ticketActivity.create({
-          data: {
-            ticketId: request.ticketId,
-            userId,
-            type: `RESCHEDULE_${status}`,
-            data: {
-              requestId: request.id,
-              from: request.fromScheduledAt,
-              to: request.proposedAt,
-              requestedBy: request.requestedBy,
-              reason,
-            },
-          },
-        });
       });
     }),
 
@@ -1680,12 +1593,6 @@ export const trackingRouter = createTRPCRouter({
           },
           { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
         );
-        // TODO VW-605 (PR 12): the CREATE that promoteDraft wrote replaces this.
-        try {
-          await recordCreationActivity(prisma, ticket.id);
-        } catch (error) {
-          console.error("recordCreationActivity (approve) failed", error);
-        }
       }
 
       if (!ticket.targetIntegrationId) {

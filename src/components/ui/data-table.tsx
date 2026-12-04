@@ -265,9 +265,15 @@ export function DataTable<
   const [isPending, startTransition] = React.useTransition();
   // The URL holds the sort. The transition keeps the old URL value until the
   // new rows arrive, so the optimistic value shows the arrow at the click.
-  const [sorting, setOptimisticSorting] = React.useOptimistic(
-    fromSortParam(params.sort),
+  const urlSorting = React.useMemo(
+    () => fromSortParam(params.sort),
+    [params.sort],
   );
+  const defaultSorting = React.useMemo(
+    () => fromSortParam(defaultSort),
+    [defaultSort],
+  );
+  const [sorting, setOptimisticSorting] = React.useOptimistic(urlSorting);
   const [expandedRows, setExpandedRows] = React.useState<Set<string>>(
     new Set(),
   );
@@ -315,7 +321,7 @@ export function DataTable<
     onSortingChange: handleSortingChange,
     onColumnVisibilityChange: setColumnVisibility,
     state: {
-      sorting: sorting.length > 0 ? sorting : fromSortParam(defaultSort),
+      sorting: sorting.length > 0 ? sorting : defaultSorting,
       columnVisibility,
       pagination,
       ...(isInlineNested ? { expanded: expandedTanstack } : {}),

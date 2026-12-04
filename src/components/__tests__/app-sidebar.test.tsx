@@ -28,6 +28,7 @@ describe("AppSidebar — feature flags", () => {
 
     expect(screen.getByText("Ask VIPER")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Reports" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Workflows" })).toBeInTheDocument();
   });
 
   it("hides Ask VIPER with chat off", () => {
@@ -51,5 +52,15 @@ describe("AppSidebar — feature flags", () => {
       screen.getByRole("link", { name: "Asset Dashboard" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("hides only the Workflows link with workflows off", () => {
+    renderSidebar({ workflows: false });
+
+    expect(
+      screen.queryByRole("link", { name: "Workflows" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Reports" })).toBeInTheDocument();
+    expect(screen.getByText("Ask VIPER")).toBeInTheDocument();
   });
 });

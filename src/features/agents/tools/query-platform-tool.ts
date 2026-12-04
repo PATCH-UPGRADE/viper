@@ -118,7 +118,7 @@ Available read-only procedures for query_platform_data:
   An entry with a "contract" is serviced under that agreement: cite its title when you
   say who owns the work, and do not schedule past its "effectiveTo" date without
   saying that the contract ends first. A null contract still means a real manager.
-  ${features.workflows ? ASSETS_BY_WORKFLOW_LINE : ""}- assets.getManyByVersion — assets that run one product version. input: { id, search?, page?, pageSize? } (version id)
+${features.workflows ? ASSETS_BY_WORKFLOW_LINE : ""}- assets.getManyByVersion — assets that run one product version. input: { id, search?, page?, pageSize? } (version id)
 - assets.getUtilization — one asset's utilization schedule, as a readable summary. input: { id }
 
 - vulnerabilities.getMany — list/search vulnerabilities (CVEs). input: { search?, page?, pageSize?, sort?, lastUpdatedStartTime?, lastUpdatedEndTime? }
@@ -511,7 +511,7 @@ export function makeQueryPlatformDataTool(
     },
     {
       name: "query_platform_data",
-      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities or workflows).
+      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities${features.workflows ? " or workflows":""}).
 ${platformCatalog(features)}`,
       schema: z.object({
         procedure: z

@@ -11,15 +11,18 @@ import {
   addNavigationLinks,
   capPageSize,
   makeQueryPlatformDataTool,
-  PLATFORM_CATALOG,
   PLATFORM_QUERY_PROCEDURES,
+  platformCatalog,
+  platformQueryProcedures,
 } from "./query-platform-tool";
+
+const PLATFORM_CATALOG = platformCatalog({ workflows: true });
 
 /** Every catalog bullet starts `- <router>.<procedure> — …`. */
 const CATALOG_LINE = /^- ([a-zA-Z]+\.[a-zA-Z]+) —/gm;
 
-function documentedProcedures(): string[] {
-  return [...PLATFORM_CATALOG.matchAll(CATALOG_LINE)].map((m) => m[1]);
+function documentedProcedures(catalog = PLATFORM_CATALOG): string[] {
+  return [...catalog.matchAll(CATALOG_LINE)].map((m) => m[1]);
 }
 
 /**
@@ -636,5 +639,60 @@ describe("PLATFORM_CATALOG teaches ranking", () => {
     expect(PLATFORM_CATALOG).toMatch(
       /If you have only a date, use whole UTC days/,
     );
+  });
+});
+
+describe("workflows flag", () => {
+  const ON = { workflows: true };
+  const OFF = { workflows: false };
+  const WORKFLOW_PROCEDURES = [
+    "assets.getManyByWorkflow",
+    "workflows.getManyByAsset",
+    "workflows.getManyForLlm",
+  ];
+
+  afterEach(() => {
+    vi.doUnmock("@/trpc/agent-caller");
+    vi.resetModules();
+  });
+
+  it("with workflows on, the agent may call every procedure", () => {
+    expect(platformQueryProcedures(ON)).toEqual([...PLATFORM_QUERY_PROCEDURES]);
+  });
+
+  it("with workflows off, leaves out exactly the three workflow procedures, in the same order", () => {
+    const expected = PLATFORM_QUERY_PROCEDURES.filter(
+      (procedure) => !WORKFLOW_PROCEDURES.includes(procedure),
+    );
+    expect(platformQueryProcedures(OFF)).toEqual(expected);
+  });
+
+  it("with workflows off, the catalog documents exactly the procedures the agent may call", () => {
+    expect(documentedProcedures(platformCatalog(OFF))).toEqual(
+      platformQueryProcedures(OFF),
+    );
+  });
+
+  it("with workflows off, neither the catalog nor the tool description mentions workflows", () => {
+    expect(platformCatalog(OFF).toLowerCase()).not.toContain("workflow");
+    const description =
+      makeQueryPlatformDataTool("test-user", undefined, OFF).description ?? "";
+    expect(description.toLowerCase()).not.toContain("workflow");
+  });
+
+  it("with workflows off, refuses a workflow procedure before it reaches tRPC", async () => {
+    vi.resetModules();
+    const getManyForLlm = vi.fn();
+    vi.doMock("@/trpc/agent-caller", () => ({
+      createAgentCaller: () => ({ workflows: { getManyForLlm } }),
+    }));
+
+    const { makeQueryPlatformDataTool } = await import("./query-platform-tool");
+    await expect(
+      makeQueryPlatformDataTool("user_1", undefined, OFF).invoke({
+        procedure: "workflows.getManyForLlm",
+      }),
+    ).rejects.toThrow();
+    expect(getManyForLlm).not.toHaveBeenCalled();
   });
 });

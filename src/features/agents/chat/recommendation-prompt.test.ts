@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { PLATFORM_QUERY_PROCEDURES } from "@/features/agents/tools/query-platform-tool";
+import {
+  PLATFORM_QUERY_PROCEDURES,
+  platformQueryProcedures,
+} from "@/features/agents/tools/query-platform-tool";
 import { buildAgentTools } from "@/features/agents/tools/registry";
 import { USER_ROLES } from "@/features/chat/utils";
 import { allFeatures } from "@/test/features";
@@ -180,6 +183,44 @@ describe("recommendation prompt ranking hints", () => {
       ).toContain("Today is 2026-10-21 (UTC).");
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("recommendation prompt — workflows flag", () => {
+  const workflowsOff = allFeatures({ workflows: false });
+
+  it("with workflows off, tells the advisor to use the notes or ask, instead of retrieving workflows", () => {
+    const prompt = buildRecommendationSystemPrompt(workflowsOff, "CISO");
+    expect(prompt).toContain("Clinical workflows are not recorded.");
+    expect(prompt).toMatch(
+      /dependencies\) are not recorded: use the persistent notes, or ask the/,
+    );
+    expect(prompt).not.toContain("Clinical workflows are retrievable here");
+  });
+
+  it("with workflows off, embeds only the procedures the advisor can call", () => {
+    const prompt = buildRecommendationSystemPrompt(workflowsOff, "CISO");
+    const allowed = platformQueryProcedures(workflowsOff);
+    for (const procedure of PLATFORM_QUERY_PROCEDURES) {
+      if (allowed.includes(procedure)) {
+        expect(prompt).toContain(procedure);
+      } else {
+        expect(prompt).not.toContain(procedure);
+      }
+    }
+  });
+
+  it("with workflows off, names no workflow domain or link anywhere", () => {
+    for (const fromReports of [false, true]) {
+      const prompt = buildRecommendationSystemPrompt(
+        workflowsOff,
+        "CISO",
+        fromReports,
+      );
+      expect(prompt).not.toMatch(/clinical workflows, inbox/);
+      expect(prompt).not.toContain("_links.workflows");
+      expect(prompt).not.toContain("[workflow]");
     }
   });
 });

@@ -8,6 +8,7 @@ import {
   LoadingView,
 } from "@/components/entity-components";
 import { DebriefCard } from "@/features/debrief/components/debrief-card";
+import { useFeature } from "@/lib/features/client";
 import { firstNameOf } from "@/lib/utils";
 import { RecentUpdatesCard } from "./recent-updates-card";
 import { SuggestedInboxCard } from "./suggested-inbox-card";
@@ -59,18 +60,21 @@ export const OverviewContainer = ({
   </EntityContainer>
 );
 
-export const OverviewPanels = () => (
-  <div className="flex flex-col gap-6">
-    <DebriefCard />
-    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
-      <div className="flex flex-col gap-6 lg:col-span-2">
-        <SuggestedInboxCard />
-        <SuggestedWorkOrdersCard />
+export const OverviewPanels = () => {
+  const debriefEnabled = useFeature("debrief");
+  return (
+    <div className="flex flex-col gap-6">
+      {debriefEnabled && <DebriefCard />}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
+        <div className="flex flex-col gap-6 lg:col-span-2">
+          <SuggestedInboxCard />
+          <SuggestedWorkOrdersCard />
+        </div>
+        <RecentUpdatesCard />
       </div>
-      <RecentUpdatesCard />
     </div>
-  </div>
-);
+  );
+};
 
 export const OverviewLoading = () => (
   <LoadingView message="Loading overview..." />

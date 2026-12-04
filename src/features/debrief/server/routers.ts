@@ -2,7 +2,7 @@ import "server-only";
 import { TRPCError } from "@trpc/server";
 import { requestDebrief } from "@/inngest/events/debrief";
 import prisma from "@/lib/db";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, featureProcedure } from "@/trpc/init";
 import {
   claimDebriefRun,
   isDebriefAbandoned,
@@ -19,7 +19,7 @@ async function callerDepartmentId(userId: string): Promise<string | null> {
 }
 
 export const debriefRouter = createTRPCRouter({
-  getForMyDepartment: protectedProcedure.query(async ({ ctx }) => {
+  getForMyDepartment: featureProcedure("debrief").query(async ({ ctx }) => {
     const departmentId = await callerDepartmentId(ctx.auth.user.id);
     if (!departmentId) return null;
 
@@ -60,7 +60,7 @@ export const debriefRouter = createTRPCRouter({
     };
   }),
 
-  regenerate: protectedProcedure.mutation(async ({ ctx }) => {
+  regenerate: featureProcedure("debrief").mutation(async ({ ctx }) => {
     const departmentId = await callerDepartmentId(ctx.auth.user.id);
     if (!departmentId) {
       throw new TRPCError({

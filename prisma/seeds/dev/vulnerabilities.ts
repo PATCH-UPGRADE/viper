@@ -38,8 +38,8 @@ const SAMPLE_VULNERABILITIES: SampleVulnerability[] = [
   // it cannot be mistaken for a real Healthineers advisory. The advisory id and
   // the firmware version below are invented for the same reason.
   //
-  // The only vulnerability naming Siemens CPEs, and the two device groups it
-  // reaches are the ones the Fleet integration manages. Its DeviceGroupMatchings
+  // The two device groups it reaches are the ones the Fleet integration
+  // manages. Its DeviceGroupMatchings
   // are therefore what lets a mitigation plan resolve a teamplay Fleet work
   // order target — without it nothing in the seed exercises that path.
   {
@@ -82,6 +82,91 @@ const SAMPLE_VULNERABILITIES: SampleVulnerability[] = [
           impact:
             "Radiology loses a scanner for the length of the service visit, and the department has one unit of each modality. An MRI outage pushes stroke and trauma imaging to CT or to a transfer, so the patch window has to sit outside the acute hours. Because Siemens performs the work, the hospital cannot schedule it alone — the work order has to reach teamplay Fleet.",
         },
+      },
+    ],
+  },
+  // ── Real CVEs named by teamplay Fleet advisories ────────────────────────────
+  // A synced Fleet advisory links only the CVEs VIPER already holds
+  // (linkAdvisoryVulnerabilities), and with no linked vulnerability the inbox
+  // pipeline drafts no response plans, so the Respond tab never appears. Each
+  // CVE below is named by a real advisory and reaches a seeded Siemens asset.
+  // The baseline Issues they open put those assets on the advisory's
+  // notification whether or not the extractor links the product itself.
+  //
+  // EPSS scores are approximate: the nightly enrichment replaces them.
+  {
+    cve: "CVE-2024-52335",
+    cpes: ["cpe:2.3:a:siemens:syngo.plaza:vb30e:*:*:*:*:*:*:*"],
+    priority: Priority.Critical,
+    feeds: { epss: 0.002, inKev: false },
+    records: [
+      {
+        source: VulnerabilitySource.VENDOR_ADVISORY,
+        sourceId: "SSA-160244",
+        summary: "SQL injection vulnerability in syngo.plaza VB30E",
+        details:
+          "Siemens Healthineers advisory SSA-160244 reports a SQL injection vulnerability in syngo.plaza VB30E. All versions before VB30E_HF05 are affected. Siemens Healthineers rates it CVSS 9.8 (Critical) and fixes it in hotfix VB30E_HF05.",
+        publishedAt: new Date("2024-12-06T00:00:00Z"),
+        metrics: [{ type: MetricType.CVSS_V3_1, score: 9.8 }],
+      },
+    ],
+  },
+  {
+    cve: "CVE-2024-52334",
+    cpes: ["cpe:2.3:a:siemens:syngo.plaza:vb30e:*:*:*:*:*:*:*"],
+    priority: Priority.Monitor,
+    feeds: { epss: 0.001, inKev: false },
+    records: [
+      {
+        source: VulnerabilitySource.VENDOR_ADVISORY,
+        sourceId: "SSA-016040",
+        summary: "Insecure password encryption in syngo.plaza VB30E",
+        details:
+          "Siemens Healthineers advisory SSA-016040 reports that syngo.plaza VB30E encrypts stored passwords insecurely. All versions before VB30E_HF07 are affected. Siemens Healthineers rates it CVSS 5.3 (Medium) and fixes it in hotfix VB30E_HF07.",
+        publishedAt: new Date("2026-02-10T00:00:00Z"),
+        metrics: [{ type: MetricType.CVSS_V3_1, score: 5.3 }],
+      },
+    ],
+  },
+  {
+    cve: "CVE-2019-18935",
+    cpes: ["cpe:2.3:a:siemens:syngo.via:vb20a:*:*:*:*:*:*:*"],
+    priority: Priority.High,
+    feeds: { epss: 0.94, inKev: true },
+    records: [
+      {
+        source: VulnerabilitySource.VENDOR_ADVISORY,
+        sourceId: "SHSSA_0003",
+        summary:
+          "Remote code execution in syngo.via through Progress Telerik UI for ASP.NET AJAX",
+        details:
+          "syngo.via ships Progress Telerik UI for ASP.NET AJAX, whose RadAsyncUpload handler deserializes untrusted input. A remote attacker can use it to run arbitrary code on the syngo.via server. Siemens Healthineers advisory SHSSA_0003 lists syngo.via VA30A and VB10, VB20A before patch level HF06 and VB30A before patch level HF05, and rates it CVSS 8.3 (High) for syngo.via.",
+        publishedAt: new Date("2020-11-16T00:00:00Z"),
+        metrics: [{ type: MetricType.CVSS_V3_1, score: 8.3 }],
+      },
+    ],
+  },
+  {
+    cve: "CVE-2019-0708",
+    cpes: ["cpe:2.3:h:siemens:rapidpoint_500:-:*:*:*:*:*:*:*"],
+    priority: Priority.Critical,
+    feeds: { epss: 0.94, inKev: true },
+    records: [
+      {
+        source: VulnerabilitySource.VENDOR_ADVISORY,
+        sourceId: "SSA-616199",
+        summary:
+          "BlueKeep remote code execution in RAPIDPoint 500 running Windows XP",
+        details:
+          "BlueKeep is a remote code execution vulnerability in Windows Remote Desktop Services. An unauthenticated attacker who can reach the RDP port can run arbitrary code with a crafted request, and the flaw is wormable. Siemens Healthineers advisory SSA-616199 identifies it in RAPIDPoint 500 blood gas systems that run on Windows XP, along with AUWi and AUWi Pro.",
+        publishedAt: new Date("2019-07-09T00:00:00Z"),
+        metrics: [
+          {
+            type: MetricType.CVSS_V3_0,
+            score: 9.8,
+            vector: "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+          },
+        ],
       },
     ],
   },

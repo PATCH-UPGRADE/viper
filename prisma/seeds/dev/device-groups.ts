@@ -145,6 +145,36 @@ const SAMPLE_DEVICES: {
     deviceType: "computed-tomography",
     version: "N/A",
   },
+  // ── Siemens Healthineers products named by real teamplay Fleet advisories ───
+  // Fleet links an advisory only to the CVEs VIPER already holds, and the
+  // matcher only links products that already exist. These are the products of
+  // advisories 160244, SSA-016040, SHSSA_0003 and SSA-616199, at a version
+  // inside each advisory's affected range, so that synced advisories land on
+  // seeded assets (see the CVEs in vulnerabilities.ts).
+  {
+    // < VB30E_HF05 (CVE-2024-52335) and < VB30E_HF07 (CVE-2024-52334).
+    cpe: "cpe:2.3:a:siemens:syngo.plaza:vb30e:*:*:*:*:*:*:*",
+    manufacturer: SIEMENS_HEALTHINEERS.canonicalDisplayName,
+    modelName: "syngo.plaza",
+    deviceType: "image-archive-pacs",
+    version: "VB30E",
+  },
+  {
+    // < VB20A HF06 (CVE-2019-18935).
+    cpe: "cpe:2.3:a:siemens:syngo.via:vb20a:*:*:*:*:*:*:*",
+    manufacturer: SIEMENS_HEALTHINEERS.canonicalDisplayName,
+    modelName: "syngo.via",
+    deviceType: "image-viewer",
+    version: "VB20A",
+  },
+  {
+    // SSA-616199 names every RAPIDPoint 500 that runs on Windows XP.
+    cpe: "cpe:2.3:h:siemens:rapidpoint_500:-:*:*:*:*:*:*:*",
+    manufacturer: SIEMENS_HEALTHINEERS.canonicalDisplayName,
+    modelName: "RAPIDPoint 500",
+    deviceType: "lab-equipment",
+    version: "N/A",
+  },
   // ── MedISAO integration test device ─────────────────────────────────────────
   // Matches the ViperMD / ViperDevice channel the MedISAO dev instance
   // publishes on, so its advisories land on a real asset's Advisories tab.

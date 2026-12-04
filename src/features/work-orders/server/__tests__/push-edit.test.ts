@@ -13,6 +13,7 @@ const { mockPrisma, mockUpdate, fakeRegistry } = vi.hoisted(() => {
     createSession: () => ({ request: vi.fn() }),
     workOrders: {
       update: mockUpdate,
+      toCanonical: (raw: unknown) => ({ canonical: raw }),
       pushedFields: ["summary", "description", "scheduledAt"],
       lockedFields: ["status"],
     },
@@ -119,8 +120,8 @@ describe("lockedFieldsFor", () => {
 });
 
 describe("pushEditToPlatforms", () => {
-  it("sends only the changed fields to the platform", async () => {
-    await pushEditToPlatforms("t1", current, {
+  it("sends only the changed fields, and returns what the platform said", async () => {
+    const pushed = await pushEditToPlatforms("t1", current, {
       ...current,
       summary: "New title",
     });
@@ -131,6 +132,16 @@ describe("pushEditToPlatforms", () => {
       { summary: "New title" },
       { instanceUrl: "https://dev.service-now.com" },
     );
+    expect(pushed).toEqual({
+      origin: {
+        source: "INTEGRATION",
+        integrationId: "int-SERVICENOW",
+        integrationName: "ServiceNow",
+        observedAt: expect.any(Date),
+      },
+      item: { canonical: {} },
+      fields: ["summary"],
+    });
   });
 
   it("does nothing for a ticket that no platform holds", async () => {

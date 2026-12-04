@@ -7,7 +7,6 @@ const { mockPrisma, mockRequirePlatform, mockInngestSend } = vi.hoisted(() => ({
   mockPrisma: {
     workOrderTicket: {
       updateMany: vi.fn(),
-      update: vi.fn(),
       findUniqueOrThrow: vi.fn(),
     },
     integration: { findUniqueOrThrow: vi.fn() },
@@ -37,7 +36,10 @@ import {
   finishSubmission,
 } from "../submit";
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockPrisma.workOrderTicket.updateMany.mockResolvedValue({ count: 1 });
+});
 
 describe("dispatchSubmission", () => {
   it("claims the ticket and queues the job", async () => {
@@ -79,7 +81,7 @@ describe("dispatchSubmission", () => {
       submissionState: "FAILED",
       error: "event bus unavailable",
     });
-    const [args] = mockPrisma.workOrderTicket.update.mock.calls[0];
+    const [args] = mockPrisma.workOrderTicket.updateMany.mock.calls[1];
     expect(args.data.submissionState).toBe("FAILED");
     expect(args.data.submissionError).toBe("event bus unavailable");
   });
@@ -109,7 +111,7 @@ describe("finishSubmission", () => {
   it("marks a fully filed order submitted", async () => {
     await finishSubmission("t1", 2, []);
 
-    const [args] = mockPrisma.workOrderTicket.update.mock.calls[0];
+    const [args] = mockPrisma.workOrderTicket.updateMany.mock.calls[0];
     expect(args.data.submissionState).toBe("SUBMITTED");
     expect(args.data.submissionError).toBeNull();
     expect(args.data.submittedAt).toBeInstanceOf(Date);
@@ -120,7 +122,7 @@ describe("finishSubmission", () => {
     // files it a second time.
     await finishSubmission("t1", 1, [{ asset: "CT-1", message: "503" }]);
 
-    const [args] = mockPrisma.workOrderTicket.update.mock.calls[0];
+    const [args] = mockPrisma.workOrderTicket.updateMany.mock.calls[0];
     expect(args.data.submissionState).toBe("SUBMITTED");
     expect(args.data.submissionError).toMatch(/CT-1 — 503/);
   });
@@ -128,7 +130,7 @@ describe("finishSubmission", () => {
   it("fails the ticket when nothing was filed", async () => {
     await finishSubmission("t1", 0, [{ asset: "MR-1", message: "401" }]);
 
-    const [args] = mockPrisma.workOrderTicket.update.mock.calls[0];
+    const [args] = mockPrisma.workOrderTicket.updateMany.mock.calls[0];
     expect(args.data.submissionState).toBe("FAILED");
     expect(args.data.submissionError).toMatch(/MR-1 — 401/);
   });

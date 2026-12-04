@@ -8,6 +8,7 @@ import { attachExternalMapping } from "@/features/tracking/server/asset-tickets"
 import { SubmissionState } from "@/generated/prisma";
 import { inngest } from "@/inngest/client";
 import prisma from "@/lib/db";
+import { updateIgnoredFields } from "@/lib/provenance/write";
 import { labelFor } from "./targets";
 
 /**
@@ -70,18 +71,20 @@ async function prepareFiling(integrationId: string) {
  * nothing. A boolean flag could not express this.
  */
 export async function claimForSubmission(ticketId: string): Promise<boolean> {
-  const { count } = await prisma.workOrderTicket.updateMany({
-    where: {
+  const count = await updateIgnoredFields(
+    prisma,
+    "WORK_ORDER",
+    {
       id: ticketId,
       submissionState: {
         in: [SubmissionState.PENDING, SubmissionState.FAILED],
       },
     },
-    data: {
+    {
       submissionState: SubmissionState.SUBMITTING,
       submissionError: null,
     },
-  });
+  );
   return count === 1;
 }
 
@@ -89,16 +92,18 @@ export async function releaseClaim(
   ticketId: string,
   error: unknown,
 ): Promise<void> {
-  await prisma.workOrderTicket.update({
-    where: { id: ticketId },
-    data: {
+  await updateIgnoredFields(
+    prisma,
+    "WORK_ORDER",
+    { id: ticketId },
+    {
       submissionState: SubmissionState.FAILED,
       submissionError:
         error instanceof Error
           ? error.message
           : String(error ?? "Unknown error"),
     },
-  });
+  );
 }
 
 /**
@@ -309,23 +314,24 @@ export async function finishSubmission(
 ): Promise<void> {
   const detail = failures.map((f) => `${f.asset} — ${f.message}`).join("; ");
 
-  await prisma.workOrderTicket.update({
-    where: { id: ticketId },
-    data:
-      filed > 0
-        ? {
-            submissionState: SubmissionState.SUBMITTED,
-            submittedAt: new Date(),
-            submissionError: failures.length
-              ? `Filed ${filed}, failed ${failures.length}: ${detail}`
-              : null,
-          }
-        : {
-            submissionState: SubmissionState.FAILED,
-            // No failures and nothing filed means the order reached no asset at
-            // all. Without a message the user sees a failure with no reason.
-            submissionError:
-              detail || "Nothing was filed: this work order covers no assets.",
-          },
-  });
+  await updateIgnoredFields(
+    prisma,
+    "WORK_ORDER",
+    { id: ticketId },
+    filed > 0
+      ? {
+          submissionState: SubmissionState.SUBMITTED,
+          submittedAt: new Date(),
+          submissionError: failures.length
+            ? `Filed ${filed}, failed ${failures.length}: ${detail}`
+            : null,
+        }
+      : {
+          submissionState: SubmissionState.FAILED,
+          // No failures and nothing filed means the order reached no asset at
+          // all. Without a message the user sees a failure with no reason.
+          submissionError:
+            detail || "Nothing was filed: this work order covers no assets.",
+        },
+  );
 }

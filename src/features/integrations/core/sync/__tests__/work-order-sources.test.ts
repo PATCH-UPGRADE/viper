@@ -27,11 +27,11 @@ vi.mock("../upsert", () => ({
 
 import { TRPCError } from "@trpc/server";
 import { ResourceType, TicketStatus } from "@/generated/prisma";
+import type { PulledWorkOrder } from "../../types";
 import {
   deletePulledWorkOrders,
   ingestPulledWorkOrders,
   listMappedWorkOrders,
-  type PulledWorkOrder,
 } from "../work-order-sources";
 
 const run = {

@@ -233,7 +233,7 @@ async function resetInboxEnvironment() {
   const orphanSources = await prisma.sourceRecord.deleteMany({
     where: { links: { none: {} } },
   });
-  const draftTickets = await prisma.workOrderTicket.deleteMany({
+  const draftTickets = await asRaw(prisma).workOrderTicket.deleteMany({
     where: { isDraft: true },
   });
   const remediations = await prisma.remediation.deleteMany({

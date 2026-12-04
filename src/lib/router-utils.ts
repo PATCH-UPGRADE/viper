@@ -105,18 +105,21 @@ export const nameOrClauses = (term: string) => [
   { nameMappings: { has: normalizeName(term) } },
 ];
 
-// A lost create-race surfaces as a P2002 unique violation; the row now exists.
 // Duck-typed on `code` rather than `instanceof PrismaClientKnownRequestError`:
 // across Next.js module boundaries the thrown error can be a different copy of
 // the class, so `instanceof` is unreliable.
-export function isUniqueViolation(error: unknown): boolean {
+export function hasPrismaCode(error: unknown, code: string): boolean {
   return (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
-    (error as { code?: unknown }).code === "P2002"
+    (error as { code?: unknown }).code === code
   );
 }
+
+// A lost create-race surfaces as a P2002 unique violation; the row now exists.
+export const isUniqueViolation = (error: unknown): boolean =>
+  hasPrismaCode(error, "P2002");
 
 /**
  * Find-or-create the canonical Manufacturer for a name. Matches an existing row by

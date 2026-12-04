@@ -23,8 +23,8 @@ export type RawTransactionClient = Parameters<
 >[0];
 
 // Models that only the provenance functions may write.
-// TODO VW-605 (PR 11, PR 13): add workOrderTicket and notification.
-type TrackedModel = "asset";
+// TODO VW-605 (PR 13): add notification.
+type TrackedModel = "asset" | "workOrderTicket";
 
 // The methods to keep, so a new write method is blocked by default. Symbol keys
 // hold the types that Prisma.Result infers from.

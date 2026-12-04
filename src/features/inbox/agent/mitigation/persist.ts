@@ -8,6 +8,7 @@ import {
 import type { PdfAttachment } from "@/lib/agent-messages";
 import { getAutomationUser } from "@/lib/automation-user";
 import prisma from "@/lib/db";
+import { deleteDrafts } from "@/lib/provenance/write";
 import { notificationVulnerabilityIds } from "../../server/source-links";
 import { existingIds, keepValidIds } from "../../utils";
 import { createMitigationPlans } from ".";
@@ -29,14 +30,13 @@ export async function persistMitigationPlans(
   if (acceptedCount > 0) return { skipped: "accepted-exists" as const };
 
   const unacceptedPlans = { notificationId, isAccepted: false };
-  // An asset sub-ticket has no `mitigationPlanId`, so the plan cascade does not
-  // reach it.
-  await prisma.$transaction([
-    prisma.workOrderTicket.deleteMany({
-      where: { ticket: { parentTicket: { mitigationPlan: unacceptedPlans } } },
-    }),
-    prisma.mitigationPlan.deleteMany({ where: unacceptedPlans }),
-  ]);
+  // The plan cascade would delete its tickets too, but deleting them first
+  // refuses one with a history. Only such a ticket can have asset sub-tickets:
+  // they are attached after a draft is promoted.
+  await prisma.$transaction(async (tx) => {
+    await deleteDrafts(tx, { mitigationPlan: unacceptedPlans });
+    await tx.mitigationPlan.deleteMany({ where: unacceptedPlans });
+  });
 
   const vulnIds = await notificationVulnerabilityIds(notificationId);
   if (vulnIds.length === 0) return { skipped: "no-vulnerabilities" as const };

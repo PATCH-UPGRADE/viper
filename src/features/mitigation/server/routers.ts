@@ -12,12 +12,19 @@ import { validatePlatformPayload } from "@/features/work-orders/server/payload";
 import { dispatchSubmission } from "@/features/work-orders/server/submit";
 import {
   Priority,
-  Prisma,
+  type Prisma,
   SubmissionState,
   TicketCategory,
 } from "@/generated/prisma";
-import prisma from "@/lib/db";
-import { promoteDraft } from "@/lib/provenance/write";
+import prisma, { type TransactionClient } from "@/lib/db";
+import { requestOrigin } from "@/lib/provenance/origin";
+import type { ObservationOrigin } from "@/lib/provenance/types";
+import {
+  applyObservation,
+  promoteDraft,
+  updateIgnoredFields,
+} from "@/lib/provenance/write";
+import { hasPrismaCode } from "@/lib/router-utils";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 
@@ -46,17 +53,17 @@ async function fileAcceptedTicket(
     ticket.platformPayload,
   );
   if (!checked.ok) {
-    // TODO VW-605 (PR 11): through updateIgnoredFields. It sets only ignored
-    // submission columns.
-    await prisma.workOrderTicket.update({
-      where: { id: ticket.id },
-      data: {
+    await updateIgnoredFields(
+      prisma,
+      "WORK_ORDER",
+      { id: ticket.id },
+      {
         targetIntegrationId: null,
-        platformPayload: Prisma.DbNull,
+        platformPayload: null,
         submissionState: SubmissionState.NONE,
         submissionError: checked.reason,
       },
-    });
+    );
     return;
   }
 
@@ -64,6 +71,62 @@ async function fileAcceptedTicket(
   // retry reads from, so a queue that is down does not undo the acceptance.
   const { error } = await dispatchSubmission(ticket.id, actorId);
   if (error) throw new Error(error);
+}
+
+// The accept drawer's edit of one work order.
+const planEditSchema = z.object({
+  id: z.string(),
+  summary: z.string().trim().min(1).max(255),
+  body: z.string().max(10_000).nullable(),
+  category: z.enum(TicketCategory),
+  priority: z.enum(Priority),
+  departmentIds: z.array(z.string()),
+  assigneeId: z.string().nullable(),
+});
+
+/**
+ * Applies a person's edit of an accepted work order as a PATCH. A missing
+ * department surfaces as a Prisma record-not-found, and a missing assignee as a
+ * foreign-key violation. Only this write is mapped to BAD_REQUEST, so the same
+ * codes from the rest of the acceptance, like a plan deleted mid-accept, stay
+ * errors.
+ */
+async function applyPlanEdit(
+  tx: TransactionClient,
+  { id, departmentIds, ...fields }: z.infer<typeof planEditSchema>,
+  origin: ObservationOrigin,
+): Promise<void> {
+  try {
+    await applyObservation(tx, {
+      entityType: "WORK_ORDER",
+      entityId: id,
+      kind: "PATCH",
+      origin,
+      fields,
+      sets: {
+        names: ["departments"],
+        write: (raw) =>
+          raw.workOrderTicket.update({
+            where: { id },
+            data: {
+              departments: {
+                set: departmentIds.map((dId) => ({ id: dId })),
+              },
+            },
+            select: { id: true },
+          }),
+      },
+    });
+  } catch (error) {
+    if (hasPrismaCode(error, "P2025") || hasPrismaCode(error, "P2003")) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "An assignee or department does not exist",
+        cause: error,
+      });
+    }
+    throw error;
+  }
 }
 
 // Draft work orders proposed by a plan, in the shape the plan UI renders and
@@ -115,19 +178,7 @@ export const mitigationRouter = createTRPCRouter({
     .input(
       z.object({
         planId: z.string(),
-        edits: z
-          .array(
-            z.object({
-              id: z.string(),
-              summary: z.string().trim().min(1).max(255),
-              body: z.string().max(10_000).nullable(),
-              category: z.enum(TicketCategory),
-              priority: z.enum(Priority),
-              departmentIds: z.array(z.string()),
-              assigneeId: z.string().nullable(),
-            }),
-          )
-          .default([]),
+        edits: z.array(planEditSchema).default([]),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -171,15 +222,16 @@ export const mitigationRouter = createTRPCRouter({
             where: { id: plan.id },
             data: { isAccepted: true },
           });
-          // TODO VW-605 (PR 11): through updateIgnoredFields. A ticket that was
-          // promoted stays tracked as a draft.
-          await tx.workOrderTicket.updateMany({
-            where: {
+          // A ticket that was promoted stays tracked as a draft.
+          await updateIgnoredFields(
+            tx,
+            "WORK_ORDER",
+            {
               notificationId: plan.notificationId,
               mitigationPlanId: { not: plan.id },
             },
-            data: { isDraft: true },
-          });
+            { isDraft: true },
+          );
           // isDraft: true excludes tickets an earlier accept call on this same
           // plan already promoted, so a repeated accept doesn't re-run asset
           // matching (and re-record ASSET_ATTACHED activity) for them.
@@ -200,23 +252,8 @@ export const mitigationRouter = createTRPCRouter({
             await promoteDraft(tx, { ticketId: ticket.id, origin });
           }
 
-          // TODO VW-605 (PR 11): a MANUAL PATCH, so the edits have a history.
           for (const edit of input.edits) {
-            await tx.workOrderTicket.update({
-              where: { id: edit.id },
-              data: {
-                summary: edit.summary,
-                body: edit.body,
-                category: edit.category,
-                priority: edit.priority,
-                departments: {
-                  set: edit.departmentIds.map((id) => ({ id })),
-                },
-                assignee: edit.assigneeId
-                  ? { connect: { id: edit.assigneeId } }
-                  : { disconnect: true },
-              },
-            });
+            await applyPlanEdit(tx, edit, requestOrigin(ctx.auth));
           }
 
           // Each sub-ticket gets its own CREATE, and each parent one PATCH of

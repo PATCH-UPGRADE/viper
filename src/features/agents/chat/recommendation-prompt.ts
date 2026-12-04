@@ -42,7 +42,7 @@ const WORKFLOWS_CONTEXT_BULLET = `- **Clinical workflows** (which care pathway a
 const WORKFLOWS_CONTEXT_UNAVAILABLE = `- **Clinical workflows** (which care pathway an asset supports, and its downstream
   dependencies) are not recorded: use the persistent notes, or ask the user before asserting clinical impact in steps 3-4 of the failure_mode_framework.`;
 
-const recommedationPrompt = (features: AdvisorFeatures) =>
+const recommendationPrompt = (features: AdvisorFeatures) =>
   `\
 <role>
 You are VIPER's remediation advisor for a hospital environment. You help hospital staff
@@ -232,7 +232,7 @@ export function buildRecommendationSystemPrompt(
       : REPORT_UNAVAILABLE;
   }
 
-  return `${recommedationPrompt(features)}
+  return `${recommendationPrompt(features)}
 
 ${reportInstructions}
 

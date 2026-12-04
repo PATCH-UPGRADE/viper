@@ -107,6 +107,17 @@ export const assetEntity = {
     }),
 } as const satisfies EntityDefinition<"Asset">;
 
+// For client code that lists these fields again, since it can't import this
+// module: `import type` them, and a `satisfies` fails to compile until a
+// field marked here is listed there too.
+
+/** The asset fields that have a history. */
+export type TrackedAssetColumn = FieldWithMark<typeof fields, "tracked">;
+/** The foreign keys, which history stores as `{ id, label }`. */
+export type AssetForeignKey = keyof typeof assetEntity.labels;
+/** The fields where `""` is stored as null. */
+export type AssetEmptyIsNullField = (typeof assetEntity.emptyIsNull)[number];
+
 type AssetScalars = ModelScalars<"Asset">;
 type DeviceField = (typeof groups)["device"][number];
 

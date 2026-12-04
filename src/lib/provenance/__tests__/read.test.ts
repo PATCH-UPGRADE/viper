@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attachSources, readHistory } from "../read";
+import { attachSources, readHistory, readObservations } from "../read";
 
 vi.mock("server-only", () => ({}));
 const { db } = vi.hoisted(() => ({
@@ -184,6 +184,42 @@ describe("readHistory", () => {
         ],
       },
       { ...patch, reason: null, changes: [change("assets", null, pump)] },
+    ]);
+  });
+});
+
+describe("readObservations", () => {
+  it("reads every observation in seq order, and a TOMBSTONE's fields as {}", async () => {
+    const at = new Date("2026-12-01T10:00:00Z");
+    const base = {
+      kind: "SNAPSHOT",
+      source: "INTEGRATION",
+      integrationId: "fleet",
+      integrationName: "Fleet",
+      observedAt: at,
+      actor: null,
+      integration: { name: "Fleet", platform: "FLEET" },
+    };
+    const findMany = vi.fn().mockResolvedValue([
+      { ...base, id: "o1", fields: { ip: "10.0.0.1" } },
+      { ...base, id: "o2", kind: "TOMBSTONE", fields: null },
+    ]);
+
+    const observations = await readObservations(
+      { observation: { findMany } } as never,
+      "ASSET",
+      "a1",
+    );
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { entityType: "ASSET", entityId: "a1" },
+        orderBy: { seq: "asc" },
+      }),
+    );
+    expect(observations.map(({ id, fields }) => ({ id, fields }))).toEqual([
+      { id: "o1", fields: { ip: "10.0.0.1" } },
+      { id: "o2", fields: {} },
     ]);
   });
 });

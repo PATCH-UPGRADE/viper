@@ -10,7 +10,7 @@
 | What did this sync change? | The `Observation`s with that `entityType`, `integrationId` and `observedAt`, which all observations from one sync share, joined to their `FieldChange`s. `kind` separates created, updated and deleted entities. A `TOMBSTONE` has no `FieldChange`s. |
 | What does this source say now? | For an integration, its newest `CREATE` or `SNAPSHOT` of the entity. Other sources only write a `PATCH` when they change something, so use the `FieldChange`s. |
 | Who created this entity? | The entity's `CREATE` observation: its `source`, `integrationName` and `actorUserId`. |
-| Who has written this entity? | The distinct sources of its `Observation`s. People and API keys count once per actor, and integrations once each. |
+| Who has written this entity? | The distinct sources of its `Observation`s. People and API keys count once per actor, and integrations once each, except that every spreadsheet upload together counts once. `sourceKey` in `src/lib/provenance/display.ts` decides this for every view. |
 
 "Newest" always means the highest `seq`.
 

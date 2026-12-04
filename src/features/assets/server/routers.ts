@@ -3,6 +3,7 @@ import {
   assetNameSearchTerms,
   countAffectedRemediations,
   type DeviceTypeSource,
+  deviceTypeLabelSelect,
   getAssetDeviceTypeLabel,
 } from "@/features/assets/utils";
 import { prepareDeviceTypeSlugs } from "@/features/device-types/server/apply-device-type";
@@ -31,8 +32,13 @@ import {
   paginationInputSchema,
 } from "@/lib/pagination";
 import { assetColumns } from "@/lib/provenance/asset";
+import { labeledId } from "@/lib/provenance/display";
 import { requestOrigin, ruleOrigin } from "@/lib/provenance/origin";
-import { attachSources } from "@/lib/provenance/read";
+import {
+  attachSources,
+  readHistory,
+  readObservations,
+} from "@/lib/provenance/read";
 import {
   applyObservation,
   createWithObservation,
@@ -546,6 +552,43 @@ export const assetsRouter = createTRPCRouter({
       });
       const found = requireExistence(asset, "Asset");
       return attachNote("ASSET", found);
+    }),
+
+  // Internal: the asset drawer's provenance. Every observation (what each
+  // source says), the history of field changes (who set each field, and the
+  // activity), and the device type of each product a source named, which
+  // lives on the product and has no history of its own.
+  getProvenanceInternal: protectedProcedure
+    .input(z.object({ id: z.string() }))
+    .query(async ({ input }) => {
+      // History first: a write between the two reads then adds an
+      // observation that the history doesn't show, and never a history item
+      // whose observation wasn't read.
+      const history = await readHistory(prisma, "ASSET", input.id);
+      const observations = await readObservations(prisma, "ASSET", input.id);
+      const productIds = [
+        ...new Set(
+          observations.flatMap(({ fields }) => {
+            const productId = labeledId(fields.productId);
+            return productId ? [productId] : [];
+          }),
+        ),
+      ];
+      const products =
+        productIds.length === 0
+          ? []
+          : await prisma.product.findMany({
+              where: { id: { in: productIds } },
+              select: { id: true, ...deviceTypeLabelSelect },
+            });
+      const productDeviceTypes: Record<string, string | null> =
+        Object.fromEntries(
+          products.map((product) => [
+            product.id,
+            getAssetDeviceTypeLabel({ product }),
+          ]),
+        );
+      return { observations, history, productDeviceTypes };
     }),
 
   // Internal: a single asset's utilization schedule rendered as a readable summary.

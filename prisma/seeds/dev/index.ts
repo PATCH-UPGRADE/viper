@@ -1,3 +1,4 @@
+import { seedAssetHistory } from "./asset-history";
 import { seedAssets } from "./assets";
 import { seedCalendarWorkOrders } from "./calendar";
 import { seedCategoryColors } from "./category-colors";
@@ -34,6 +35,8 @@ export async function seedDemoData() {
   await seedAssets(seedUser.id);
   await seedVendors();
   await seedFleetIntegration(seedUser.id);
+  // After the Fleet integration, which is one of the asset's sources.
+  await seedAssetHistory(seedUser.id);
   await seedVulnerabilities(seedUser.id);
   await seedDeviceArtifacts(seedUser.id);
   await seedRemediations(seedUser.id);

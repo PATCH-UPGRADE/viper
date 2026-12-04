@@ -182,3 +182,11 @@ export const useAssetUtilization = (assetIds: string[]) => {
     ),
   );
 };
+
+/** What each source says about an asset, and its history: the drawer's provenance. */
+export const useAssetProvenance = (assetId: string) => {
+  const trpc = useTRPC();
+  return useQuery(
+    trpc.assets.getProvenanceInternal.queryOptions({ id: assetId }),
+  );
+};

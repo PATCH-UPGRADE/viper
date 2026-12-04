@@ -23,6 +23,11 @@ import type {
   TicketStatus,
 } from "@/generated/prisma";
 import { formatSlot } from "@/lib/date-utils";
+import {
+  DELETED_USER_NAME,
+  type Labeled,
+  labelOf,
+} from "@/lib/provenance/display";
 import { ALL_CHILD_TICKETS_DONE, type TicketDetail } from "../../types";
 import { AddCommentForm } from "./add-comment-form";
 import { categoryLabels, StatusChip } from "./shared";
@@ -39,10 +44,6 @@ export type CreationContext = {
   externalId: string | null;
 };
 
-/** A foreign key or a set member, as a FieldChange stores it. */
-type Labeled = { id: string; label: string };
-
-const labelOf = (value: unknown) => (value as Labeled | null)?.label ?? null;
 const dateOf = (value: unknown) =>
   value == null ? null : new Date(value as string | Date);
 
@@ -357,7 +358,10 @@ const writeEntries = (
   });
 };
 
-const deletedUser: TimelineActor = { name: "Deleted user", isAgent: false };
+const deletedUser: TimelineActor = {
+  name: DELETED_USER_NAME,
+  isAgent: false,
+};
 
 const rescheduleEntries = (request: Reschedule): TimelineEntry[] => {
   const to = formatSlot(request.proposedAt);

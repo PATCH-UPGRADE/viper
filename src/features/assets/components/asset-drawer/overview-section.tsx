@@ -1,28 +1,44 @@
 "use client";
 
-import { PlugIcon } from "lucide-react";
+import { useAtom } from "jotai";
+import type { ReactNode } from "react";
 import {
   DrawerField,
   DrawerFieldGrid,
   DrawerSection,
   DrawerSections,
 } from "@/components/dashboard-drawers";
-import { mappingLinks, platformTagOf } from "@/components/external-mappings";
-import { SourceList } from "@/components/sources";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CopyCode } from "@/components/ui/code";
-import { PlatformEnum } from "@/generated/prisma";
-import { formatDateWithAgo, relativeTime } from "@/lib/date-utils";
+import { Label } from "@/components/ui/label";
+import { formatDateWithAgo } from "@/lib/date-utils";
 import { parseLocation } from "@/lib/markdown";
+import { sourceLabel } from "@/lib/provenance/display";
+import type {
+  ActivityEntry,
+  AssetSourceView,
+  FieldSetter,
+  TrackedAssetField,
+} from "../../provenance";
 import type { AssetDashboardRow } from "../../types";
 import {
-  assetSourceBlock,
+  ASSET_FIELD_LABELS,
+  type AssetLabeledField,
   getAssetDeviceTypeLabel,
   UNKNOWN_DEVICE_TYPE_STRING,
   VERSION_STATUS_LABELS,
 } from "../../utils";
 import { AssetUtilizationHeatMapGridVertical } from "../asset-utilization-grid";
+import { AssetActivitySection } from "./asset-activity";
 import { NetworkFlowSection } from "./network-flow-section";
+import {
+  AssetSourceList,
+  FieldSourceLine,
+  SourceIcon,
+  showFieldSourcesAtom,
+} from "./provenance-parts";
 
 export const assetStatusVariant = (status: AssetDashboardRow["status"]) =>
   status === "Active"
@@ -31,86 +47,134 @@ export const assetStatusVariant = (status: AssetDashboardRow["status"]) =>
       ? "secondary"
       : "outline";
 
-/**
- * Where VIPER gets its information about the asset. Only its integrations for now.
- * TODO VW-600: list every source from the data provenance models (people, API keys and
- * automations too), with when each last wrote to the asset.
- */
-function AssetSourceList({ asset }: { asset: AssetDashboardRow }) {
+/** What the overview reads from `assets.getProvenanceInternal`. Undefined while it loads. */
+export interface OverviewProvenance {
+  sources: AssetSourceView[];
+  activity: ActivityEntry[];
+  /** Who set each field's current value, by field. */
+  setters: Record<string, FieldSetter>;
+}
+
+function ShowSourcesToggle() {
+  const [show, setShow] = useAtom(showFieldSourcesAtom);
   return (
-    <SourceList
-      emptyMessage="Not mapped to any integration."
-      items={asset.externalMappings.map((mapping) => ({
-        key: `${mapping.integration.id}:${mapping.externalId}`,
-        icon: PlugIcon,
-        name: mapping.integration.name,
-        tag: platformTagOf(mapping.integration.platform),
-        meta: mapping.lastSynced
-          ? `Last synced ${relativeTime(mapping.lastSynced)}`
-          : mapping.integration.platform === PlatformEnum.CSV_UPLOAD
-            ? "Imported from a CSV file"
-            : "Not synced yet",
-        links: mappingLinks(mapping),
-      }))}
-    />
+    <div className="flex items-center gap-2">
+      <Checkbox
+        id="asset-show-field-sources"
+        checked={show}
+        onCheckedChange={(checked) => setShow(checked === true)}
+      />
+      <Label htmlFor="asset-show-field-sources" className="text-xs font-normal">
+        Show sources
+      </Label>
+    </div>
   );
 }
 
-export function OverviewSection({ asset }: { asset: AssetDashboardRow }) {
+export function OverviewSection({
+  asset,
+  provenance,
+  onCompare,
+  onRetry,
+}: {
+  asset: AssetDashboardRow;
+  provenance: OverviewProvenance | undefined;
+  /** Opens the Sources tab. */
+  onCompare: () => void;
+  /** Set when the provenance failed to load. */
+  onRetry?: () => void;
+}) {
+  const [showSources] = useAtom(showFieldSourcesAtom);
+
+  /**
+   * A tracked field, with who set it when sources are shown. A field no
+   * source set has no line, except a column default.
+   */
+  const tracked = (
+    field: TrackedAssetField,
+    value: ReactNode,
+    fallback?: string,
+  ) => (
+    <DrawerField
+      label={ASSET_FIELD_LABELS[field]}
+      footer={
+        showSources &&
+        provenance && (
+          <FieldSourceLine
+            setter={provenance.setters[field]}
+            fallback={fallback}
+          />
+        )
+      }
+    >
+      {value}
+    </DrawerField>
+  );
+
+  /** A field that is `ignored`, so it has no history to show. */
+  const untracked = (field: AssetLabeledField, value: ReactNode) => (
+    <DrawerField label={ASSET_FIELD_LABELS[field]}>{value}</DrawerField>
+  );
+
   return (
     <DrawerSections>
-      <DrawerSection title="Device Information">
+      <DrawerSection title="Device Information" action={<ShowSourcesToggle />}>
         <DrawerFieldGrid>
-          <DrawerField label="Manufacturer">
-            {asset.manufacturer?.canonicalDisplayName}
-          </DrawerField>
-          <DrawerField label="Product">
-            {asset.product?.canonicalDisplayName}
-          </DrawerField>
-          <DrawerField label="Device Type">
+          {tracked("manufacturerId", asset.manufacturer?.canonicalDisplayName)}
+          {tracked("productId", asset.product?.canonicalDisplayName)}
+          <DrawerField
+            label={ASSET_FIELD_LABELS.deviceType}
+            footer={
+              showSources &&
+              provenance && (
+                <FieldSourceLine setter={null} fallback="From Product" />
+              )
+            }
+          >
             {getAssetDeviceTypeLabel(asset) ?? UNKNOWN_DEVICE_TYPE_STRING}
           </DrawerField>
-          <DrawerField label="Version">
-            {asset.version?.canonicalDisplayName}
-          </DrawerField>
-          <DrawerField label="Version Status">
-            {VERSION_STATUS_LABELS[asset.versionStatus]}
-          </DrawerField>
-          <DrawerField label="Role">{asset.role}</DrawerField>
-          <DrawerField label="Serial Number">{asset.serialNumber}</DrawerField>
-          <DrawerField label="Status">
-            {asset.status && (
+          {tracked("versionId", asset.version?.canonicalDisplayName)}
+          {tracked(
+            "versionStatus",
+            VERSION_STATUS_LABELS[asset.versionStatus],
+            "Column default",
+          )}
+          {untracked("role", asset.role)}
+          {tracked("serialNumber", asset.serialNumber)}
+          {untracked(
+            "status",
+            asset.status && (
               <Badge variant={assetStatusVariant(asset.status)}>
                 {asset.status}
               </Badge>
-            )}
-          </DrawerField>
-          <DrawerField label="Location">
-            {parseLocation(asset.location)}
-          </DrawerField>
+            ),
+          )}
+          {tracked("location", parseLocation(asset.location))}
         </DrawerFieldGrid>
       </DrawerSection>
 
       <DrawerSection title="Network Information">
         <DrawerFieldGrid>
-          <DrawerField label="Hostname">{asset.hostname}</DrawerField>
-          <DrawerField label="IP Address">
-            {asset.ip && <CopyCode>{asset.ip}</CopyCode>}
-          </DrawerField>
-          <DrawerField label="MAC Address">
-            {asset.macAddress && <CopyCode>{asset.macAddress}</CopyCode>}
-          </DrawerField>
-          <DrawerField label="Network Segment">
-            {asset.networkSegment}
-          </DrawerField>
+          {tracked("hostname", asset.hostname)}
+          {tracked("ip", asset.ip && <CopyCode>{asset.ip}</CopyCode>)}
+          {tracked(
+            "macAddress",
+            asset.macAddress && <CopyCode>{asset.macAddress}</CopyCode>,
+          )}
+          {untracked("networkSegment", asset.networkSegment)}
         </DrawerFieldGrid>
       </DrawerSection>
 
       <DrawerSection
         title="Sources"
         description="Where VIPER gets its information about this asset from"
+        action={
+          <Button variant="outline" size="sm" onClick={onCompare}>
+            Compare fields by source
+          </Button>
+        }
       >
-        <AssetSourceList asset={asset} />
+        <AssetSourceList sources={provenance?.sources} onRetry={onRetry} />
       </DrawerSection>
 
       <DrawerSection title="Device Utilization">
@@ -128,8 +192,9 @@ export function OverviewSection({ asset }: { asset: AssetDashboardRow }) {
           <DrawerField label="Created">
             {formatDateWithAgo(asset.createdAt)}
             {asset.creator && (
-              <div className="text-xs text-muted-foreground">
-                By {assetSourceBlock(asset.creator).name}
+              <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                <SourceIcon source={asset.creator.source} className="size-3" />
+                <span>By {sourceLabel(asset.creator).name}</span>
               </div>
             )}
           </DrawerField>
@@ -142,8 +207,12 @@ export function OverviewSection({ asset }: { asset: AssetDashboardRow }) {
         </DrawerFieldGrid>
       </DrawerSection>
 
-      {/* TODO VW-600: an Activity section goes here: the asset's field changes over time, from
-          the data provenance models, like work order and notification activity. */}
+      <AssetActivitySection
+        key={asset.id}
+        entries={provenance?.activity}
+        sources={provenance?.sources}
+        onRetry={onRetry}
+      />
     </DrawerSections>
   );
 }

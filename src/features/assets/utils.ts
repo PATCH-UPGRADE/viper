@@ -1,12 +1,17 @@
 import { z } from "zod";
 import type { SourceBlock } from "@/components/sources";
-import { CSV_UPLOAD_DISPLAY_NAME } from "@/features/integrations/platforms/csv-upload/contract";
 import {
   IssueStatus,
-  PlatformEnum,
+  type PlatformEnum,
   type Prisma,
+  type ProvenanceSource,
   type VersionStatus,
 } from "@/generated/prisma";
+import {
+  entitySourceKey,
+  SOURCE_ORDER,
+  sourceLabel,
+} from "@/lib/provenance/display";
 import type { EntitySource, EntitySources } from "@/lib/provenance/types";
 import { isSecurityRelated } from "../remediations/release";
 
@@ -122,53 +127,25 @@ export type AssetSourcesSource = Pick<EntitySources, "sources"> & {
   }>;
 };
 
-const DELETED_USER_NAME = "Deleted user";
+/** The shape of each kind of source's block. */
+const SOURCE_BLOCK_KINDS: Record<ProvenanceSource, SourceBlock["kind"]> = {
+  INTEGRATION: "integration",
+  MANUAL: "person",
+  API_CLIENT: "person",
+  AUTOMATION: "automation",
+  EMAIL: "integration",
+};
 
 /** One source of an asset. Every CSV import is its own integration, so they share a block. */
 export function assetSourceBlock(source: EntitySource): SourceBlock {
-  switch (source.source) {
-    case "INTEGRATION": {
-      const { integrationId, platform } = source;
-      const isCsv = platform === PlatformEnum.CSV_UPLOAD;
-      return {
-        key: `INTEGRATION:${isCsv ? platform : (integrationId ?? source.name)}`,
-        name: isCsv ? CSV_UPLOAD_DISPLAY_NAME : source.name,
-        kind: "integration",
-        typeLabel: integrationId ? "Integration" : "Integration (removed)",
-      };
-    }
-    case "MANUAL":
-    case "API_CLIENT":
-      return {
-        key: `${source.source}:${source.actor?.id}`,
-        name: source.actor?.name ?? DELETED_USER_NAME,
-        kind: "person",
-        typeLabel: source.source === "API_CLIENT" ? "API key" : "User",
-      };
-    case "AUTOMATION":
-      return {
-        key: source.source,
-        name: "VIPER Automation",
-        kind: "automation",
-        typeLabel: "Automation",
-      };
-    case "EMAIL":
-      return {
-        key: source.source,
-        name: "Email",
-        kind: "integration",
-        typeLabel: "Inbox",
-      };
-  }
+  const { name, type } = sourceLabel(source);
+  return {
+    key: entitySourceKey(source),
+    name,
+    kind: SOURCE_BLOCK_KINDS[source.source],
+    typeLabel: type,
+  };
 }
-
-const SOURCE_ORDER: EntitySource["source"][] = [
-  "INTEGRATION",
-  "MANUAL",
-  "API_CLIENT",
-  "AUTOMATION",
-  "EMAIL",
-];
 
 /**
  * Where an asset's information came from, as dashboard blocks: everyone who has written an
@@ -197,6 +174,28 @@ export function getAssetSourceBlocks(asset: AssetSourcesSource): SourceBlock[] {
 /** getAssetSourceBlocks' names, e.g. for sorting or searching the Sources column. */
 export const getAssetSources = (asset: AssetSourcesSource): string[] =>
   getAssetSourceBlocks(asset).map((block) => block.name);
+
+/**
+ * How each field of an asset is labeled, in the order the drawer shows them.
+ * The device type is the product's, and not a field of the asset itself.
+ */
+export const ASSET_FIELD_LABELS = {
+  manufacturerId: "Manufacturer",
+  productId: "Product",
+  deviceType: "Device Type",
+  versionId: "Version",
+  versionStatus: "Version Status",
+  role: "Role",
+  serialNumber: "Serial Number",
+  status: "Status",
+  location: "Location",
+  hostname: "Hostname",
+  ip: "IP Address",
+  macAddress: "MAC Address",
+  networkSegment: "Network Segment",
+} as const;
+
+export type AssetLabeledField = keyof typeof ASSET_FIELD_LABELS;
 
 export const VERSION_STATUS_LABELS: Record<VersionStatus, string> = {
   UNKNOWN: "Unknown",

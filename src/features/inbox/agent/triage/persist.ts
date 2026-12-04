@@ -14,6 +14,8 @@ export async function persistTriageResult(
       where: { id: notificationId },
       select: { priority: true },
     });
+    // TODO VW-605 (PR 13): an AUTOMATION PATCH of `priority`, with
+    // priorityReasonWhy as its reason, instead of a FieldCorrection.
     await tx.notification.update({
       where: { id: notificationId },
       data: {

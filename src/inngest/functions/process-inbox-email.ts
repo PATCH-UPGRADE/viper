@@ -18,6 +18,8 @@ import {
 import { Prisma } from "@/generated/prisma";
 import { getAutomationUser } from "@/lib/automation-user";
 import prisma from "@/lib/db";
+import { sourceRecordOrigin } from "@/lib/provenance/origin";
+import { createWithObservation } from "@/lib/provenance/write";
 import { normalizeMd5, uploadBufferToS3 } from "@/lib/s3";
 import { sourceContentHash } from "@/lib/source-hash";
 import { inngest } from "../client";
@@ -264,23 +266,44 @@ export const processInboxEmail = inngest.createFunction(
                 .map((d) => d.id)
             : [];
 
-          const ticket = await prisma.workOrderTicket.create({
-            data: {
-              summary: wo.summary,
-              body: markdown,
-              category: wo.category,
-              scheduledAt: parseScheduledAt(wo.scheduledAt),
-              suggestedAssignee: wo.suggestedAssignee,
-              sourceLabel: email.from,
-              creatorId: automation.id,
-              departments: {
-                connect: departmentIds.map((id) => ({ id })),
+          // EMAIL, with the automation user as the actor.
+          const origin = await sourceRecordOrigin(sourceId);
+          const fields = {
+            summary: wo.summary,
+            body: markdown,
+            category: wo.category,
+            scheduledAt: parseScheduledAt(wo.scheduledAt),
+          };
+          const ticket = await prisma.$transaction((tx) =>
+            createWithObservation(
+              tx,
+              {
+                entityType: "WORK_ORDER",
+                fields: { ...fields, departments: departmentIds },
+                origin,
+                sourceRecordId: sourceId,
               },
-              sourceLinks: {
-                create: { sourceRecordId: sourceId, sourceType: "Source" },
-              },
-            },
-          });
+              (raw) =>
+                raw.workOrderTicket.create({
+                  data: {
+                    ...fields,
+                    suggestedAssignee: wo.suggestedAssignee,
+                    sourceLabel: email.from,
+                    creatorId: automation.id,
+                    departments: {
+                      connect: departmentIds.map((id) => ({ id })),
+                    },
+                    sourceLinks: {
+                      create: {
+                        sourceRecordId: sourceId,
+                        sourceType: "Source",
+                      },
+                    },
+                  },
+                  select: { id: true },
+                }),
+            ),
+          );
           return ticket.id;
         },
       );

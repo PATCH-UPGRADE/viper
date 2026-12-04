@@ -1,10 +1,15 @@
-import { assetNameSelect, getAssetDisplayName } from "@/features/assets/utils";
+import {
+  CREATE_TRANSACTION_TIMEOUT_MS,
+  createAssetTickets,
+  parentFieldsSelect,
+} from "@/features/tracking/server/asset-tickets";
 import {
   SourceChannel,
   TicketCategory,
   TicketStatus,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { createWithObservation } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
 
 type SampleTicket = {
@@ -423,45 +428,6 @@ const SEEN_BEFORE_COMMENT = new Date("2026-06-19T09:00:00Z");
 
 const SEEN_AFTER_COMMENT = new Date("2026-06-21T09:00:00Z");
 
-// Mirrors createAssetTicket() in src/features/tracking/server/asset-tickets.ts
-// (not imported directly — that module is 'server-only', which this
-// standalone seed script isn't). Keep in sync if that shape changes.
-async function seedAssetTicket(
-  parentTicket: {
-    id: string;
-    summary: string;
-    category: TicketCategory;
-    sourceLabel: string | null;
-    scheduledAt: Date | null;
-  },
-  assetId: string,
-  userId: string,
-) {
-  const asset = await prisma.asset.findUniqueOrThrow({
-    where: { id: assetId },
-    select: assetNameSelect,
-  });
-  await prisma.workOrderTicket.create({
-    data: {
-      summary: `${parentTicket.summary} — ${getAssetDisplayName(asset)}`,
-      category: parentTicket.category,
-      sourceLabel: parentTicket.sourceLabel,
-      scheduledAt: parentTicket.scheduledAt,
-      creatorId: userId,
-      parentId: parentTicket.id,
-      ticket: { create: { assetId, parentTicketId: parentTicket.id } },
-    },
-  });
-  await prisma.ticketActivity.create({
-    data: {
-      ticketId: parentTicket.id,
-      userId,
-      type: "ASSET_ATTACHED",
-      data: { assetId, assetLabel: getAssetDisplayName(asset) },
-    },
-  });
-}
-
 async function createWorkOrderTicket(
   ticket: SampleTicket,
   userId: string,
@@ -516,70 +482,102 @@ async function createWorkOrderTicket(
         })
       : [];
 
-  const created = await prisma.workOrderTicket.create({
-    data: {
-      summary: ticket.summary,
-      body: ticket.description,
-      status: ticket.status,
-      category: ticket.category,
-      sourceLabel: ticket.sourceLabel,
-      sourceLinks: ticket.isEmail
-        ? {
-            create: [
-              {
-                sourceRecord: {
-                  create: {
-                    channel: SourceChannel.Email,
-                    raw: {},
-                    contentHash: sourceContentHash({}, null),
-                  },
-                },
-              },
-            ],
-          }
-        : undefined,
-      departments: {
-        connect: departments.map((d) => ({ id: d.id })),
-      },
-      parentId,
-      creatorId: userId,
-      assigneeId: userId,
-      // Stamp lastCommentAt for commented tickets, and the user's last-seen
-      // before/after it to drive a realistic read/unread mix.
-      lastCommentAt: ticket.comments?.length ? COMMENTED_AT : null,
-      seenBy: {
-        create: [
-          {
-            userId,
-            seenAt:
-              ticket.comments?.length && ticket.commentsUnread
-                ? SEEN_BEFORE_COMMENT
-                : SEEN_AFTER_COMMENT,
+  // Created first, so the ticket's CREATE can point at it.
+  const email = ticket.isEmail
+    ? await prisma.sourceRecord.create({
+        data: {
+          channel: SourceChannel.Email,
+          raw: {},
+          contentHash: sourceContentHash({}, null),
+        },
+        select: { id: true },
+      })
+    : null;
+
+  const origin = { source: "MANUAL", actorUserId: userId } as const;
+  const fields = {
+    summary: ticket.summary,
+    body: ticket.description,
+    status: ticket.status,
+    category: ticket.category,
+    assigneeId: userId,
+    scheduledAt: ticket.scheduledAt,
+  };
+  const assetIds = linkedAssets.map((asset) => asset.id);
+
+  // The sub-tickets are created with the ticket, so its CREATE states them as
+  // its assets.
+  return prisma.$transaction(
+    (tx) =>
+      createWithObservation(
+        tx,
+        {
+          entityType: "WORK_ORDER",
+          fields: {
+            ...fields,
+            departments: departments.map((d) => d.id),
+            assets: assetIds,
           },
-        ],
-      },
-      scheduledAt: ticket.scheduledAt,
-      vulnerabilities: { connect: linkedVulns.map((v) => ({ id: v.id })) },
-      remediations: {
-        connect: linkedRemediations.map((r) => ({ id: r.id })),
-      },
-      issues: { connect: linkedIssues.map((i) => ({ id: i.id })) },
-      comments: ticket.comments?.length
-        ? {
-            create: ticket.comments.map((body) => ({
-              body,
-              authorId: userId,
-            })),
-          }
-        : undefined,
-    },
-  });
-
-  for (const asset of linkedAssets) {
-    await seedAssetTicket(created, asset.id, userId);
-  }
-
-  return created;
+          origin,
+          sourceRecordId: email?.id,
+        },
+        async (raw) => {
+          const created = await raw.workOrderTicket.create({
+            data: {
+              ...fields,
+              sourceLabel: ticket.sourceLabel,
+              sourceLinks: email
+                ? { create: { sourceRecordId: email.id } }
+                : undefined,
+              departments: {
+                connect: departments.map((d) => ({ id: d.id })),
+              },
+              parentId,
+              creatorId: userId,
+              // Stamp lastCommentAt for commented tickets, and the user's
+              // last-seen before/after it to drive a realistic read/unread mix.
+              lastCommentAt: ticket.comments?.length ? COMMENTED_AT : null,
+              seenBy: {
+                create: [
+                  {
+                    userId,
+                    seenAt:
+                      ticket.comments?.length && ticket.commentsUnread
+                        ? SEEN_BEFORE_COMMENT
+                        : SEEN_AFTER_COMMENT,
+                  },
+                ],
+              },
+              vulnerabilities: {
+                connect: linkedVulns.map((v) => ({ id: v.id })),
+              },
+              remediations: {
+                connect: linkedRemediations.map((r) => ({ id: r.id })),
+              },
+              issues: { connect: linkedIssues.map((i) => ({ id: i.id })) },
+              comments: ticket.comments?.length
+                ? {
+                    create: ticket.comments.map((body) => ({
+                      body,
+                      authorId: userId,
+                    })),
+                  }
+                : undefined,
+            },
+            select: { id: true, ...parentFieldsSelect },
+          });
+          await createAssetTickets(tx, {
+            parentTicketId: created.id,
+            parent: created,
+            assets: assetIds,
+            origin,
+            actorId: userId,
+          });
+          return created;
+        },
+      ),
+    { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
+  );
 }
 
 export async function seedWorkOrderTickets(userId: string) {
@@ -593,6 +591,7 @@ export async function seedWorkOrderTickets(userId: string) {
     const created = await createWorkOrderTicket(parent, userId, null);
     idBySummary.set(created.summary, created.id);
     parentCount++;
+    // TODO VW-605 (PR 10): each child is a PATCH of the parent's children.
     for (const child of parent.children ?? []) {
       const createdChild = await createWorkOrderTicket(
         child,
@@ -622,6 +621,7 @@ async function seedRelatedTicketLinks(
       throw new Error(`Related-ticket seed: missing "${a}" or "${b}"`);
     }
     const [ticketAId, ticketBId] = aId < bId ? [aId, bId] : [bId, aId];
+    // TODO VW-605 (PR 10): a PATCH of each ticket's links.
     await prisma.workOrderTicketLink.create({
       data: { ticketAId, ticketBId, reason },
     });

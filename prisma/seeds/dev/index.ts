@@ -42,5 +42,5 @@ export async function seedDemoData() {
   await seedWorkOrderTickets(seedUser.id);
   await seedCalendarWorkOrders(seedUser.id);
   // After the vulnerabilities, whose CPEs create the matchings it links to.
-  await seedFleetAdvisoryNotification();
+  await seedFleetAdvisoryNotification(seedUser.id);
 }

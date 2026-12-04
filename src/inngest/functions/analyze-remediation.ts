@@ -5,7 +5,9 @@ import { triageNotification } from "@/features/inbox/agent/triage";
 import { persistTriageResult } from "@/features/inbox/agent/triage/persist";
 import { sortNotificationVulnerabilities } from "@/features/inbox/agent/vex";
 import { Prisma, SourceChannel, SourceLinkType } from "@/generated/prisma";
+import { getAutomationUser } from "@/lib/automation-user";
 import prisma from "@/lib/db";
+import { createWithObservation } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
 import { inngest } from "../client";
 
@@ -63,6 +65,12 @@ async function prepareRemediationNotification(
   const markdown = remediation.narrative || remediation.description || null;
   const raw = { remediationId };
 
+  // The TA4 record that states the remediation is created below, in the same
+  // transaction, so sourceRecordOrigin can't read it. This is what it would
+  // return for a TA4 record.
+  const automation = await getAutomationUser();
+  const origin = { source: "API_CLIENT", actorUserId: automation.id } as const;
+
   try {
     return await prisma.$transaction(async (tx) => {
       // The record and what it names come first. A TA4 submission states its
@@ -81,19 +89,29 @@ async function prepareRemediationNotification(
           remediations: { create: { remediationId } },
         },
       });
-      const notification = await tx.notification.create({
-        data: {
-          type: "UpdateAvailable",
-          title,
-          summary,
-          sourceLinks: {
-            create: {
-              sourceRecordId: source.id,
-              sourceType: SourceLinkType.Source,
-            },
-          },
+      const fields = { type: "UpdateAvailable", title, summary } as const;
+      const notification = await createWithObservation(
+        tx,
+        {
+          entityType: "NOTIFICATION",
+          fields,
+          origin,
+          sourceRecordId: source.id,
         },
-      });
+        (raw) =>
+          raw.notification.create({
+            data: {
+              ...fields,
+              sourceLinks: {
+                create: {
+                  sourceRecordId: source.id,
+                  sourceType: SourceLinkType.Source,
+                },
+              },
+            },
+            select: { id: true },
+          }),
+      );
       return { notificationId: notification.id, sourceId: source.id };
     });
   } catch (e) {

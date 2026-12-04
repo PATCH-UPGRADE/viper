@@ -56,6 +56,7 @@ const groups = {
 export const assetEntity = {
   model: "Asset",
   fields,
+  sets: {},
   groups,
   jsonFields: ["location", "utilization"],
   emptyIsNull: ["ip", "hostname", "macAddress", "serialNumber"],

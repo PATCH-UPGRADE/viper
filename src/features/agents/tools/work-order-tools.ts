@@ -22,6 +22,7 @@ import {
 } from "@/features/work-orders/server/targets";
 import { TicketStatus } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { createWithObservation } from "@/lib/provenance/write";
 import { TOOL_REJECTED_PREFIX } from "../shared/build-graph";
 
 /**
@@ -177,27 +178,38 @@ const makeProposeWorkOrder = (userId: string) =>
       // the submitter files one order per child and records the platform's id
       // on it. Each child inherits the parent's draft state, so a proposal that
       // is never approved stays off the board and off the asset's work orders.
+      // A draft is written without history: approving it writes the CREATE.
+      const origin = { source: "AUTOMATION", actorUserId: userId } as const;
       const draft = await prisma.$transaction(async (tx) => {
-        const parent = await tx.workOrderTicket.create({
-          data: {
-            summary: input.summary,
-            body: input.description,
-            category: input.category,
-            status: TicketStatus.TO_DO,
-            scheduledAt,
-            // Hidden from the tracking board until it is approved.
-            isDraft: true,
-            creatorId: userId,
-            departments: { connect: departmentIds.map((id) => ({ id })) },
-            ...draftTargetFields(target ?? null, payload),
-          },
-          select: { id: true, ...parentFieldsSelect },
-        });
+        const fields = {
+          summary: input.summary,
+          body: input.description,
+          category: input.category,
+          status: TicketStatus.TO_DO,
+          scheduledAt,
+        };
+        const parent = await createWithObservation(
+          tx,
+          { entityType: "WORK_ORDER", fields, origin },
+          (raw) =>
+            raw.workOrderTicket.create({
+              data: {
+                ...fields,
+                // Hidden from the tracking board until it is approved.
+                isDraft: true,
+                creatorId: userId,
+                departments: { connect: departmentIds.map((id) => ({ id })) },
+                ...draftTargetFields(target ?? null, payload),
+              },
+              select: { id: true, ...parentFieldsSelect },
+            }),
+        );
 
         await createAssetTickets(tx, {
           parentTicketId: parent.id,
           parent,
           assets: covered,
+          origin,
           actorId: userId,
         });
         return parent;

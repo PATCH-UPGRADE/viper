@@ -5,6 +5,7 @@ import {
   applyObservation,
   createWithObservation,
   deleteWithObservation,
+  promoteDraft,
 } from "../write";
 
 vi.mock("server-only", () => ({}));
@@ -75,10 +76,39 @@ function makeTx() {
     workOrderTicket: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         tickets.get(where.id) ?? null,
-      update: async ({ where, data }: { where: { id: string }; data: Row }) => {
-        Object.assign(tickets.get(where.id)!, data);
+      update: async ({ where, data }: { where: { id: string }; data: Row }) =>
+        Object.assign(tickets.get(where.id)!, data),
+      // The column defaults of `work_order_ticket`. A set is stored on the row
+      // as its member ids.
+      create: async ({ data }: { data: Row }) => {
+        const row = {
+          id: "ticket_1",
+          status: "TO_DO",
+          priority: "Unsorted",
+          isDraft: false,
+          departments: [],
+          ...data,
+        };
+        tickets.set(row.id, row);
+        return row;
       },
+      delete: async ({ where }: { where: { id: string } }) => {
+        const row = tickets.get(where.id);
+        tickets.delete(where.id);
+        return row;
+      },
+      findMany: async () => [],
     },
+    department: {
+      findMany: async ({ where }: { where: { tickets: { some: Row } } }) =>
+        (
+          tickets.get(where.tickets.some.id as string)?.departments as string[]
+        ).map((id) => ({ id })),
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        names[where.id] ? { name: names[where.id] } : null,
+    },
+    assetTicket: { findMany: async () => [] },
+    workOrderTicketLink: { findMany: async () => [] },
     observation: {
       create: async ({ data }: { data: Row }) => {
         const seq = observations.length + 1;
@@ -89,15 +119,18 @@ function makeTx() {
       findFirst: async ({
         where,
       }: {
-        where: Row & { kind: { in: string[] } };
+        where: Row & { kind: string | { in: string[] } };
       }) =>
         observations.findLast(
           (o) =>
             o.entityType === where.entityType &&
             o.entityId === where.entityId &&
-            o.source === where.source &&
-            o.integrationId === where.integrationId &&
-            where.kind.in.includes(o.kind as string),
+            (!("source" in where) || o.source === where.source) &&
+            (!("integrationId" in where) ||
+              o.integrationId === where.integrationId) &&
+            (typeof where.kind === "string"
+              ? o.kind === where.kind
+              : where.kind.in.includes(o.kind as string)),
         ) ?? null,
     },
     fieldChange: {
@@ -516,6 +549,100 @@ describe("the schedule field group", () => {
   it("keeps an end that is after the new start", async () => {
     await moveStart(new Date("2026-12-01T11:00:00Z"));
     expect(lastChanges().map(([field]) => field)).toEqual(["scheduledAt"]);
+  });
+});
+
+describe("a set-valued field", () => {
+  it("gets one FieldChange per member, and is stored whole", async () => {
+    Object.assign(db.names, { d1: "Radiology", d2: "ICU" });
+    await createWithObservation(
+      db.tx,
+      {
+        entityType: "WORK_ORDER",
+        fields: {
+          summary: "Patch",
+          departments: ["d2", "d1", "d2"],
+          links: [],
+        },
+        origin: user,
+      },
+      (raw) =>
+        raw.workOrderTicket.create({
+          data: { summary: "Patch", departments: ["d1", "d2"] } as never,
+        }),
+    );
+
+    const radiology = { id: "d1", label: "Radiology" };
+    const icu = { id: "d2", label: "ICU" };
+    // Without order or repeats. An empty set is stated, but has no members.
+    expect(last().fields).toEqual({
+      summary: "Patch",
+      departments: [radiology, icu],
+      links: [],
+    });
+    expect(lastChanges()).toEqual([
+      ["summary", null, "Patch"],
+      ["departments", null, radiology],
+      ["departments", null, icu],
+    ]);
+  });
+});
+
+describe("a draft", () => {
+  const automation = { source: "AUTOMATION", actorUserId: "user_1" } as const;
+  const draft = () =>
+    createWithObservation(
+      db.tx,
+      { entityType: "WORK_ORDER", fields: { summary: "Patch" }, origin: user },
+      (raw) =>
+        raw.workOrderTicket.create({
+          data: { summary: "Patch", isDraft: true },
+        }),
+    );
+  const rename = (summary: string) =>
+    applyObservation(db.tx, {
+      entityType: "WORK_ORDER",
+      entityId: "ticket_1",
+      kind: "PATCH",
+      origin: user,
+      fields: { summary },
+    });
+  const promote = () =>
+    promoteDraft(db.tx, { ticketId: "ticket_1", origin: automation });
+  const ticket = () => db.tickets.get("ticket_1")!;
+
+  it("is written without rows until it is promoted", async () => {
+    await draft();
+    await rename("Patch now");
+    expect(ticket().summary).toBe("Patch now");
+    await deleteWithObservation(
+      db.tx,
+      { entityType: "WORK_ORDER", entityId: "ticket_1", origin: user },
+      (raw) => raw.workOrderTicket.delete({ where: { id: "ticket_1" } }),
+    );
+    expect(db.tickets.size).toBe(0);
+    expect(db.observations).toEqual([]);
+  });
+
+  it("gets one CREATE, from its values, and stays tracked in draft again", async () => {
+    await draft();
+    await promote();
+
+    expect(ticket().isDraft).toBe(false);
+    // Its column defaults and sets count as stated.
+    expect(last()).toMatchObject({
+      kind: "CREATE",
+      ...automation,
+      fields: { summary: "Patch", status: "TO_DO", departments: [] },
+    });
+    expect(lastChanges()).toContainEqual(["status", null, "TO_DO"]);
+
+    // Another plan was accepted, and then this one again.
+    ticket().isDraft = true;
+    await rename("Patch later");
+    await promote();
+    expect(ticket().isDraft).toBe(false);
+    expect(kinds()).toEqual(["CREATE", "PATCH"]);
   });
 });
 

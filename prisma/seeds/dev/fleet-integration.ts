@@ -9,6 +9,10 @@ import {
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { SIEMENS_HEALTHINEERS } from "@/lib/manufacturer-catalog";
+import {
+  createWithObservation,
+  deleteWithObservation,
+} from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
 
 // teamplay Fleet equipment ↔ VIPER asset, keyed by serial number — exactly what
@@ -169,7 +173,7 @@ export async function isFleetAdvisoryNotificationSeeded() {
   return seededAdvisoryCount > 0;
 }
 
-export async function seedFleetAdvisoryNotification() {
+export async function seedFleetAdvisoryNotification(userId: string) {
   console.log("\n🌱 Seeding the Siemens advisory notification...");
 
   const vulnerability = await prisma.vulnerability.findFirst({
@@ -181,67 +185,95 @@ export async function seedFleetAdvisoryNotification() {
     return;
   }
 
+  const origin = { source: "MANUAL", actorUserId: userId } as const;
+
   // Rebuilt rather than upserted, as seedVendors does: a Notification has no
   // natural unique key, so a re-seed would stack a fresh advisory every run.
   // Deleting the notification removes only its links, so the source record,
   // which carries the mappings, is deleted by its own marker.
-  await prisma.notification.deleteMany({
+  const stale = await prisma.notification.findMany({
     where: fleetAdvisoryNotifications,
+    select: { id: true },
   });
+  for (const { id } of stale) {
+    await prisma.$transaction((tx) =>
+      deleteWithObservation(
+        tx,
+        { entityType: "NOTIFICATION", entityId: id, origin },
+        (raw) => raw.notification.delete({ where: { id } }),
+      ),
+    );
+  }
   await prisma.sourceRecord.deleteMany({
     where: { raw: { equals: FLEET_ADVISORY_RAW } },
   });
 
-  await prisma.notification.create({
+  // Created first, so the notification's CREATE can point at it.
+  const sourceRecord = await prisma.sourceRecord.create({
     data: {
-      type: NotificationType.Advisory,
-      title:
-        "Siemens Healthineers advisory: privilege escalation on MAGNETOM and SOMATOM consoles",
-      summary:
-        "Siemens reports a privilege escalation on the MAGNETOM Sola and SOMATOM go.Top service interface. Their field service must apply the firmware update under the teamplay Fleet contract.",
-      priority: Priority.High,
-      priorityReasonWhy:
-        "Two single-unit imaging systems, and the fix needs a vendor visit rather than a local patch.",
-      hospitalImpact: {
-        byline: "Both radiology scanners need a Siemens service visit",
-        impactStatement:
-          "The MAGNETOM Sola and SOMATOM go.Top each need a firmware update only Siemens can apply. Each visit takes the scanner out of service for its duration.",
-        careAreas: "Radiology, Emergency",
-        likelihood:
-          "Exploitation needs a local console account, so the risk is insider or physical access rather than remote attack.",
-      },
-      sourceLinks: {
+      channel: SourceChannel.Email,
+      tlp: Tlp.AMBER,
+      raw: FLEET_ADVISORY_RAW,
+      markdown: FLEET_ADVISORY_MARKDOWN,
+      contentHash: sourceContentHash(
+        FLEET_ADVISORY_RAW,
+        FLEET_ADVISORY_MARKDOWN,
+      ),
+      vulnerabilities: {
         create: {
-          sourceRecord: {
-            create: {
-              channel: SourceChannel.Email,
-              tlp: Tlp.AMBER,
-              raw: FLEET_ADVISORY_RAW,
-              markdown: FLEET_ADVISORY_MARKDOWN,
-              contentHash: sourceContentHash(
-                FLEET_ADVISORY_RAW,
-                FLEET_ADVISORY_MARKDOWN,
-              ),
-              vulnerabilities: {
-                create: {
-                  vulnerabilityId: vulnerability.id,
-                  confidence: ConfidenceLevel.Matched,
-                  reasonWhy: "The advisory names this CVE directly.",
-                },
-              },
-              deviceGroupMatchings: {
-                create: vulnerability.deviceGroupMatchings.map((matching) => ({
-                  deviceGroupMatchingId: matching.id,
-                  confidence: ConfidenceLevel.Matched,
-                  reasonWhy: "The advisory names this make and model.",
-                })),
-              },
-            },
-          },
+          vulnerabilityId: vulnerability.id,
+          confidence: ConfidenceLevel.Matched,
+          reasonWhy: "The advisory names this CVE directly.",
         },
       },
+      deviceGroupMatchings: {
+        create: vulnerability.deviceGroupMatchings.map((matching) => ({
+          deviceGroupMatchingId: matching.id,
+          confidence: ConfidenceLevel.Matched,
+          reasonWhy: "The advisory names this make and model.",
+        })),
+      },
     },
+    select: { id: true },
   });
+
+  const fields = {
+    type: NotificationType.Advisory,
+    title:
+      "Siemens Healthineers advisory: privilege escalation on MAGNETOM and SOMATOM consoles",
+    summary:
+      "Siemens reports a privilege escalation on the MAGNETOM Sola and SOMATOM go.Top service interface. Their field service must apply the firmware update under the teamplay Fleet contract.",
+    priority: Priority.High,
+    priorityReasonWhy:
+      "Two single-unit imaging systems, and the fix needs a vendor visit rather than a local patch.",
+    hospitalImpact: {
+      byline: "Both radiology scanners need a Siemens service visit",
+      impactStatement:
+        "The MAGNETOM Sola and SOMATOM go.Top each need a firmware update only Siemens can apply. Each visit takes the scanner out of service for its duration.",
+      careAreas: "Radiology, Emergency",
+      likelihood:
+        "Exploitation needs a local console account, so the risk is insider or physical access rather than remote attack.",
+    },
+  };
+  await prisma.$transaction((tx) =>
+    createWithObservation(
+      tx,
+      {
+        entityType: "NOTIFICATION",
+        fields,
+        origin,
+        sourceRecordId: sourceRecord.id,
+      },
+      (raw) =>
+        raw.notification.create({
+          data: {
+            ...fields,
+            sourceLinks: { create: { sourceRecordId: sourceRecord.id } },
+          },
+          select: { id: true },
+        }),
+    ),
+  );
 
   console.log(
     `✅ Seeded advisory notification covering ${vulnerability.deviceGroupMatchings.length} device group matching(s)`,

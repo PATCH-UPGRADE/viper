@@ -47,6 +47,17 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
+const { mockPromoteDraft } = vi.hoisted(() => ({ mockPromoteDraft: vi.fn() }));
+
+vi.mock("@/lib/provenance/write", () => ({
+  promoteDraft: mockPromoteDraft,
+  createWithObservation: vi.fn(
+    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+    async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
+      create(tx),
+  ),
+}));
+
 vi.mock("@/lib/auth-utils", () => ({
   getSession: mockGetSession,
   verifyApiKey: vi.fn(),
@@ -247,6 +258,9 @@ describe("mitigationRouter.accept", () => {
   });
 
   it("marks the plan accepted and promotes its drafts to real tickets", async () => {
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([
+      { id: "wo-1", deviceGroups: [] },
+    ]);
     const caller = setup();
 
     await caller.accept({ planId: PLAN_ID });
@@ -268,9 +282,9 @@ describe("mitigationRouter.accept", () => {
       },
       data: { isDraft: true },
     });
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { mitigationPlanId: PLAN_ID },
-      data: { isDraft: false },
+    expect(mockPromoteDraft).toHaveBeenCalledExactlyOnceWith(mockPrisma, {
+      ticketId: "wo-1",
+      origin: { source: "AUTOMATION", actorUserId: FAKE_USER_ID },
     });
   });
 
@@ -289,7 +303,8 @@ describe("mitigationRouter.accept", () => {
     );
   });
 
-  it("applies the user's edits before promoting the drafts", async () => {
+  // The CREATE holds the draft as it was proposed, so the edits come after it.
+  it("promotes the drafts before it applies the user's edits", async () => {
     mockPrisma.workOrderTicket.findMany.mockResolvedValue([
       { id: "wo-1", deviceGroups: [] },
       { id: "wo-2", deviceGroups: [] },
@@ -319,10 +334,9 @@ describe("mitigationRouter.accept", () => {
         data: expect.objectContaining({ assignee: { disconnect: true } }),
       }),
     );
-    expect(mockPrisma.workOrderTicket.updateMany).toHaveBeenCalledWith({
-      where: { mitigationPlanId: PLAN_ID },
-      data: { isDraft: false },
-    });
+    expect(mockPromoteDraft.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      mockPrisma.workOrderTicket.update.mock.invocationCallOrder[0],
+    );
   });
 
   it("rejects edits for work orders that belong to another plan", async () => {

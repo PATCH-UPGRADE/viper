@@ -16,6 +16,18 @@ const { mockPrisma, writes } = vi.hoisted(() => {
   return { mockPrisma, writes };
 });
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+// The provenance rows are tested in write.test.ts. Here a create only runs its
+// callback.
+vi.mock("@/lib/provenance/write", () => ({
+  createWithObservation: vi.fn(
+    // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
+    async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
+      create(tx),
+  ),
+}));
+vi.mock("@/lib/automation-user", () => ({
+  getAutomationUser: async () => ({ id: "auto" }),
+}));
 
 // The Inngest client pulls in the whole event-schema graph; the function under
 // test only needs `createFunction` to hand back its handler.
@@ -122,6 +134,7 @@ describe("a new TA4 submission", () => {
           create: { sourceRecordId: "src-1", sourceType: "Source" },
         },
       },
+      select: { id: true },
     });
     expect(result).toMatchObject({
       notificationId: "notif-1",

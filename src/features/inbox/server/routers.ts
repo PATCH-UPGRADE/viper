@@ -685,6 +685,8 @@ export const notificationsRouter = createTRPCRouter({
           select: { type: true, priority: true },
         });
 
+        // TODO VW-605 (PR 13): a PATCH from requestOrigin, instead of a
+        // FieldCorrection.
         const notification = await tx.notification.update({
           where: { id },
           data: changes,

@@ -157,9 +157,16 @@ describe("propose_work_order", () => {
 
     beforeEach(() => {
       create.mockResolvedValue({ id: "t-1" });
+      // The real createWithObservation reads the draft back, and writes no
+      // history for it: the client has no observation to write one with.
       mockPrisma.$transaction.mockImplementation(
         async (fn: (tx: unknown) => unknown) =>
-          fn({ workOrderTicket: { create } }),
+          fn({
+            workOrderTicket: {
+              create,
+              findUnique: async () => ({ id: "t-1", isDraft: true }),
+            },
+          }),
       );
       mockDepartments.mockResolvedValue(["dept-it"]);
     });

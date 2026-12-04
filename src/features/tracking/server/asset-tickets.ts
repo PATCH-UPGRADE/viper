@@ -9,7 +9,17 @@ import { lockedFieldsFor } from "@/features/work-orders/server/push-edit";
 import type { Priority, TicketCategory } from "@/generated/prisma";
 import { TicketStatus } from "@/generated/prisma";
 import type { TransactionClient } from "@/lib/db";
+import type {
+  ObservationOrigin,
+  ProvenanceTransaction,
+} from "@/lib/provenance/types";
+import { createWithObservation } from "@/lib/provenance/write";
 import { recordAssetActivity } from "./activities";
+
+// Each asset costs about six sequential queries inside the transaction that
+// creates its sub-ticket: tens of milliseconds per query on hosted Postgres, so
+// 50 assets can pass Prisma's five-second default.
+export const CREATE_TRANSACTION_TIMEOUT_MS = 20_000;
 
 interface ParentFields {
   summary: string;
@@ -68,13 +78,20 @@ export async function attachExternalMapping(
 // (copying summary/body/category/etc. from the parent) and its AssetTicket
 // join row. Idempotent: returns the existing child ticket id if one already
 // exists for this (parentTicketId, assetId) pair instead of creating another.
+//
+// The child gets its own CREATE. A child of a draft is a draft, so it gets
+// none until it is promoted.
+// TODO VW-605 (PR 10): attaching to an existing parent also writes a PATCH of
+// the parent's `assets`. A parent created with its children states them in its
+// own CREATE instead.
 export async function createAssetTicket(
-  tx: TransactionClient,
+  tx: ProvenanceTransaction,
   params: {
     parentTicketId: string;
     assetId: string;
+    origin: ObservationOrigin;
+    /** For TicketActivity, until PR 12 drops it. */
     actorId: string;
-    externalMapping?: ExternalMappingInput;
     /**
      * The parent's copied fields and the asset's labels, when the caller has
      * already read them. Creating N children otherwise re-reads the same parent
@@ -84,22 +101,13 @@ export async function createAssetTicket(
     asset?: AssetNameSource;
   },
 ): Promise<string> {
-  const { parentTicketId, assetId, actorId, externalMapping } = params;
+  const { parentTicketId, assetId, origin, actorId } = params;
 
   const existing = await tx.assetTicket.findUnique({
     where: { parentTicketId_assetId: { parentTicketId, assetId } },
     select: { ticketId: true },
   });
-  if (existing) {
-    // The child is already here, but the mapping may not be: a retry that files
-    // on the vendor platform a second time arrives with an id the first attempt
-    // never recorded. Dropping it would leave a dispatched order untracked, and
-    // the next inbound sync would file a duplicate ticket for it.
-    if (externalMapping) {
-      await attachExternalMapping(tx, existing.ticketId, externalMapping);
-    }
-    return existing.ticketId;
-  }
+  if (existing) return existing.ticketId;
 
   const [parent, asset] = await Promise.all([
     params.parent ??
@@ -114,28 +122,33 @@ export async function createAssetTicket(
       }),
   ]);
 
-  const child = await tx.workOrderTicket.create({
-    data: {
-      summary: `${parent.summary} — ${getAssetDisplayName(asset)}`,
-      body: parent.body,
-      category: parent.category,
-      priority: parent.priority,
-      scheduledAt: parent.scheduledAt,
-      sourceLabel: parent.sourceLabel,
-      // A child is as visible as its parent. A child of a draft that stayed
-      // visible would put an unapproved proposal on the asset's work orders.
-      isDraft: parent.isDraft,
-      ...(parent.creatorId && {
-        creator: { connect: { id: parent.creatorId } },
+  const fields = {
+    summary: `${parent.summary} — ${getAssetDisplayName(asset)}`,
+    body: parent.body,
+    category: parent.category,
+    priority: parent.priority,
+    scheduledAt: parent.scheduledAt,
+  };
+  const child = await createWithObservation(
+    tx,
+    { entityType: "WORK_ORDER", fields, origin },
+    (raw) =>
+      raw.workOrderTicket.create({
+        data: {
+          ...fields,
+          sourceLabel: parent.sourceLabel,
+          // A child is as visible as its parent. A child of a draft that stayed
+          // visible would put an unapproved proposal on the asset's work orders.
+          isDraft: parent.isDraft,
+          ...(parent.creatorId && {
+            creator: { connect: { id: parent.creatorId } },
+          }),
+          parent: { connect: { id: parentTicketId } },
+          ticket: { create: { assetId, parentTicketId } },
+        },
+        select: { id: true },
       }),
-      parent: { connect: { id: parentTicketId } },
-      ticket: { create: { assetId, parentTicketId } },
-      ...(externalMapping && {
-        externalMapping: { create: externalMapping },
-      }),
-    },
-    select: { id: true },
-  });
+  );
 
   await recordAssetActivity(
     tx,
@@ -155,15 +168,16 @@ export async function createAssetTicket(
  * not. An asset listed twice gets one child.
  */
 export async function createAssetTickets(
-  tx: TransactionClient,
+  tx: ProvenanceTransaction,
   params: {
     parentTicketId: string;
     parent: ParentFields;
     assets: ReadonlyArray<string | (AssetNameSource & { id: string })>;
+    origin: ObservationOrigin;
     actorId: string;
   },
 ): Promise<void> {
-  const { parentTicketId, parent, actorId } = params;
+  const { parentTicketId, parent, origin, actorId } = params;
   const attachedAssetIds = new Set<string>();
   for (const asset of params.assets) {
     const assetId = typeof asset === "string" ? asset : asset.id;
@@ -173,6 +187,7 @@ export async function createAssetTickets(
     await createAssetTicket(tx, {
       parentTicketId,
       assetId,
+      origin,
       actorId,
       parent,
       asset: typeof asset === "string" ? undefined : asset,
@@ -184,14 +199,15 @@ export async function createAssetTickets(
 // group matches at least one of them and creates an AssetTicket for each,
 // parented to parentTicketId.
 export async function attachMatchingAssets(
-  tx: TransactionClient,
+  tx: ProvenanceTransaction,
   params: {
     parentTicketId: string;
     matchingIds: string[];
+    origin: ObservationOrigin;
     actorId: string;
   },
 ): Promise<void> {
-  const { parentTicketId, matchingIds, actorId } = params;
+  const { parentTicketId, matchingIds, origin, actorId } = params;
   if (matchingIds.length === 0) return;
 
   const assets = await assetsForMatchings(tx, matchingIds);
@@ -203,7 +219,13 @@ export async function attachMatchingAssets(
     select: parentFieldsSelect,
   });
 
-  await createAssetTickets(tx, { parentTicketId, parent, assets, actorId });
+  await createAssetTickets(tx, {
+    parentTicketId,
+    parent,
+    assets,
+    origin,
+    actorId,
+  });
 }
 
 // Walks up the ticket's parent chain: if every child of the parent is now

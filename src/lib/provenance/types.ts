@@ -96,10 +96,30 @@ export type FieldWithMark<F, Mark extends FieldMark> = {
   [K in keyof F]: F[K] extends Mark ? K : never;
 }[keyof F];
 
+/**
+ * A set-valued field, like the assets of a ticket. It has one name in the
+ * history, and its members are compared by id and without order.
+ */
+export interface SetDefinition<M extends Prisma.ModelName> {
+  /** The relations its members are read from. Each is marked `tracked`. */
+  relations: readonly (keyof ModelPayload<M>["objects"])[];
+  /** The ids of its members. */
+  read(tx: ProvenanceTransaction, id: string): Promise<string[]>;
+  /** The name of a member. */
+  label(tx: ProvenanceTransaction, id: string): Promise<string | undefined>;
+}
+
 /** What the write functions need to know about a tracked model. */
 export interface EntityDefinition<M extends Prisma.ModelName> {
   model: M;
   fields: FieldMap<M>;
+  /** Set-valued fields, by the name the history uses. */
+  sets: Record<string, SetDefinition<M>>;
+  /**
+   * Whether a row is a draft. A draft that was never promoted, so has no
+   * CREATE, is written without any rows.
+   */
+  isDraft?(row: Record<string, unknown>): boolean;
   /** Fields that are only valid together, so they are applied together. */
   groups: Record<string, readonly (keyof ModelScalars<M>)[]>;
   /** JSON columns, which Prisma clears with DbNull and not with null. */

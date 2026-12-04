@@ -3,6 +3,8 @@ import type { GetStepTools } from "inngest";
 import type { inngest } from "@/inngest/client";
 import type { PdfAttachment } from "@/lib/agent-messages";
 import prisma from "@/lib/db";
+import { sourceRecordOrigin } from "@/lib/provenance/origin";
+import { createWithObservation } from "@/lib/provenance/write";
 import { classifyNotification } from "./agent/classify";
 import { persistMitigationPlans } from "./agent/mitigation/persist";
 import type { InboundEmail } from "./agent/prompt";
@@ -76,6 +78,7 @@ export async function runNotificationPipeline({
     const tlp = known?.tlp ?? result.tlp;
 
     if (result.action === "update") {
+      // TODO VW-605 (PR 13): a PATCH from this source record.
       await prisma.$transaction(async (tx) => {
         await tx.notification.update({
           where: { id: result.notificationId },
@@ -103,17 +106,34 @@ export async function runNotificationPipeline({
       return result.notificationId;
     }
 
+    // Whoever sent the record. Read before the transaction, because it uses
+    // its own connection.
+    const origin = await sourceRecordOrigin(sourceId);
     return prisma.$transaction(async (tx) => {
-      const notification = await tx.notification.create({
-        data: {
-          type: result.type,
-          title: result.title,
-          summary: result.summary,
-          sourceLinks: {
-            create: { sourceRecordId: sourceId, sourceType: "Source" },
-          },
+      const fields = {
+        type: result.type,
+        title: result.title,
+        summary: result.summary,
+      };
+      const notification = await createWithObservation(
+        tx,
+        {
+          entityType: "NOTIFICATION",
+          fields,
+          origin,
+          sourceRecordId: sourceId,
         },
-      });
+        (raw) =>
+          raw.notification.create({
+            data: {
+              ...fields,
+              sourceLinks: {
+                create: { sourceRecordId: sourceId, sourceType: "Source" },
+              },
+            },
+            select: { id: true },
+          }),
+      );
       if (tlp) {
         await tx.sourceRecord.update({
           where: { id: sourceId },

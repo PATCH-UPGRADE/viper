@@ -29,6 +29,8 @@ import {
   createPaginatedResponse,
   paginationInputSchema,
 } from "@/lib/pagination";
+import { requestOrigin } from "@/lib/provenance/origin";
+import { createWithObservation, promoteDraft } from "@/lib/provenance/write";
 import {
   createSortParser,
   fetchPaginated,
@@ -69,6 +71,7 @@ import {
   snapshotBeforeUpdate,
 } from "./activities";
 import {
+  CREATE_TRANSACTION_TIMEOUT_MS,
   cascadeDoneStatus,
   createAssetTicket,
   createAssetTickets,
@@ -316,12 +319,6 @@ const withUnreadFlag = <T extends { seenBy: { seenAt: Date }[] }>(
 
 const badRequest = (message: string) =>
   new TRPCError({ code: "BAD_REQUEST", message });
-
-// Each linked asset costs three sequential queries inside the create
-// transaction: about 6 ms per asset on local Postgres, and tens of
-// milliseconds per query on hosted Postgres, so 50 assets can pass Prisma's
-// five-second default.
-const CREATE_TRANSACTION_TIMEOUT_MS = 20_000;
 
 // The fields a user edits on a ticket. `create` takes them whole, `update`
 // takes any subset.
@@ -783,23 +780,44 @@ export const trackingRouter = createTRPCRouter({
       return prisma
         .$transaction(
           async (tx) => {
-            const parent = await tx.workOrderTicket.create({
-              data: {
-                ...fields,
-                body: fields.body?.trim() || null,
-                creatorId: ctx.auth.user.id,
-                departments: { connect: departmentIds.map((id) => ({ id })) },
+            const origin = requestOrigin(ctx.auth);
+            const stated = { ...fields, body: fields.body?.trim() || null };
+            // The children are created with the parent, so its CREATE states
+            // them as its assets.
+            const parent = await createWithObservation(
+              tx,
+              {
+                entityType: "WORK_ORDER",
+                fields: {
+                  ...stated,
+                  departments: departmentIds,
+                  assets: uniqueAssetIds,
+                },
+                origin,
               },
-              select: { id: true, ...parentFieldsSelect },
-            });
-            await recordCreationActivity(tx, parent.id);
-
-            await createAssetTickets(tx, {
-              parentTicketId: parent.id,
-              parent,
-              assets,
-              actorId: ctx.auth.user.id,
-            });
+              async (raw) => {
+                const created = await raw.workOrderTicket.create({
+                  data: {
+                    ...stated,
+                    creatorId: ctx.auth.user.id,
+                    departments: {
+                      connect: departmentIds.map((id) => ({ id })),
+                    },
+                  },
+                  select: { id: true, ...parentFieldsSelect },
+                });
+                // TODO VW-605 (PR 12): the CREATE replaces this.
+                await recordCreationActivity(tx, created.id);
+                await createAssetTickets(tx, {
+                  parentTicketId: created.id,
+                  parent: created,
+                  assets,
+                  origin,
+                  actorId: ctx.auth.user.id,
+                });
+                return created;
+              },
+            );
 
             const created = await tx.workOrderTicket.findUniqueOrThrow({
               where: { id: parent.id },
@@ -1120,16 +1138,33 @@ export const trackingRouter = createTRPCRouter({
         tags: ["Work Orders"],
         summary: "Attach an asset to a work-order ticket",
         description:
-          "Link an existing asset to the given work-order ticket. Creates a dedicated child ticket for the asset. Returns the updated ticket detail.",
+          "Link an existing asset to the given work-order ticket. Creates a dedicated child ticket for the asset. Returns the updated ticket detail. A draft work order returns 400.",
       },
     })
     .output(workOrderDetailResponseSchema)
     .mutation(async ({ input, ctx }) => {
       return prisma
         .$transaction(async (tx) => {
+          // A draft gets its per-asset children when it is proposed, in the
+          // same transaction, and approval promotes the children it finds.
+          // An attach that raced an approval could add a draft child that
+          // the approval never saw, which would stay hidden from its asset
+          // with no CREATE. As with linkTicket, a draft isn't committed work,
+          // so it takes no assets until it is approved.
+          const parent = await tx.workOrderTicket.findUnique({
+            where: { id: input.ticketId },
+            select: { isDraft: true },
+          });
+          if (requireExistence(parent, "Ticket").isDraft) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Cannot attach an asset to a draft work order",
+            });
+          }
           await createAssetTicket(tx, {
             parentTicketId: input.ticketId,
             assetId: input.assetId,
+            origin: requestOrigin(ctx.auth),
             actorId: ctx.auth.user.id,
           });
           // Re-fetch so activities and the just-attached asset are in the
@@ -1573,13 +1608,24 @@ export const trackingRouter = createTRPCRouter({
       // never lost. The per-asset children carry the parent's draft state, so
       // they are promoted with it.
       if (ticket.isDraft) {
-        await prisma.workOrderTicket.updateMany({
-          where: {
-            OR: [{ id: ticket.id }, { parentId: ticket.id }],
-            isDraft: true,
+        const origin = {
+          source: "AUTOMATION",
+          actorUserId: ctx.auth.user.id,
+        } as const;
+        await prisma.$transaction(
+          async (tx) => {
+            const drafts = await tx.workOrderTicket.findMany({
+              where: { parentId: ticket.id, isDraft: true },
+              select: { id: true },
+            });
+            await promoteDraft(tx, { ticketId: ticket.id, origin });
+            for (const child of drafts) {
+              await promoteDraft(tx, { ticketId: child.id, origin });
+            }
           },
-          data: { isDraft: false },
-        });
+          { timeout: CREATE_TRANSACTION_TIMEOUT_MS },
+        );
+        // TODO VW-605 (PR 12): the CREATE that promoteDraft wrote replaces this.
         try {
           await recordCreationActivity(prisma, ticket.id);
         } catch (error) {

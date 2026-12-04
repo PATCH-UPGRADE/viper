@@ -12,6 +12,7 @@ import {
   SourceChannel,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import { asRaw } from "@/lib/db-raw";
 import { sourceContentHash } from "@/lib/source-hash";
 import { parseTlp } from "@/lib/tlp";
 
@@ -580,14 +581,14 @@ const seedAdvisory = async (
   // gives: a Notification has no natural unique key, so a re-run would stack a
   // second copy. Deleting the notification cascades its SourceLink; the
   // snapshots go separately because they hang off the mapping, which survives.
-  await prisma.notification.deleteMany({
+  await asRaw(prisma).notification.deleteMany({
     where: {
       sourceLinks: { some: { sourceRecord: { mappingId: mapping.id } } },
     },
   });
   await prisma.sourceRecord.deleteMany({ where: { mappingId: mapping.id } });
 
-  await prisma.notification.create({
+  await asRaw(prisma).notification.create({
     data: {
       type: NotificationType.Advisory,
       title: fixture.copy.title,

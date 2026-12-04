@@ -8,6 +8,7 @@ import {
   TicketCategory,
   type VersionStatus,
 } from "@/generated/prisma";
+import type { HistoryItem } from "@/lib/provenance/read";
 
 // `confidence` is nullable, and `{ not: "Rejected" }` alone also drops NULL rows.
 // Reads across a notification go through `linked` (server/source-links.ts)
@@ -191,14 +192,6 @@ export type AffectedAssetsSummary = {
   NO_ISSUES: AffectedAssetGroupSummary[];
 };
 
-export const fieldCorrectionInclude = {
-  user: { select: { id: true, name: true, image: true } },
-} satisfies Prisma.FieldCorrectionInclude;
-
-export type NotificationFieldCorrection = Prisma.FieldCorrectionGetPayload<{
-  include: typeof fieldCorrectionInclude;
-}> & { isAgent: boolean };
-
 /** Every reader of a notification, for the header read receipts. */
 export const readReceiptSelect = {
   readAt: true,
@@ -224,7 +217,8 @@ export type NotificationDetailWithRelations = Omit<
   })[];
   vulnerabilities: NotificationDetailSourceRecord["vulnerabilities"];
   affectedAssets: AffectedAssetsSummary;
-  fieldCorrections: NotificationFieldCorrection[];
+  /** Each write to the notification, from `readHistory`. */
+  history: HistoryItem[];
   readReceipts: ReadReceipt[];
 };
 

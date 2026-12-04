@@ -3,24 +3,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockPrisma } = vi.hoisted(() => {
+const { mockPrisma, mockApply } = vi.hoisted(() => {
   const prisma = {
-    notification: {
-      findUniqueOrThrow: vi.fn(),
-      update: vi.fn(),
-    },
-    fieldCorrection: {
-      createMany: vi.fn(),
-    },
     $transaction: vi.fn(
       // biome-ignore lint/suspicious/noExplicitAny: callback shape varies
       async (cb: (tx: any) => Promise<unknown>) => cb(prisma),
     ),
   };
-  return { mockPrisma: prisma };
+  return { mockPrisma: prisma, mockApply: vi.fn() };
 });
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+// The provenance rows are tested in write.test.ts.
+vi.mock("@/lib/provenance/write", () => ({ applyObservation: mockApply }));
 vi.mock("@/lib/automation-user", () => ({
   getAutomationUser: vi.fn().mockResolvedValue({ id: "viper-automation" }),
 }));
@@ -40,50 +35,23 @@ const result = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockPrisma.notification.findUniqueOrThrow.mockResolvedValue({
-    priority: "Unsorted",
-  });
 });
 
 describe("persistTriageResult", () => {
-  it("writes the three triage columns onto the notification", async () => {
+  it("writes the triage columns as an AUTOMATION PATCH, with the reasoning as its reason", async () => {
     await persistTriageResult("n1", result);
 
-    expect(mockPrisma.notification.update).toHaveBeenCalledWith({
-      where: { id: "n1" },
-      data: {
+    expect(mockApply).toHaveBeenCalledWith(mockPrisma, {
+      entityType: "NOTIFICATION",
+      entityId: "n1",
+      kind: "PATCH",
+      origin: { source: "AUTOMATION", actorUserId: "viper-automation" },
+      reason: result.priorityReasonWhy,
+      fields: {
         priority: "Critical",
         priorityReasonWhy: result.priorityReasonWhy,
         hospitalImpact: result.hospitalImpact,
       },
     });
-  });
-
-  it("records the AI's priority change as a field correction by the automation user", async () => {
-    await persistTriageResult("n1", result);
-
-    expect(mockPrisma.fieldCorrection.createMany).toHaveBeenCalledWith({
-      data: [
-        {
-          targetType: "Notification",
-          targetId: "n1",
-          field: "priority",
-          fromValue: "Unsorted",
-          toValue: "Critical",
-          reason: result.priorityReasonWhy,
-          userId: "viper-automation",
-        },
-      ],
-    });
-  });
-
-  it("records nothing when triage keeps the same priority", async () => {
-    mockPrisma.notification.findUniqueOrThrow.mockResolvedValue({
-      priority: "Critical",
-    });
-
-    await persistTriageResult("n1", result);
-
-    expect(mockPrisma.fieldCorrection.createMany).not.toHaveBeenCalled();
   });
 });

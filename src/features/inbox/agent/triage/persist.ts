@@ -1,7 +1,7 @@
 import "server-only";
 import { getAutomationUser } from "@/lib/automation-user";
 import prisma from "@/lib/db";
-import { recordFieldCorrections } from "@/lib/field-correction";
+import { applyObservation } from "@/lib/provenance/write";
 import type { TriageResult } from ".";
 
 export async function persistTriageResult(
@@ -10,27 +10,19 @@ export async function persistTriageResult(
 ): Promise<void> {
   const automation = await getAutomationUser();
   await prisma.$transaction(async (tx) => {
-    const before = await tx.notification.findUniqueOrThrow({
-      where: { id: notificationId },
-      select: { priority: true },
-    });
-    // TODO VW-605 (PR 13): an AUTOMATION PATCH of `priority`, with
-    // priorityReasonWhy as its reason, instead of a FieldCorrection.
-    await tx.notification.update({
-      where: { id: notificationId },
-      data: {
+    // The priority is the LLM's own conclusion. Its reasoning and the impact
+    // are ignored fields: saved, with no history.
+    await applyObservation(tx, {
+      entityType: "NOTIFICATION",
+      entityId: notificationId,
+      kind: "PATCH",
+      origin: { source: "AUTOMATION", actorUserId: automation.id },
+      reason: result.priorityReasonWhy,
+      fields: {
         priority: result.priority,
         priorityReasonWhy: result.priorityReasonWhy,
         hospitalImpact: result.hospitalImpact,
       },
-    });
-    await recordFieldCorrections(tx, {
-      targetType: "Notification",
-      targetId: notificationId,
-      userId: automation.id,
-      reason: result.priorityReasonWhy,
-      before: { priority: before.priority },
-      after: { priority: result.priority },
     });
   });
 }

@@ -11,6 +11,7 @@
  */
 import { NotificationType, Priority } from "@/generated/prisma";
 import prisma from "../src/lib/db";
+import { asRaw } from "../src/lib/db-raw";
 
 const TAG = "[overview-test]";
 
@@ -60,7 +61,7 @@ const ROWS: {
 ];
 
 async function clean() {
-  const { count } = await prisma.notification.deleteMany({
+  const { count } = await asRaw(prisma).notification.deleteMany({
     where: { title: { startsWith: TAG } },
   });
   console.log(`🗑️  Removed ${count} ${TAG} notifications`);
@@ -70,7 +71,7 @@ async function seed() {
   const now = Date.now();
   for (const row of ROWS) {
     const at = new Date(now - row.minutesAgo * 60_000);
-    await prisma.notification.create({
+    await asRaw(prisma).notification.create({
       data: {
         title: `${TAG} ${row.title}`,
         summary: row.title,

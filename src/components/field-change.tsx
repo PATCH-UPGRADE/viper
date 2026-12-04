@@ -45,9 +45,33 @@ export const priorityFieldRenderer: FieldRenderer = {
   render: (value) => <PriorityBadge priority={value as Priority} />,
 };
 
-const plainValue = (value: string) => (
-  <span className="font-medium text-foreground">{value}</span>
-);
+/** A plain value longer than this is cut, and ends with an ellipsis. */
+export const PLAIN_VALUE_MAX_LENGTH = 80;
+
+// Cut by code point, so an emoji isn't split in half. The full value stays in
+// the tooltip and for screen readers.
+const plainValue = (value: string) => {
+  const chars = Array.from(value);
+  if (chars.length <= PLAIN_VALUE_MAX_LENGTH) {
+    return <span className="font-medium text-foreground">{value}</span>;
+  }
+  const cut = `${chars
+    .slice(0, PLAIN_VALUE_MAX_LENGTH - 1)
+    .join("")
+    .trimEnd()}…`;
+  return (
+    <span className="font-medium text-foreground" title={value}>
+      <span aria-hidden="true">{cut}</span>
+      <span className="sr-only">{value}</span>
+    </span>
+  );
+};
+
+/** A field shown as plain text, with a label instead of its column name. */
+export const plainFieldRenderer = (label: string): FieldRenderer => ({
+  label,
+  render: plainValue,
+});
 
 export const FieldValueChange = ({
   field,

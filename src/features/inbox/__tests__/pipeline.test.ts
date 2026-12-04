@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+const { mockApply } = vi.hoisted(() => ({ mockApply: vi.fn() }));
 const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
-    notification: { create: vi.fn(), update: vi.fn() },
+    notification: { create: vi.fn() },
+    sourceLink: { create: vi.fn() },
     sourceRecord: { update: vi.fn() },
     sourceRecordVulnerabilityMapping: { findMany: vi.fn() },
     $transaction: vi.fn(async (fn) => fn(mockPrisma)),
@@ -15,6 +17,7 @@ vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 // The provenance rows are tested in write.test.ts. Here a create only runs its
 // callback.
 vi.mock("@/lib/provenance/write", () => ({
+  applyObservation: mockApply,
   createWithObservation: vi.fn(
     // biome-ignore lint/suspicious/noExplicitAny: the callback gets the mock
     async (tx: any, _params: unknown, create: (raw: any) => unknown) =>
@@ -80,7 +83,6 @@ beforeEach(() => {
     tlp: null,
   });
   mockPrisma.notification.create.mockResolvedValue({ id: "notif-1" });
-  mockPrisma.notification.update.mockResolvedValue({ id: "notif-1" });
   mockPrisma.sourceRecordVulnerabilityMapping.findMany.mockResolvedValue([]);
   mockTriage.mockResolvedValue({
     priority: "Monitor",
@@ -165,6 +167,23 @@ describe("a marking the source stated", () => {
     expect(mockPrisma.sourceRecord.update.mock.calls[0][0]).toEqual({
       where: { id: "src-1" },
       data: { tlp: "AMBER" },
+    });
+    // The classifier's values are a PATCH from whoever sent the record.
+    expect(mockApply).toHaveBeenCalledWith(mockPrisma, {
+      entityType: "NOTIFICATION",
+      entityId: "notif-1",
+      kind: "PATCH",
+      origin: { source: "EMAIL", actorUserId: "auto" },
+      sourceRecordId: "src-1",
+      fields: { type: "Advisory", title: "An advisory", summary: "a summary" },
+    });
+    expect(mockPrisma.sourceLink.create).toHaveBeenCalledWith({
+      data: {
+        notificationId: "notif-1",
+        sourceRecordId: "src-1",
+        sourceType: "Link",
+        reasonWhy: "same advisory",
+      },
     });
   });
 });

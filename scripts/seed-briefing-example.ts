@@ -6,6 +6,7 @@
 // Usage: npx tsx scripts/seed-briefing-example.ts
 import { NotificationType, Priority } from "@/generated/prisma";
 import prisma from "../src/lib/db";
+import { asRaw } from "../src/lib/db-raw";
 
 const SEED_USER_EMAIL = "user@example.com";
 // Suffixed with a run id so each invocation creates a fresh, ungenerated
@@ -17,7 +18,7 @@ async function main() {
     where: { email: SEED_USER_EMAIL },
   });
 
-  const notification = await prisma.notification.create({
+  const notification = await asRaw(prisma).notification.create({
     data: {
       title: TITLE,
       summary:

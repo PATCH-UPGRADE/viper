@@ -10,19 +10,20 @@ import {
   type Prisma,
 } from "@/generated/prisma";
 import { requestNoteAction } from "@/inngest/functions/notes-action";
-import { AUTOMATION_USER_ID } from "@/lib/automation-user-id";
 import prisma from "@/lib/db";
 import {
   deviceIdentitySelect,
   matchingAppliesToDevice,
   unknownVersionAssetWhere,
 } from "@/lib/device-matching";
-import { recordFieldCorrections } from "@/lib/field-correction";
 import {
   buildPaginationMeta,
   createPaginatedResponse,
   paginationInputSchema,
 } from "@/lib/pagination";
+import { requestOrigin } from "@/lib/provenance/origin";
+import { readHistory } from "@/lib/provenance/read";
+import { applyObservation } from "@/lib/provenance/write";
 import {
   assetWhereForMatchings,
   buildUpdatedAtFilter,
@@ -33,7 +34,6 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 import {
   deviceGroupMappingInclude,
-  fieldCorrectionInclude,
   type MatchingWithLabels,
   notificationDetailInclude,
   notificationInclude,
@@ -355,30 +355,24 @@ export const notificationsRouter = createTRPCRouter({
   getOne: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
-      const [notification, correctionRecords, readReceipts] = await Promise.all(
-        [
-          prisma.notification.findUnique({
-            where: { id: input.id },
-            include: {
-              ...notificationDetailInclude,
-              reads: {
-                where: { userId: ctx.auth.user.id },
-                select: { id: true },
-              },
+      const [notification, history, readReceipts] = await Promise.all([
+        prisma.notification.findUnique({
+          where: { id: input.id },
+          include: {
+            ...notificationDetailInclude,
+            reads: {
+              where: { userId: ctx.auth.user.id },
+              select: { id: true },
             },
-          }),
-          prisma.fieldCorrection.findMany({
-            where: { targetType: "Notification", targetId: input.id },
-            include: fieldCorrectionInclude,
-            orderBy: { createdAt: "asc" },
-          }),
-          prisma.notificationRead.findMany({
-            where: { notificationId: input.id },
-            orderBy: { readAt: "desc" },
-            select: readReceiptSelect,
-          }),
-        ],
-      );
+          },
+        }),
+        readHistory(prisma, "NOTIFICATION", input.id),
+        prisma.notificationRead.findMany({
+          where: { notificationId: input.id },
+          orderBy: { readAt: "desc" },
+          select: readReceiptSelect,
+        }),
+      ]);
 
       if (!notification) {
         throw new TRPCError({ code: "NOT_FOUND" });
@@ -438,18 +432,13 @@ export const notificationsRouter = createTRPCRouter({
         assetCount: countByMatchingId.get(m.deviceGroupMatching.id) ?? 0,
       }));
 
-      const fieldCorrections = correctionRecords.map((correction) => ({
-        ...correction,
-        isAgent: correction.userId === AUTOMATION_USER_ID,
-      }));
-
       return {
         ...notification,
         sourceLinks: stripMappings(notification.sourceLinks),
         deviceGroupsMatchings,
         vulnerabilities,
         affectedAssets,
-        fieldCorrections,
+        history,
         readReceipts,
       };
     }),
@@ -678,31 +667,20 @@ export const notificationsRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const { id, reason, ...changes } = input;
+      const { id, reason, ...fields } = input;
       return prisma.$transaction(async (tx) => {
-        const before = await tx.notification.findUniqueOrThrow({
-          where: { id },
-          select: { type: true, priority: true },
+        await applyObservation(tx, {
+          entityType: "NOTIFICATION",
+          entityId: id,
+          kind: "PATCH",
+          origin: requestOrigin(ctx.auth),
+          reason,
+          fields,
         });
-
-        // TODO VW-605 (PR 13): a PATCH from requestOrigin, instead of a
-        // FieldCorrection.
-        const notification = await tx.notification.update({
+        return tx.notification.findUniqueOrThrow({
           where: { id },
-          data: changes,
           select: { id: true, type: true, priority: true },
         });
-
-        await recordFieldCorrections(tx, {
-          targetType: "Notification",
-          targetId: id,
-          userId: ctx.auth.user.id,
-          reason,
-          before,
-          after: changes,
-        });
-
-        return notification;
       });
     }),
 

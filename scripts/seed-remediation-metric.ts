@@ -162,7 +162,7 @@ async function teardownFixture() {
     .flatMap((s) => s.links.map((l) => l.notificationId))
     .filter((id): id is string => id !== null);
 
-  const notifications = await prisma.notification.deleteMany({
+  const notifications = await asRaw(prisma).notification.deleteMany({
     where: { id: { in: notificationIds } },
   });
   // Remediation.sourceRecord is SetNull and the links above cascade with their

@@ -343,3 +343,38 @@ describe("buildSystemPrompt — current date", () => {
     }
   });
 });
+
+describe("workflows flag", () => {
+  const workflowsOff = allFeatures({ workflows: false });
+
+  const WORKFLOW_RECORDS =
+    /workflows\.getMany|\/workflows\/|clinical workflows, inbox/;
+
+  it("with workflows off, the chat prompt never mentions workflow records", () => {
+    expect(
+      buildSystemPrompt(workflowsOff, "hospital administration"),
+    ).not.toMatch(WORKFLOW_RECORDS);
+  });
+
+  it("with workflows off, the report citation line has no workflow link", () => {
+    const prompt = buildSystemPrompt(workflowsOff, "hospital administration");
+    expect(prompt).toContain(
+      "[name](/remediations/<id>),\n[notification](/inbox/<id>).",
+    );
+    expect(prompt).not.toContain("[workflow]");
+  });
+
+  it("with workflows off, the chat agent's lookup tool can't reach workflows", () => {
+    buildChatGraph({
+      userId: "user",
+      threadId: "thread",
+      features: workflowsOff,
+      loadNotes: async () => "Hospital notes",
+    });
+    const lookup = graphConfig().tools.find(
+      (tool) => tool.name === "query_platform_data",
+    );
+    expect(lookup?.description).not.toContain("workflows.getMany");
+    expect(lookup?.description).not.toContain("assets.getManyByWorkflow");
+  });
+});

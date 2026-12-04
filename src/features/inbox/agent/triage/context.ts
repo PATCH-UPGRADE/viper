@@ -6,6 +6,7 @@ import {
   workflowsUsingAssetsOrDeviceTypes,
 } from "@/features/workflows/utils";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 import {
   deviceGroupMatchingLabel,
   deviceLabel,
@@ -139,7 +140,8 @@ export async function gatherTriageContext(
   ];
   const hasAffectedDevices =
     affectedAssetIds.length > 0 || affectedDeviceTypeIds.length > 0;
-  const workflows = hasAffectedDevices
+  const includeWorkflows = hasAffectedDevices && isEnabled("workflows");
+  const workflows = includeWorkflows
     ? await prisma.workflow.findMany({
         where: workflowsUsingAssetsOrDeviceTypes(
           affectedAssetIds,
@@ -208,7 +210,7 @@ export async function gatherTriageContext(
     notes,
     noteLabels,
     includeIds: opts.includeIds ?? false,
-    workflowsMarkdown: hasAffectedDevices
+    workflowsMarkdown: includeWorkflows
       ? workflowClinicalSummary(
           workflows,
           affectedAssetIds,

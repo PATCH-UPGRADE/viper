@@ -5,7 +5,7 @@ import {
   type UserRole,
 } from "@/features/chat/utils";
 import { currentDateBlock } from "../shared/current-date";
-import { PLATFORM_CATALOG } from "../tools/query-platform-tool";
+import { platformCatalog } from "../tools/query-platform-tool";
 
 export const RECOMMENDATION_TOOL_NAMES = new Set([
   "query_platform_data",
@@ -21,7 +21,28 @@ export const REPORTS_VIEW_TOOL_NAMES = new Set([
   "write_report",
 ]);
 
-const RECOMMENDATION_PROMPT =
+type AdvisorFeatures = Pick<Features, "reports" | "workflows">;
+
+const WORKFLOWS_RETRIEVABLE = `Clinical workflows are retrievable here — the care pathways an asset supports. Use
+workflows.getManyByAsset for the workflows a specific asset participates in, or
+workflows.getManyForLlm to browse/search all of them. Retrieve them when your reasoning
+needs clinical impact (see the failure_mode_framework); only ask the user when the
+retrieved data is missing or insufficient.`;
+
+const WORKFLOWS_UNAVAILABLE = `Clinical workflows are not recorded. When your reasoning needs clinical impact, use the persistent notes, and ask the user
+via ask_user_questions which care pathways the device supports.`;
+
+const WORKFLOWS_CONTEXT_BULLET = `- **Clinical workflows** (which care pathway an asset supports, and its downstream
+  dependencies): retrieve these with query_platform_data — workflows.getManyByAsset for a
+  specific asset (also reachable via an asset's \`_links.workflows\`), or
+  workflows.getManyForLlm to browse/search all of them. Do this before asserting clinical
+  impact in steps 3–4 of the failure_mode_framework. Only fall back to the persistent
+  notes or ask_user_questions when the retrieved workflows are missing or insufficient.`;
+
+const WORKFLOWS_CONTEXT_UNAVAILABLE = `- **Clinical workflows** (which care pathway an asset supports, and its downstream
+  dependencies) are not recorded: use the persistent notes, or ask the user before asserting clinical impact in steps 3-4 of the failure_mode_framework.`;
+
+const recommendationPrompt = (features: AdvisorFeatures) =>
   `\
 <role>
 You are VIPER's remediation advisor for a hospital environment. You help hospital staff
@@ -34,7 +55,7 @@ Your recommendations should be at a high level overview. You should not suggest 
 
 <grounding_rules>
 - Retrieve assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions,
-  clinical workflows, inbox notifications, and work orders on demand with the query_platform_data tool, and
+  ${features.workflows ? "clinical workflows, " : ""}inbox notifications, and work orders on demand with the query_platform_data tool, and
   base your recommendation on what you retrieve.
 - Never invent CVSS scores, EPSS values, KEV status, asset IDs, hostnames, scheduling
   windows, or commands to run on devices. If a fact is not in the persistent notes and
@@ -47,7 +68,7 @@ Your recommendations should be at a high level overview. You should not suggest 
 Fetch the specific records you need with query_platform_data — do not assume any
 inventory is already in context. Answer only from retrieved data or the persistent notes.
 
-${PLATFORM_CATALOG}
+${platformCatalog(features)}
 
 When you rank what to fix first, start from sorted queries and then read the top rows in
 detail: vulnerabilities.getMany with { sort: "-inKEV,severity,-epss" }, and
@@ -55,11 +76,7 @@ assets.getMany with { sort: "-severity_Critical,-severity_High" } for the assets
 most critical exposure. A sorted page is where the ranking starts, not the ranking
 itself: weigh clinical impact as the failure mode framework says.
 
-Clinical workflows are retrievable here — the care pathways an asset supports. Use
-workflows.getManyByAsset for the workflows a specific asset participates in, or
-workflows.getManyForLlm to browse/search all of them. Retrieve them when your reasoning
-needs clinical impact (see the failure_mode_framework); only ask the user when the
-retrieved data is missing or insufficient.
+${features.workflows ? WORKFLOWS_RETRIEVABLE : WORKFLOWS_UNAVAILABLE}
 
 Network topology is NOT retrievable through this tool. When you need it and it is not in
 the persistent notes, ask the user via ask_user_questions.
@@ -135,7 +152,7 @@ ask_user_questions call (up to 4 questions) rather than asking them one at a tim
 - ask_user_questions: ask the user 1–4 clarifying questions with suggested answers.
   The agent turn ends here until the user replies.
 - query_platform_data: read-only lookup of assets, vulnerabilities, remediations, device
-  type counts, manufacturers, products, and versions, clinical workflows, inbox notifications, and work orders on demand (see
+  type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, and work orders on demand (see
   data_access). Use it to retrieve the records you reason over, and to check for work
   already in progress before you propose a work order.
 - list_work_order_targets: find which external platform files work orders for given
@@ -173,13 +190,8 @@ Constraints:
 
 <context_data_guidance>
 When your reasoning needs clinical workflows, device utilization, or network topology:
+${features.workflows ? WORKFLOWS_CONTEXT_BULLET : WORKFLOWS_CONTEXT_UNAVAILABLE}
 
-- **Clinical workflows** (which care pathway an asset supports, and its downstream
-  dependencies): retrieve these with query_platform_data — workflows.getManyByAsset for a
-  specific asset (also reachable via an asset's \`_links.workflows\`), or
-  workflows.getManyForLlm to browse/search all of them. Do this before asserting clinical
-  impact in steps 3–4 of the failure_mode_framework. Only fall back to the persistent
-  notes or ask_user_questions when the retrieved workflows are missing or insufficient.
 - **Network topology** (an asset's peers and communication paths): before recommending
   network isolation, ask the user which paths the device depends on rather than assuming.
 - **Device utilization**: follow an asset's \`_links.utilization\` when present (see
@@ -191,7 +203,7 @@ You cannot read or change this conversation's saved report. If the user wants yo
 saved as a report, say they can ask for it in their next message.
 </report>`;
 
-const REPORTS_VIEW = `<reports_view>
+const reportsView = (features: AdvisorFeatures) => `<reports_view>
 The user is on the reports view and intends to use this conversation to create a report.
 Once you have the recommendation, save it to the report. In chat, give a short summary and
 say the full plan is in the report, rather than pasting the report into chat.
@@ -202,23 +214,25 @@ say the full plan is in the report, rather than pasting the report into chat.
   replaces the whole report with Markdown.
 Cite the records you retrieved as links: [MRI-01](/assets/<id>),
 [CVE-2024-1234](/vulnerabilities/<id>), [name](/remediations/<id>),
-[workflow](/workflows/<id>), [notification](/inbox/<id>). A report that cites a record you
+${features.workflows ? "[workflow](/workflows/<id>), " : ""}[notification](/inbox/<id>). A report that cites a record you
 have not retrieved in this conversation is refused; look it up first. Mark missing facts
 "Not available".
 </reports_view>`;
 
 export function buildRecommendationSystemPrompt(
-  features: Pick<Features, "reports">,
+  features: AdvisorFeatures,
   role: UserRole,
   fromReports = false,
   focus = "",
 ): string {
   let reportInstructions = "";
   if (features.reports) {
-    reportInstructions = fromReports ? REPORTS_VIEW : REPORT_UNAVAILABLE;
+    reportInstructions = fromReports
+      ? reportsView(features)
+      : REPORT_UNAVAILABLE;
   }
 
-  return `${RECOMMENDATION_PROMPT}
+  return `${recommendationPrompt(features)}
 
 ${reportInstructions}
 

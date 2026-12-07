@@ -14,6 +14,11 @@ const { mockPrisma } = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+const { mockIsEnabled } = vi.hoisted(() => ({
+  mockIsEnabled: vi.fn<(key: string) => boolean>(),
+}));
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
+
 // The provenance rows are tested in write.test.ts. Here a create only runs its
 // callback.
 vi.mock("@/lib/provenance/write", () => ({
@@ -58,8 +63,16 @@ vi.mock("../agent/mitigation/persist", () => ({
 
 const { runNotificationPipeline } = await import("../pipeline");
 
+const stepResults = new Map<string, unknown>();
+
 // biome-ignore lint/suspicious/noExplicitAny: Inngest's step tools are stubbed
-const step: any = { run: <T>(_id: string, fn: () => Promise<T>) => fn() };
+const step: any = {
+  run: async <T>(id: string, fn: () => Promise<T>) => {
+    const result = await fn();
+    stepResults.set(id, result);
+    return result;
+  },
+};
 
 const doc = { from: "MedISAO", subject: "An advisory", markdown: "# body" };
 
@@ -75,6 +88,8 @@ const run = (known?: { tlp?: string }) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stepResults.clear();
+  mockIsEnabled.mockImplementation(() => true);
   mockClassify.mockResolvedValue({
     action: "create",
     type: "Advisory",
@@ -204,5 +219,68 @@ describe("a source that states nothing", () => {
       where: { id: "src-1" },
       data: { tlp: "GREEN" },
     });
+  });
+});
+describe("the inbox.triage and inbox.mitigation flags", () => {
+  it("with both on, triages the notification and creates its mitigation plans", async () => {
+    await run();
+
+    expect(mockTriage).toHaveBeenCalledWith("src-1", "notif-1", undefined);
+    expect(mockPersistTriage).toHaveBeenCalledWith(
+      "notif-1",
+      expect.objectContaining({ priority: "Monitor" }),
+    );
+    expect(stepResults.get("triage-notification")).toEqual({
+      priority: "Monitor",
+      priorityReasonWhy: "why",
+    });
+    expect(mockMitigation).toHaveBeenCalledWith("src-1", "notif-1", undefined);
+  });
+
+  it("with inbox.triage off, skips triage and leaves the priority alone", async () => {
+    mockIsEnabled.mockImplementation((key) => key !== "inbox.triage");
+
+    await run();
+
+    expect(mockTriage).not.toHaveBeenCalled();
+    expect(mockPersistTriage).not.toHaveBeenCalled();
+    expect(stepResults.get("triage-notification")).toEqual({ skipped: true });
+    // Mitigation is a separate flag and still runs.
+    expect(mockMitigation).toHaveBeenCalled();
+  });
+
+  it("with inbox.mitigation off, creates no plans", async () => {
+    mockIsEnabled.mockImplementation((key) => key !== "inbox.mitigation");
+
+    const result = await run();
+
+    expect(mockMitigation).not.toHaveBeenCalled();
+    expect(stepResults.get("create-mitigation-plans")).toEqual({
+      skipped: true,
+    });
+    expect(result.mitigationSummary).toEqual({ skipped: true });
+    // Triage is a separate flag and still runs.
+    expect(mockTriage).toHaveBeenCalled();
+  });
+
+  it("with both off, still classifies the email and keeps every step", async () => {
+    mockIsEnabled.mockImplementation(
+      (key) => key !== "inbox.triage" && key !== "inbox.mitigation",
+    );
+
+    await run();
+
+    expect(mockClassify).toHaveBeenCalled();
+    expect(mockPrisma.notification.create).toHaveBeenCalled();
+    // Step ids are Inngest's durable contract: every step still runs, it just returns early.
+    expect([...stepResults.keys()]).toEqual(
+      expect.arrayContaining([
+        "triage-notification",
+        "create-mitigation-plans",
+        "generate-questions",
+      ]),
+    );
+    expect(mockTriage).not.toHaveBeenCalled();
+    expect(mockMitigation).not.toHaveBeenCalled();
   });
 });

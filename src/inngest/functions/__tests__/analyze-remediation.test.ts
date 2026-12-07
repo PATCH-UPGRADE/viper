@@ -16,6 +16,11 @@ const { mockPrisma, writes } = vi.hoisted(() => {
   return { mockPrisma, writes };
 });
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+const { mockIsEnabled } = vi.hoisted(() => ({
+  mockIsEnabled: vi.fn<(key: string) => boolean>(),
+}));
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
+
 // The provenance rows are tested in write.test.ts. Here a create only runs its
 // callback.
 vi.mock("@/lib/provenance/write", () => ({
@@ -68,8 +73,17 @@ vi.mock("@/features/inbox/agent/question", () => ({
 
 const { analyzeRemediation } = await import("../analyze-remediation");
 
+const stepResults = new Map<string, unknown>();
+
 // biome-ignore lint/suspicious/noExplicitAny: Inngest's step tools are stubbed
-const step: any = { run: <T>(_id: string, fn: () => Promise<T>) => fn() };
+
+const step: any = {
+  run: async <T>(id: string, fn: () => Promise<T>) => {
+    const result = await fn();
+    stepResults.set(id, result);
+    return result;
+  },
+};
 
 const run = () =>
   // biome-ignore lint/suspicious/noExplicitAny: the handler takes Inngest's full ctx
@@ -81,6 +95,8 @@ const run = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   writes.length = 0;
+  stepResults.clear();
+  mockIsEnabled.mockImplementation(() => true);
   mockPrisma.remediation.findUnique.mockResolvedValue({
     description: "Apply firmware 2.1",
     narrative: null,
@@ -175,5 +191,56 @@ describe("a remediation with no vulnerability", () => {
       remediationId: "rem-1",
     });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("the inbox.triage and inbox.mitigation flags", () => {
+  it("with both on, triages the notification and creates its mitigation plans", async () => {
+    await run();
+
+    expect(mockTriage).toHaveBeenCalledWith("src-1", "notif-1");
+    expect(mockPersistTriage).toHaveBeenCalledWith("notif-1", {
+      priority: "High",
+    });
+    expect(stepResults.get("triage-notification")).toEqual({
+      priority: "High",
+    });
+    expect(mockMitigation).toHaveBeenCalledWith("src-1", "notif-1");
+  });
+
+  it("with inbox.triage off, skips triage and leaves the priority alone", async () => {
+    mockIsEnabled.mockImplementation((key) => key !== "inbox.triage");
+
+    await run();
+
+    expect(mockTriage).not.toHaveBeenCalled();
+    expect(mockPersistTriage).not.toHaveBeenCalled();
+    expect(stepResults.get("triage-notification")).toEqual({
+      skipped: "feature-disabled",
+    });
+    expect(mockMitigation).toHaveBeenCalled();
+  });
+
+  it("with inbox.mitigation off, creates no plans and says why in the result", async () => {
+    mockIsEnabled.mockImplementation((key) => key !== "inbox.mitigation");
+
+    const result = await run();
+
+    expect(mockMitigation).not.toHaveBeenCalled();
+    expect(result.mitigationSummary).toEqual({ skipped: "feature-disabled" });
+    expect(mockTriage).toHaveBeenCalled();
+  });
+
+  it("with both off, still sorts the vulnerabilities and asks its questions", async () => {
+    mockIsEnabled.mockImplementation(
+      (key) => key !== "inbox.triage" && key !== "inbox.mitigation",
+    );
+
+    await run();
+
+    expect(mockVex).toHaveBeenCalledWith("notif-1");
+    expect(mockQuestion).toHaveBeenCalledWith("src-1", "notif-1");
+    expect(mockTriage).not.toHaveBeenCalled();
+    expect(mockMitigation).not.toHaveBeenCalled();
   });
 });

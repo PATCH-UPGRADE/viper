@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockPrisma, mockGetSession } = vi.hoisted(() => {
+const { mockPrisma, mockGetSession, mockIsEnabled } = vi.hoisted(() => {
   const prisma = {
     mitigationPlan: {
       findMany: vi.fn(),
@@ -39,6 +39,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
   return {
     mockPrisma: prisma,
     mockGetSession: vi.fn(),
+    mockIsEnabled: vi.fn<(key: string) => boolean>(),
   };
 });
 
@@ -70,6 +71,17 @@ vi.mock("@/lib/provenance/write", () => ({
 vi.mock("@/lib/auth-utils", () => ({
   getSession: mockGetSession,
   verifyApiKey: vi.fn(),
+}));
+
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
+
+const { mockGenerateBriefing } = vi.hoisted(() => ({
+  mockGenerateBriefing: vi.fn(),
+}));
+
+// getBriefing's LLM call: with the flag off it must never be reached.
+vi.mock("@/features/inbox/agent/briefing", () => ({
+  generateBriefing: mockGenerateBriefing,
 }));
 
 const { mockValidatePayload, mockDispatch } = vi.hoisted(() => ({
@@ -132,6 +144,7 @@ const makeEdit = (id: string, overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockIsEnabled.mockImplementation(() => true);
   mockPrisma.mitigationPlan.findUnique.mockResolvedValue({
     id: PLAN_ID,
     notificationId: NOTIFICATION_ID,
@@ -532,5 +545,47 @@ describe("mitigationRouter.getForNotification", () => {
         orderBy: { order: "asc" },
       }),
     );
+  });
+});
+describe("mitigationRouter — inbox.mitigation flag", () => {
+  const NOT_FOUND = { code: "NOT_FOUND" };
+
+  it("with inbox.mitigation off, every procedure returns NOT_FOUND without touching the database", async () => {
+    mockIsEnabled.mockImplementation((key) => key !== "inbox.mitigation");
+    const caller = setup();
+
+    await expect(
+      caller.getForNotification({ notificationId: NOTIFICATION_ID }),
+    ).rejects.toMatchObject(NOT_FOUND);
+    await expect(caller.accept({ planId: PLAN_ID })).rejects.toMatchObject(
+      NOT_FOUND,
+    );
+    await expect(caller.getBriefing({ planId: PLAN_ID })).rejects.toMatchObject(
+      NOT_FOUND,
+    );
+    await expect(
+      caller.updateBriefing({
+        planId: PLAN_ID,
+        audience: "ciso",
+        content: "Edited",
+      }),
+    ).rejects.toMatchObject(NOT_FOUND);
+
+    expect(mockPrisma.mitigationPlan.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.mitigationPlan.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    // No paid LLM call for a briefing, and no work orders filed.
+    expect(mockGenerateBriefing).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it("with inbox.mitigation on, getForNotification works as before", async () => {
+    mockPrisma.mitigationPlan.findMany.mockResolvedValue([]);
+    const caller = setup();
+
+    await expect(
+      caller.getForNotification({ notificationId: NOTIFICATION_ID }),
+    ).resolves.toEqual([]);
+    expect(mockIsEnabled).toHaveBeenCalledWith("inbox.mitigation");
   });
 });

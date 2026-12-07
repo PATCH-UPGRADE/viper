@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Features } from "@/config/features";
+import { withFeatures } from "@/test/features";
 
 beforeAll(() => {
   // Radix UI + cmdk need these in jsdom
@@ -1120,15 +1122,21 @@ const renderDetail = (
   {
     embedded,
     onUrlUpdate,
-  }: { embedded?: boolean; onUrlUpdate?: () => void } = {},
+    features,
+  }: {
+    embedded?: boolean;
+    onUrlUpdate?: () => void;
+    features?: Partial<Features>;
+  } = {},
 ) => {
   mockUseSuspenseTrackingTicket.mockReturnValue({
     data: baseTicketDetail(overrides),
   });
+  const Features = withFeatures(features);
   return render(<TicketDetailContent id="ticket-1" embedded={embedded} />, {
     wrapper: ({ children }) => (
       <NuqsTestingAdapter onUrlUpdate={onUrlUpdate}>
-        {children}
+        <Features>{children}</Features>
       </NuqsTestingAdapter>
     ),
   });
@@ -1985,5 +1993,34 @@ describe("TicketDetailContent — assets attach/detach", () => {
       ticketId: "ticket-1",
       assetId: "linked-asset",
     });
+  });
+});
+
+describe("TicketDetailContent — inbox.mitigation flag", () => {
+  const briefing = { name: /briefing/i };
+
+  it("offers the Briefing tab for a ticket that came from a mitigation plan", () => {
+    renderDetail({ mitigationPlanId: "plan-1" });
+
+    expect(screen.getByRole("tab", briefing)).toBeInTheDocument();
+  });
+
+  it("hides the Briefing tab with inbox.mitigation off", () => {
+    renderDetail(
+      { mitigationPlanId: "plan-1" },
+      { features: { "inbox.mitigation": false } },
+    );
+
+    expect(screen.queryByRole("tab", briefing)).not.toBeInTheDocument();
+    // The rest of the ticket is untouched by the flag.
+    expect(
+      screen.getByRole("heading", { name: /patch icu monitors/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("has no Briefing tab for a ticket with no plan, flag on", () => {
+    renderDetail();
+
+    expect(screen.queryByRole("tab", briefing)).not.toBeInTheDocument();
   });
 });

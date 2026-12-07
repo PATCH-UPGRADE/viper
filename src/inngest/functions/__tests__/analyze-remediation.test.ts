@@ -76,7 +76,6 @@ const { analyzeRemediation } = await import("../analyze-remediation");
 const stepResults = new Map<string, unknown>();
 
 // biome-ignore lint/suspicious/noExplicitAny: Inngest's step tools are stubbed
-
 const step: any = {
   run: async <T>(id: string, fn: () => Promise<T>) => {
     const result = await fn();

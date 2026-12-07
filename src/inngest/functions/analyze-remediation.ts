@@ -7,6 +7,7 @@ import { sortNotificationVulnerabilities } from "@/features/inbox/agent/vex";
 import { Prisma, SourceChannel, SourceLinkType } from "@/generated/prisma";
 import { getAutomationUser } from "@/lib/automation-user";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 import { createWithObservation } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
 import { inngest } from "../client";
@@ -148,14 +149,19 @@ export const analyzeRemediation = inngest.createFunction(
     );
 
     await step.run("triage-notification", async () => {
+      if (!isEnabled("inbox.triage"))
+        return { skipped: "feature-disabled" as const };
       const result = await triageNotification(sourceId, notificationId);
       await persistTriageResult(notificationId, result);
       return { priority: result.priority };
     });
 
-    const mitigationSummary = await step.run("create-mitigation-plans", () =>
-      persistMitigationPlans(sourceId, notificationId),
-    );
+    const mitigationSummary = await step.run("create-mitigation-plans", () => {
+      if (!isEnabled("inbox.mitigation"))
+        return { skipped: "feature-disabled" as const };
+
+      return persistMitigationPlans(sourceId, notificationId);
+    });
 
     const questionSummary = await step.run("generate-questions", async () => {
       if (!vexSummary) return { questionSkipped: true as const };

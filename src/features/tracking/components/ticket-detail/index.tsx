@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BriefingPanel } from "@/features/mitigation/components/accept-plan-drawer/briefing-panel";
 import { CategoryColorProvider } from "@/features/tag-colors/context";
+import { useFeature } from "@/lib/features/client";
 import { cn } from "@/lib/utils";
 import {
   useMarkTicketSeen,
@@ -79,6 +80,9 @@ const TicketDetailBody = ({
   );
   const localTab = useState<(typeof TAB_VALUES)[number]>("details");
   const [tab, setTab] = embedded ? localTab : urlTab;
+  const mitigationPlanId = useFeature("inbox.mitigation")
+    ? data.mitigationPlanId
+    : null;
 
   // Viewing a ticket marks its comments as seen for the current user, clearing
   // the unread-comments indicator. Upserts on (userId, ticketId) per mount.
@@ -88,8 +92,8 @@ const TicketDetailBody = ({
 
   // A stale ?tab=briefing on a plan-less ticket would render a blank panel.
   useEffect(() => {
-    if (tab === "briefing" && !data.mitigationPlanId) setTab("details");
-  }, [tab, data.mitigationPlanId, setTab]);
+    if (tab === "briefing" && !mitigationPlanId) setTab("details");
+  }, [tab, mitigationPlanId, setTab]);
 
   return (
     <EntityContainer
@@ -158,7 +162,7 @@ const TicketDetailBody = ({
         >
           <TabsList variant="line-primary">
             <TabsTrigger value="details">Details</TabsTrigger>
-            {data.mitigationPlanId && !embedded && (
+            {mitigationPlanId && !embedded && (
               <TabsTrigger value="briefing">Briefing</TabsTrigger>
             )}
             <TabsTrigger value="assets">
@@ -200,9 +204,9 @@ const TicketDetailBody = ({
             />
           </TabsContent>
 
-          {data.mitigationPlanId && (
+          {mitigationPlanId && (
             <TabsContent value="briefing" className="mt-4">
-              <BriefingPanel planId={data.mitigationPlanId} />
+              <BriefingPanel planId={mitigationPlanId} />
             </TabsContent>
           )}
 

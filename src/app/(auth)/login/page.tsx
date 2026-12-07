@@ -1,5 +1,6 @@
 import { LoginForm } from "@/features/auth/components/login-form";
 import { requireUnauth } from "@/lib/auth-utils";
+import { isEnabled } from "@/lib/features/server";
 
 type PageProps = {
   searchParams: Promise<{
@@ -19,6 +20,7 @@ const Page = async ({ searchParams }: PageProps) => {
       isVerified={params.verified === "1"}
       verificationEmailSent={params.verification_email_sent === "1"}
       next={params.next}
+      emailPassword={isEnabled("auth.emailPassword")}
     />
   );
 };

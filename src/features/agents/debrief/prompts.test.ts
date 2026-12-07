@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const { mockGetFeatures } = vi.hoisted(() => ({ mockGetFeatures: vi.fn() }));
-vi.mock("@/lib/features/server", () => ({ getFeatures: mockGetFeatures, isEnabled: () => true }));
+vi.mock("@/lib/features/server", () => ({
+  getFeatures: mockGetFeatures,
+  isEnabled: () => true,
+}));
 
 import type { DebriefBullet } from "@/features/debrief/types";
 import { allFeatures } from "@/test/features";

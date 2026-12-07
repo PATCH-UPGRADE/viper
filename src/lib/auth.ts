@@ -24,6 +24,8 @@ export const validateDomain = (email: string) => {
   }
 };
 
+const emailPasswordEnabled = isEnabled("auth.emailPassword");
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
@@ -52,7 +54,7 @@ export const auth = betterAuth({
     },
   },
   emailAndPassword: {
-    enabled: isEnabled("auth.emailPassword"),
+    enabled: emailPasswordEnabled,
     autoSignIn: true,
     requireEmailVerification: true,
     minPasswordLength: MIN_PASSWORD_LENGTH,
@@ -77,7 +79,7 @@ export const auth = betterAuth({
     },
     sendOnSignUp: true,
     sendOnSignIn: true, // Auto-resend the verification email if the user tries to sign in before verifying their account
-    autoSignInAfterVerification: true,
+    autoSignInAfterVerification: emailPasswordEnabled,
   },
   plugins: [apiKey()],
   socialProviders: {

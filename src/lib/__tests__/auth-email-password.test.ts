@@ -47,4 +47,17 @@ describe("auth.emailPassword", () => {
       "Email and password is not enabled",
     );
   });
+
+  it("with the flag on, auto sign-in after email verification is on", async () => {
+    const auth = await loadAuth(true);
+    expect(auth.options.emailVerification?.autoSignInAfterVerification).toBe(
+      true,
+    );
+  });
+  it("with the flag off, auto sign-in after email verification is off", async () => {
+    const auth = await loadAuth(false);
+    expect(auth.options.emailVerification?.autoSignInAfterVerification).toBe(
+      false,
+    );
+  });
 });

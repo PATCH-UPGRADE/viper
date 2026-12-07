@@ -18,6 +18,11 @@ const { mockPrisma, mockScout, mockWriter, mockClaim, mockPrune } = vi.hoisted(
 );
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+const { mockIsEnabled } = vi.hoisted(() => ({
+  mockIsEnabled: vi.fn<(key: string) => boolean>(),
+}));
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
+
 vi.mock("@/features/agents/debrief/scout", () => ({
   runDebriefScout: mockScout,
 }));
@@ -119,6 +124,7 @@ function contextResolves(previousBullets: unknown[] = []) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockIsEnabled.mockImplementation(() => true);
   mockPrune.mockResolvedValue(0);
   mockPrisma.debrief.updateMany.mockResolvedValue({ count: 1 });
 });
@@ -563,5 +569,38 @@ describe("generateAllDebriefs — connection pressure", () => {
 
     expect(mockClaim).toHaveBeenCalledTimes(12);
     expect(peak).toBe(1);
+  });
+});
+
+describe("the debrief flag", () => {
+  beforeEach(() => {
+    mockIsEnabled.mockImplementation((key) => key !== "debrief");
+  });
+
+  it("with debrief off, the daily cron returns before surveying or claiming anything", async () => {
+    const { step, logger, sent } = makeStep();
+    const run = vi.spyOn(step, "run");
+
+    const result = await allDebriefs.handler({ step, logger });
+
+    expect(result).toEqual({ skipped: "feature-disabled" });
+    expect(run).not.toHaveBeenCalled();
+    expect(mockPrisma.department.findMany).not.toHaveBeenCalled();
+    expect(mockScout).not.toHaveBeenCalled();
+    expect(mockClaim).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("with debrief off, a department's run writes nothing", async () => {
+    const { step, logger } = makeStep();
+    const run = vi.spyOn(step, "run");
+
+    const result = await deptDebrief.handler({ event: event(), step, logger });
+
+    expect(result).toEqual({ skipped: "feature-disabled" });
+    expect(run).not.toHaveBeenCalled();
+    expect(mockScout).not.toHaveBeenCalled();
+    expect(mockWriter).not.toHaveBeenCalled();
+    expect(mockPrisma.debrief.update).not.toHaveBeenCalled();
   });
 });

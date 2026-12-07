@@ -13,6 +13,7 @@ import {
   WORK_ORDER_LLM_VULNERABILITY_LIMIT,
 } from "@/features/tracking/types";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 import { inngest } from "../client";
 import {
   DEBRIEF_EVENT,
@@ -64,6 +65,10 @@ export const generateAllDebriefs = inngest.createFunction(
   { id: "generate-all-debriefs" },
   { cron: "0 5 * * *" },
   async ({ step, logger }) => {
+    if (!isEnabled("debrief")) {
+      logger.info("debrief feature is off");
+      return { skipped: "feature-disabled" as const };
+    }
     // Departments with no users have nobody to read a debrief.
     const departments = await step.run("load-departments", () =>
       prisma.department.findMany({
@@ -137,6 +142,10 @@ export const generateDepartmentDebrief = inngest.createFunction(
   },
   { event: DEBRIEF_EVENT },
   async ({ event, step, logger }) => {
+    if (!isEnabled("debrief")) {
+      logger.info("debrief feature is off");
+      return { skipped: "feature-disabled" as const };
+    }
     const { debriefId, departmentId, findings } =
       event.data as DebriefEventData;
 

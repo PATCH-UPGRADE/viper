@@ -3,8 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+const { mockGetFeatures } = vi.hoisted(() => ({ mockGetFeatures: vi.fn() }));
+vi.mock("@/lib/features/server", () => ({ getFeatures: mockGetFeatures }));
+
 import type { DebriefBullet } from "@/features/debrief/types";
-import { buildWriterPrompt, SCOUT_SYSTEM_PROMPT } from "./prompts";
+import { allFeatures } from "@/test/features";
+import { buildWriterPrompt, scoutSystemPrompt } from "./prompts";
+
+mockGetFeatures.mockReturnValue(allFeatures());
+const SCOUT_SYSTEM_PROMPT = scoutSystemPrompt();
 
 /** A fixed scout output, standing in for a real morning's findings. */
 const FINDINGS = `- Nephrotek Renastar authentication bypass on two hemodialysis
@@ -240,5 +247,15 @@ describe("SCOUT_SYSTEM_PROMPT — new notifications", () => {
       /since yesterday\. Fetch them with notifications\.getMany/,
     );
     expect(SCOUT_SYSTEM_PROMPT).toContain("lastUpdatedStartTime");
+  });
+});
+
+describe("scoutSystemPrompt — workflows flag", () => {
+  it("with workflows off, its catalog has no workflow procedure", () => {
+    mockGetFeatures.mockReturnValue(allFeatures({ workflows: false }));
+    const prompt = scoutSystemPrompt();
+    expect(prompt).not.toContain("workflows.getMany");
+    expect(prompt).not.toContain("assets.getManyByWorkflow");
+    expect(prompt).toContain("notifications.getMany");
   });
 });

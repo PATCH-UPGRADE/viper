@@ -76,6 +76,7 @@ const mainItems: NavItem[] = [
     title: "Workflows",
     icon: WorkflowIcon,
     url: "/workflows",
+    feature: "workflows",
   },
   // Hiding for now can bring it back if/when feature is ready
   // {

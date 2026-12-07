@@ -8,7 +8,7 @@ import {
   createPaginatedResponse,
   paginationInputSchema,
 } from "@/lib/pagination";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, featureProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 import {
   serializeWorkflow,
@@ -16,8 +16,10 @@ import {
   workflowsUsingAssetsOrDeviceTypes,
 } from "../utils";
 
+const FEATURE_WORKFLOWS = "workflows";
+
 export const workflowsRouter = createTRPCRouter({
-  create: protectedProcedure.mutation(({ ctx }) => {
+  create: featureProcedure(FEATURE_WORKFLOWS).mutation(({ ctx }) => {
     return prisma.workflow.create({
       data: {
         name: generateSlug(3),
@@ -26,7 +28,7 @@ export const workflowsRouter = createTRPCRouter({
       },
     });
   }),
-  remove: protectedProcedure
+  remove: featureProcedure(FEATURE_WORKFLOWS)
     .input(z.object({ id: z.string() }))
     .mutation(({ input }) => {
       return prisma.workflow.delete({
@@ -35,7 +37,7 @@ export const workflowsRouter = createTRPCRouter({
         },
       });
     }),
-  update: protectedProcedure
+  update: featureProcedure(FEATURE_WORKFLOWS)
     .input(
       z.object({
         id: z.string(),
@@ -168,7 +170,7 @@ export const workflowsRouter = createTRPCRouter({
         return workflow;
       });
     }),
-  updateName: protectedProcedure
+  updateName: featureProcedure(FEATURE_WORKFLOWS)
     .input(z.object({ id: z.string(), name: z.string().min(1) }))
     .mutation(({ ctx, input }) => {
       return prisma.workflow.update({
@@ -176,7 +178,7 @@ export const workflowsRouter = createTRPCRouter({
         data: { name: input.name },
       });
     }),
-  updateDescription: protectedProcedure
+  updateDescription: featureProcedure(FEATURE_WORKFLOWS)
     .input(z.object({ id: z.string(), description: z.string().trim() }))
     .mutation(({ ctx, input }) => {
       return prisma.workflow.update({
@@ -186,7 +188,7 @@ export const workflowsRouter = createTRPCRouter({
         },
       });
     }),
-  getOne: protectedProcedure
+  getOne: featureProcedure(FEATURE_WORKFLOWS)
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
       const workflowOrNull = await prisma.workflow.findUnique({
@@ -229,7 +231,7 @@ export const workflowsRouter = createTRPCRouter({
         edges,
       };
     }),
-  getMany: protectedProcedure
+  getMany: featureProcedure(FEATURE_WORKFLOWS)
     .input(paginationInputSchema)
     .query(async ({ input }) => {
       const { search } = input;
@@ -258,7 +260,7 @@ export const workflowsRouter = createTRPCRouter({
 
   // Like getMany, but paginated results are serialized into the node-focused
   // shape (serializeWorkflow) that LLM/markdown consumers read.
-  getManyForLlm: protectedProcedure
+  getManyForLlm: featureProcedure(FEATURE_WORKFLOWS)
     .input(paginationInputSchema)
     .query(async ({ input }) => {
       const { search } = input;
@@ -286,7 +288,7 @@ export const workflowsRouter = createTRPCRouter({
 
   // Clinical workflows that use an asset — either the asset is linked directly to
   // one of their nodes, or a node links the device type of the asset's product.
-  getManyByAsset: protectedProcedure
+  getManyByAsset: featureProcedure(FEATURE_WORKFLOWS)
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
       const { id: assetId } = input;

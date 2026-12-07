@@ -56,6 +56,7 @@ import { sortByFields, sortFieldKey } from "@/lib/sort";
 import {
   baseProcedure,
   createTRPCRouter,
+  featureProcedure,
   protectedProcedure,
 } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
@@ -307,7 +308,7 @@ export const assetsRouter = createTRPCRouter({
 
   // Assets used in a clinical workflow — either linked directly to one of its
   // nodes, or of a device type that one of its nodes links.
-  getManyByWorkflow: protectedProcedure
+  getManyByWorkflow: featureProcedure("workflows")
     .input(z.object({ id: z.string() }))
     .output(assetArrayResponseSchema)
     .query(async ({ input }) => {
@@ -488,7 +489,7 @@ export const assetsRouter = createTRPCRouter({
 
   // Internal API for asset vulnerability matching
   // Used only on workflow node detail
-  getManyWithVulns: protectedProcedure
+  getManyWithVulns: featureProcedure("workflows")
     .input(assetsVulnsInputSchema)
     .query(async ({ input }) => {
       const { deviceTypeIds, assetIds } = input;

@@ -2,9 +2,42 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/db", () => ({ default: {} }));
+const {
+  mockPrisma,
+  mockIsEnabled,
+  mockLinkedIds,
+  mockGroups,
+  mockWorkflowSummary,
+} = vi.hoisted(() => ({
+  mockPrisma: {
+    deviceGroupMatching: { findMany: vi.fn() },
+    workflow: { findMany: vi.fn() },
+  },
+  mockIsEnabled: vi.fn<(key: string) => boolean>(),
+  mockLinkedIds: vi.fn(),
+  mockGroups: vi.fn(),
+  mockWorkflowSummary: vi.fn(),
+}));
 
-const { careAreaGroupLabel, renderTriagePrompt } = await import("./context");
+vi.mock("@/lib/db", () => ({ default: mockPrisma }));
+vi.mock("@/lib/features/server", () => ({ isEnabled: mockIsEnabled }));
+vi.mock("../../server/source-links", () => ({
+  notificationLinkedIds: mockLinkedIds,
+}));
+vi.mock("../device-asset-groups", () => ({
+  deviceAssetGroupsForMatchings: mockGroups,
+}));
+vi.mock("@/features/notes/server/get-relevant-notes", () => ({
+  getRelevantNotes: vi.fn(async () => []),
+}));
+// The real summary needs full workflow rows; these tests are only about whether it runs.
+vi.mock("@/lib/markdown", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/markdown")>()),
+  workflowClinicalSummary: mockWorkflowSummary,
+}));
+
+const { careAreaGroupLabel, gatherTriageContext, renderTriagePrompt } =
+  await import("./context");
 
 type Args = Parameters<typeof renderTriagePrompt>[0];
 type Affected = Args["affectedAssets"][number];
@@ -85,5 +118,78 @@ describe("renderTriagePrompt care areas", () => {
 
     expect(prompt).toMatch(/^- Baxter Sigma Spectrum \(Infusion Pump\)$/m);
     expect(prompt).not.toContain("unknown role");
+  });
+});
+
+describe("gatherTriageContext — workflows flag", () => {
+  const MATCHING = {
+    id: "m1",
+    manufacturer: { canonicalDisplayName: "Baxter" },
+    product: { canonicalDisplayName: "Sigma Spectrum" },
+    version: null,
+    versionRange: null,
+    versionStatus: "KNOWN",
+  };
+  const GROUP = {
+    id: "g1",
+    matchingIds: ["m1"],
+    manufacturer: { canonicalDisplayName: "Baxter" },
+    product: {
+      canonicalDisplayName: "Sigma Spectrum",
+      deviceTypeId: "dt-infusion-pump",
+      deviceType: { displayName: "Infusion Pump" },
+    },
+    version: null,
+    assets: [
+      {
+        id: "asset-1",
+        hostname: "PUMP-SIGMA-001",
+        ip: null,
+        role: null,
+        location: null,
+        utilization: null,
+      },
+    ],
+  };
+
+  // A notification linked to one matching that resolves to one infusion pump
+  const setup = (workflowsOn: boolean) => {
+    vi.clearAllMocks();
+    mockIsEnabled.mockImplementation(
+      (key) => key !== "workflows" || workflowsOn,
+    );
+    mockLinkedIds.mockResolvedValue({
+      vulnerabilityIds: [],
+      remediationIds: [],
+      deviceGroupMatchingIds: ["m1"],
+    });
+    mockPrisma.deviceGroupMatching.findMany.mockResolvedValue([MATCHING]);
+    mockGroups.mockResolvedValue([GROUP]);
+    mockPrisma.workflow.findMany.mockResolvedValue([]);
+    mockWorkflowSummary.mockReturnValue("- ICU infusion therapy");
+  };
+
+  it("with workflows on, loads the affected devices' workflows into the prompt", async () => {
+    setup(true);
+
+    const context = await gatherTriageContext("notification-1");
+
+    expect(mockPrisma.workflow.findMany).toHaveBeenCalledTimes(1);
+    expect(context.markdown).toContain(
+      "## Clinical workflows\n\n- ICU infusion therapy",
+    );
+  });
+
+  it("with workflows off, never reads workflows and leaves the section out", async () => {
+    setup(false);
+
+    const context = await gatherTriageContext("notification-1");
+
+    expect(mockIsEnabled).toHaveBeenCalledWith("workflows");
+    expect(mockPrisma.workflow.findMany).not.toHaveBeenCalled();
+    expect(mockWorkflowSummary).not.toHaveBeenCalled();
+    expect(context.markdown).not.toContain("## Clinical workflows");
+    // The rest of the context is still there
+    expect(context.markdown).toContain("## Care areas");
   });
 });

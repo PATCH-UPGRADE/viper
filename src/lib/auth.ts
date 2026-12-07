@@ -3,6 +3,7 @@ import { APIError, betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { MIN_PASSWORD_LENGTH } from "@/config/constants";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 import { sendEmail } from "@/lib/mail";
 import { mapMicrosoftProfileToUser } from "@/lib/microsoft-profile";
 
@@ -51,7 +52,7 @@ export const auth = betterAuth({
     },
   },
   emailAndPassword: {
-    enabled: true,
+    enabled: isEnabled("auth.emailPassword"),
     autoSignIn: true,
     requireEmailVerification: true,
     minPasswordLength: MIN_PASSWORD_LENGTH,

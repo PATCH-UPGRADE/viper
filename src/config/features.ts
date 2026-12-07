@@ -8,7 +8,7 @@ export const FEATURE_KEYS = [
   "inbox.triage",
   "inbox.mitigation",
   "debrief",
-  "auth.emailPassword", // this will be removed in another pr,
+  "auth.emailPassword",
   "auth.sso",
 ] as const;
 

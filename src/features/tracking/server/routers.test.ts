@@ -370,11 +370,12 @@ describe("trackingRouter.create", () => {
       { create: { assetId: "a2", parentTicketId: "parent-1" } },
     ]);
     // The children copy the parent that was just written and the assets read
-    // up front, without re-reading either.
+    // up front, without re-reading either. The inherited fields stay null.
     expect(childCalls[0][0].data).toMatchObject({
       summary: "Replace pump — host-a1",
-      category: "MAINTENANCE",
-      priority: "High",
+      category: null,
+      priority: null,
+      scheduledAt: null,
       isDraft: false,
       parent: { connect: { id: "parent-1" } },
     });

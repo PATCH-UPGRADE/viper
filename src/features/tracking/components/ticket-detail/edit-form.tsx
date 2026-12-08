@@ -28,7 +28,11 @@ import {
   type LockedField,
   lockedFieldMessage,
 } from "@/features/work-orders/locked-fields";
-import { Priority, TicketCategory, TicketStatus } from "@/generated/prisma";
+import {
+  type Priority,
+  type TicketCategory,
+  TicketStatus,
+} from "@/generated/prisma";
 import { useBeforeUnload } from "@/hooks/use-before-unload";
 import { asDate, toDateTimeLocal } from "@/lib/date-utils";
 import {
@@ -36,7 +40,12 @@ import {
   useDepartments,
   useUpdateTicket,
 } from "../../hooks/use-tracking";
-import type { TicketDetail } from "../../types";
+import {
+  DEFAULT_TICKET_CATEGORY,
+  DEFAULT_TICKET_PRIORITY,
+  effectiveTicketField,
+  type TicketDetail,
+} from "../../types";
 import { DepartmentMultiSelect } from "./department-multi-select";
 import { categoryLabels, TicketStatusSelectTrigger } from "./shared";
 
@@ -58,8 +67,8 @@ export const emptyTicketFormState = (): TicketFormState => ({
   summary: "",
   body: "",
   status: TicketStatus.TO_DO,
-  category: TicketCategory.OTHER,
-  priority: Priority.Unsorted,
+  category: DEFAULT_TICKET_CATEGORY,
+  priority: DEFAULT_TICKET_PRIORITY,
   departmentIds: [],
   assigneeId: UNASSIGNED,
   scheduledAt: "",
@@ -70,11 +79,15 @@ const buildEditState = (data: TicketDetail): TicketFormState => ({
   summary: data.summary,
   body: data.body ?? "",
   status: data.status,
-  category: data.category,
-  priority: data.priority,
+  // An asset sub-ticket starts from its parent's values. The form sends only a
+  // field that the user changed, so a save does not turn them into overrides.
+  category:
+    effectiveTicketField(data, "category").value ?? DEFAULT_TICKET_CATEGORY,
+  priority:
+    effectiveTicketField(data, "priority").value ?? DEFAULT_TICKET_PRIORITY,
   departmentIds: data.departments.map((d) => d.id),
   assigneeId: data.assignee?.id ?? UNASSIGNED,
-  scheduledAt: toDateTimeLocal(data.scheduledAt),
+  scheduledAt: toDateTimeLocal(effectiveTicketField(data, "scheduledAt").value),
   scheduledEndTime: toDateTimeLocal(data.scheduledEndTime),
 });
 

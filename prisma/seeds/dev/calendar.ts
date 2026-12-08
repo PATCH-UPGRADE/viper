@@ -71,9 +71,13 @@ export async function seedCalendarWorkOrders(userId: string) {
             });
             for (const [i, assetId] of deviceIds.entries()) {
               const moved = movedTo !== undefined && i === devices - 1;
+              // A device takes its category, priority and time from its work
+              // order. Only a moved device has a time of its own.
               const device = {
-                ...base,
-                scheduledAt: moved ? timeOf(movedTo, start) : scheduledAt,
+                summary,
+                category: null,
+                priority: null,
+                scheduledAt: moved ? timeOf(movedTo, start) : null,
               };
               await createWithObservation(
                 tx,

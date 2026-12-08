@@ -169,7 +169,7 @@ field on every sync.
   `PATCH`, like an edit of a ticket's summary and departments. A change to several tickets, like a link, runs its one
   write inside a `PATCH` of each (`patchTicketSets`).
 * **Tickets are locked parent first, and the tickets of one change in id order.** Attaching or detaching an asset locks
-  the parent before the sub-ticket, as approval does, and so does a reschedule before the device tickets it moves.
+  the parent before the sub-ticket, as approval does.
   A link locks both tickets, and moving a child both parents, in id order. Setting a ticket to Done can cascade
   to its ancestors, so it locks them first, the root first, and the ticket last (`lockWithAncestors`). A ticket
   without a parent can be moved under one before its own lock, so the chain is read again under that lock, and a new
@@ -282,7 +282,8 @@ Email isn't an integration and won't become one, so it has its own source.
 | Demo seeds | `MANUAL` | Seed user |
 
 A system rule triggered by a person's edit is a separate `AUTOMATION` write: the Done cascade (with reason
-`all-child-tickets-done`), a device ticket moving with its work order, and the sub-tickets that deleting an asset removes.
+`all-child-tickets-done`) and the sub-tickets that deleting an asset removes. A reschedule writes nothing on a device
+ticket: one with no `scheduledAt` of its own is on its work order's time.
 The edit that triggered it keeps its own source. An approved reschedule is the approver's `PATCH` of `scheduledAt`, with no
 reason: the `RescheduleRequest` holds it, and the timeline shows it from there. The timeline hides the `PATCH` that matches
 an approved request: its actor is `decidedById`, it sets `scheduledAt` to `proposedAt`, and it was written within a second

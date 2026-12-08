@@ -6,9 +6,11 @@ import type { ReactNode } from "react";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
 import type { TicketCategory, TicketStatus } from "@/generated/prisma";
 import { formatScheduled } from "@/lib/date-utils";
+import { effectiveTicketField, type InheritedTicketValues } from "../types";
 import {
   CategoryChip,
   DepartmentChips,
+  FromParentHint,
   StatusChip,
 } from "./ticket-detail/shared";
 
@@ -16,8 +18,9 @@ export type WorkOrderRowData = {
   id: string;
   summary: string;
   status: TicketStatus;
-  category: TicketCategory;
+  category: TicketCategory | null;
   scheduledAt: Date | null;
+  parentValues: Pick<InheritedTicketValues, "category" | "scheduledAt"> | null;
   departments: { id: string; name: string; color: string | null }[];
   commentCount: number;
 };
@@ -55,6 +58,8 @@ export function WorkOrderRow({
   ticket: WorkOrderRowData;
   action?: ReactNode;
 }) {
+  const category = effectiveTicketField(ticket, "category");
+  const scheduledAt = effectiveTicketField(ticket, "scheduledAt");
   return (
     <TableRow className="hover:bg-muted/40">
       <TableCell className="max-w-[340px] whitespace-normal align-top">
@@ -65,7 +70,10 @@ export function WorkOrderRow({
           >
             {ticket.summary}
           </Link>
-          <CategoryChip category={ticket.category} />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <CategoryChip category={category.value} />
+            {category.inherited && <FromParentHint />}
+          </div>
         </div>
       </TableCell>
       <TableCell className="align-top">
@@ -78,7 +86,10 @@ export function WorkOrderRow({
         <DepartmentChips departments={ticket.departments} />
       </TableCell>
       <TableCell className="align-top text-sm">
-        {formatScheduled(ticket.scheduledAt) ?? "—"}
+        <div className="flex flex-col">
+          {formatScheduled(scheduledAt.value) ?? "—"}
+          {scheduledAt.inherited && <FromParentHint />}
+        </div>
       </TableCell>
       <TableCell className="align-top">
         <div className="flex items-center gap-1 text-muted-foreground">

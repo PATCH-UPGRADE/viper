@@ -18,6 +18,7 @@ import {
   useSuspenseAssetWorkOrders,
   useUpdateTicket,
 } from "../hooks/use-tracking";
+import { effectiveTicketField } from "../types";
 import {
   categoryLabels,
   DepartmentChips,
@@ -28,14 +29,19 @@ type Ticket = ReturnType<typeof useSuspenseAssetWorkOrders>["data"][number];
 
 const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
 
+// These are asset sub-tickets, which take a null field from their parent.
+const scheduledOf = (ticket: Ticket) =>
+  effectiveTicketField(ticket, "scheduledAt").value;
+
 const findSuggested = (tickets: Ticket[]): Ticket | null => {
   const now = Date.now();
   let suggested: Ticket | null = null;
   let closestDistance = Number.POSITIVE_INFINITY;
 
   for (const ticket of tickets) {
-    if (!ticket.scheduledAt) continue;
-    const distance = Math.abs(ticket.scheduledAt.getTime() - now);
+    const scheduledAt = scheduledOf(ticket);
+    if (!scheduledAt) continue;
+    const distance = Math.abs(scheduledAt.getTime() - now);
     if (distance > TWO_DAYS_MS || distance >= closestDistance) continue;
     suggested = ticket;
     closestDistance = distance;
@@ -51,6 +57,7 @@ export const SuggestedWorkOrderModal = ({ assetId }: { assetId: string }) => {
   const [open, setOpen] = useState(true);
 
   if (!ticket) return null;
+  const category = effectiveTicketField(ticket, "category").value;
 
   const complete = () =>
     update.mutate(
@@ -73,7 +80,9 @@ export const SuggestedWorkOrderModal = ({ assetId }: { assetId: string }) => {
             <StatusChip status={ticket.status} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">{categoryLabels[ticket.category]}</Badge>
+            {category && (
+              <Badge variant="outline">{categoryLabels[category]}</Badge>
+            )}
             <DepartmentChips departments={ticket.departments} />
           </div>
           {ticket.body && (
@@ -82,7 +91,7 @@ export const SuggestedWorkOrderModal = ({ assetId }: { assetId: string }) => {
             </p>
           )}
           <div className="text-sm text-muted-foreground">
-            Scheduled {formatScheduled(ticket.scheduledAt)}
+            Scheduled {formatScheduled(scheduledOf(ticket))}
           </div>
         </div>
         <DialogFooter>

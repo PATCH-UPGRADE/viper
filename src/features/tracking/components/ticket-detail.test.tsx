@@ -322,6 +322,7 @@ const makeTicket = (
     createdAt: new Date("2026-05-01T00:00:00Z"),
     updatedAt: new Date("2026-05-01T00:00:00Z"),
     parent: null,
+    parentValues: null,
     children: [],
     assets: [],
     vulnerabilities: [],
@@ -1072,6 +1073,7 @@ const baseTicketDetail = (overrides: Record<string, unknown> = {}) => ({
   createdAt: new Date("2026-05-01T00:00:00Z"),
   updatedAt: new Date("2026-05-01T00:00:00Z"),
   parent: null,
+  parentValues: null,
   children: [],
   relatedTickets: [],
   assets: [],
@@ -1166,6 +1168,29 @@ describe("TicketDetailContent — view mode", () => {
     expect(screen.getByText("Bob")).toBeInTheDocument();
     expect(screen.getByText("In Progress")).toBeInTheDocument();
     expect(screen.getByText("Patch")).toBeInTheDocument();
+  });
+
+  it("shows the parent's value, marked, for a field the ticket does not set", () => {
+    renderDetail({
+      category: null,
+      priority: null,
+      scheduledAt: new Date("2026-06-01T14:00:00Z"),
+      parentValues: {
+        category: "MAINTENANCE",
+        priority: "High",
+        sourceLabel: null,
+        scheduledAt: new Date("2026-07-01T14:00:00Z"),
+      },
+    });
+    expect(screen.getByText("Maintenance")).toBeInTheDocument();
+    expect(screen.getByText("High")).toBeInTheDocument();
+    // Category and priority come from the parent. The time is the ticket's own.
+    expect(screen.getAllByText("from parent ticket")).toHaveLength(2);
+  });
+
+  it("does not mark a ticket's own values", () => {
+    renderDetail();
+    expect(screen.queryByText("from parent ticket")).not.toBeInTheDocument();
   });
 
   it("renders a badge for every linked department", () => {

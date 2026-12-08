@@ -216,6 +216,7 @@ describe("interruption list", () => {
         parentTicket: {
           id: "owner",
           summary: "Patch pumps",
+          category: "PATCH",
           scheduledAt: ownerTime,
           scheduledEndTime: null,
           seenBy: [],
@@ -226,7 +227,7 @@ describe("interruption list", () => {
           id: "t1",
           summary: "s",
           status: "TO_DO",
-          category: "PATCH",
+          category: null,
           scheduledAt: null,
           rescheduleRequests: [],
         },
@@ -234,5 +235,6 @@ describe("interruption list", () => {
     ]);
     const [item] = await getInterruptionList("u1");
     expect(item.scheduledAt).toEqual(ownerTime);
+    expect(item.category).toBe("PATCH");
   });
 });

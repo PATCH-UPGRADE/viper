@@ -7,7 +7,6 @@ import {
 } from "@/features/assets/utils";
 import { assetsForMatchings } from "@/features/work-orders/server/drafts";
 import { lockedFieldsFor } from "@/features/work-orders/server/push-edit";
-import type { Priority, TicketCategory } from "@/generated/prisma";
 import { TicketStatus } from "@/generated/prisma";
 import type { TransactionClient } from "@/lib/db";
 import { ruleOrigin } from "@/lib/provenance/origin";
@@ -32,26 +31,19 @@ export const CREATE_TRANSACTION_TIMEOUT_MS = 20_000;
 interface ParentFields {
   summary: string;
   body: string | null;
-  category: TicketCategory;
-  priority: Priority;
   creatorId: string | null;
-  scheduledAt: Date | null;
-  sourceLabel: string | null;
   isDraft: boolean;
 }
 
 /**
  * The parent columns a child copies. A caller that creates N children reads
- * these once and passes them down.
+ * these once and passes them down. The inherited fields are not copied: see
+ * `inheritedTicketFieldsSelect`.
  */
 export const parentFieldsSelect = {
   summary: true,
   body: true,
-  category: true,
-  priority: true,
   creatorId: true,
-  scheduledAt: true,
-  sourceLabel: true,
   isDraft: true,
 } as const;
 
@@ -83,9 +75,9 @@ export async function attachExternalMapping(
 }
 
 // Creates the dedicated per-asset child ticket for parentTicketId + assetId
-// (copying summary/body/category/etc. from the parent) and its AssetTicket
-// join row. Idempotent: returns the existing child ticket id if one already
-// exists for this (parentTicketId, assetId) pair instead of creating another.
+// (copying summary and body from the parent) and its AssetTicket join row.
+// Idempotent: returns the existing child ticket id if one already exists for
+// this (parentTicketId, assetId) pair instead of creating another.
 //
 // The child gets its own CREATE. A child of a draft is a draft, so it gets
 // none until it is promoted. A parent created with its children states them in
@@ -130,9 +122,11 @@ export async function createAssetTicket(
   const fields = {
     summary: `${parent.summary} — ${getAssetDisplayName(asset)}`,
     body: parent.body,
-    category: parent.category,
-    priority: parent.priority,
-    scheduledAt: parent.scheduledAt,
+    // Null means "the same as the parent". The columns have defaults, so the
+    // nulls must be explicit.
+    category: null,
+    priority: null,
+    scheduledAt: null,
   };
   const child = await createWithObservation(
     tx,
@@ -141,7 +135,6 @@ export async function createAssetTicket(
       raw.workOrderTicket.create({
         data: {
           ...fields,
-          sourceLabel: parent.sourceLabel,
           // A child is as visible as its parent. A child of a draft that stayed
           // visible would put an unapproved proposal on the asset's work orders.
           isDraft: parent.isDraft,

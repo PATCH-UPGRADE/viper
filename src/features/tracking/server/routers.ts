@@ -55,10 +55,14 @@ import {
 } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 import {
+  DEFAULT_TICKET_CATEGORY,
+  DEFAULT_TICKET_PRIORITY,
   dedupeOtherAssetWorkOrders,
+  effectiveScheduledAt,
   integrationWorkOrderInputSchema,
   otherAssetWorkOrderSelect,
   paginatedWorkOrderListResponseSchema,
+  parentValuesSelect,
   type RelatedTicketLink,
   type RelatedTicketRef,
   type TicketPlanRow,
@@ -66,6 +70,7 @@ import {
   ticketCommentResponseSchema,
   ticketDetailInclude,
   topLevelOpenWorkOrderWhere,
+  withParentValues,
   workOrderDetailResponseSchema,
   workOrderListFilterSchema,
   workOrderListInclude,
@@ -88,7 +93,7 @@ import {
   getInterruptionDetail,
   getInterruptionList,
 } from "./interruptions";
-import { applyReschedule } from "./reschedule";
+import { applyReschedule, clearStaleDeviceEnds } from "./reschedule";
 import {
   linkTickets,
   moveChild,
@@ -247,12 +252,13 @@ const toTicketDetail = async <
   T extends {
     id: string;
     externalMapping: Parameters<typeof lockedFieldsFor>[0];
-  } & Parameters<typeof withRelatedTickets>[0],
+  } & Parameters<typeof withRelatedTickets>[0] &
+    Parameters<typeof withParentValues>[0],
 >(
   client: ProvenanceClient,
   row: T,
 ) => ({
-  ...withRelatedTickets(row),
+  ...withParentValues(withRelatedTickets(row)),
   lockedFields: lockedFieldsFor(row.externalMapping),
   history: await readHistory(client, "WORK_ORDER", row.id),
 });
@@ -279,6 +285,14 @@ const assertTimeRange = (
     });
   }
 };
+
+// An asset sub-ticket with no start of its own is on its parent's start.
+const effectiveWindow = (
+  row: ScheduleWindow & Parameters<typeof withParentValues>[0],
+): ScheduleWindow => ({
+  scheduledAt: effectiveScheduledAt(row),
+  scheduledEndTime: row.scheduledEndTime,
+});
 
 // getMany rows additionally carry the current user's `seenBy` so we can derive
 // the unread-comments indicator.
@@ -346,6 +360,7 @@ const linkedWorkOrderSelect = {
   status: true,
   category: true,
   scheduledAt: true,
+  ...parentValuesSelect,
   departments: {
     select: { id: true, name: true, color: true },
     orderBy: { name: "asc" },
@@ -357,10 +372,10 @@ type LinkedWorkOrder = Prisma.WorkOrderTicketGetPayload<{
   select: typeof linkedWorkOrderSelect;
 }>;
 
-const withCommentCount = <T extends { _count: { comments: number } }>({
-  _count,
-  ...ticket
-}: T) => ({ ...ticket, commentCount: _count.comments });
+const toLinkedWorkOrder = ({ _count, ...ticket }: LinkedWorkOrder) => ({
+  ...withParentValues(ticket),
+  commentCount: _count.comments,
+});
 
 const linkedWorkOrdersInputSchema = paginationInputSchema
   .extend({
@@ -485,7 +500,7 @@ export const trackingRouter = createTRPCRouter({
         orderBy: { updatedAt: "desc" },
       });
 
-      return tickets.map(withCommentCount);
+      return tickets.map(toLinkedWorkOrder);
     }),
 
   // One page of the work orders that the asset and vulnerability drawers list.
@@ -519,7 +534,7 @@ export const trackingRouter = createTRPCRouter({
       });
       // fetchPaginated types its rows as any. The select decides the row.
       const items: LinkedWorkOrder[] = result.items;
-      return { ...result, items: items.map(withCommentCount) };
+      return { ...result, items: items.map(toLinkedWorkOrder) };
     }),
 
   getOtherAssetWorkOrders: protectedProcedure
@@ -722,9 +737,11 @@ export const trackingRouter = createTRPCRouter({
       ticketFieldsSchema.extend({
         status: ticketFieldsSchema.shape.status.default(TicketStatus.TO_DO),
         category: ticketFieldsSchema.shape.category.default(
-          TicketCategory.OTHER,
+          DEFAULT_TICKET_CATEGORY,
         ),
-        priority: ticketFieldsSchema.shape.priority.default(Priority.Unsorted),
+        priority: ticketFieldsSchema.shape.priority.default(
+          DEFAULT_TICKET_PRIORITY,
+        ),
         departmentIds: ticketFieldsSchema.shape.departmentIds.default([]),
         assetIds: z
           .array(z.string())
@@ -847,13 +864,13 @@ export const trackingRouter = createTRPCRouter({
 
       const current = await prisma.workOrderTicket.findUnique({
         where: { id },
-        select: editableTicketSelect,
+        select: { ...editableTicketSelect, ...parentValuesSelect },
       });
       if (!current) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
       }
       // Checked here too, so an invalid window never reaches a platform.
-      assertTimeRange(current, rest);
+      assertTimeRange(effectiveWindow(current), rest);
       const pushed = await pushEditToPlatforms(id, current, rest);
 
       return prisma.$transaction(async (tx) => {
@@ -868,7 +885,11 @@ export const trackingRouter = createTRPCRouter({
         }
         const before = await tx.workOrderTicket.findUnique({
           where: { id },
-          select: { scheduledAt: true, scheduledEndTime: true },
+          select: {
+            scheduledAt: true,
+            scheduledEndTime: true,
+            ...parentValuesSelect,
+          },
         });
         if (!before) {
           throw new TRPCError({
@@ -877,7 +898,7 @@ export const trackingRouter = createTRPCRouter({
           });
         }
 
-        assertTimeRange(before, rest);
+        assertTimeRange(effectiveWindow(before), rest);
 
         await applyObservation(tx, {
           entityType: "WORK_ORDER",
@@ -903,6 +924,13 @@ export const trackingRouter = createTRPCRouter({
                 },
         });
         if (pushed) await recordPushedEdit(tx, id, pushed);
+        if (rest.scheduledAt !== undefined) {
+          await clearStaleDeviceEnds(tx, {
+            ticketId: id,
+            scheduledAt: rest.scheduledAt,
+            actorUserId: ctx.auth.user.id,
+          });
+        }
 
         if (rest.status === TicketStatus.DONE) {
           await cascadeDoneStatus(tx, id, ctx.auth.user.id);
@@ -1403,11 +1431,12 @@ export const trackingRouter = createTRPCRouter({
         throw badRequest("Pick a time in the future");
       }
       return prisma.$transaction(async (tx) => {
-        const ticket = await tx.workOrderTicket.findUniqueOrThrow({
+        const row = await tx.workOrderTicket.findUniqueOrThrow({
           where: { id: ticketId },
-          select: { scheduledAt: true },
+          select: { scheduledAt: true, ...parentValuesSelect },
         });
-        if (proposedAt.getTime() === ticket.scheduledAt?.getTime()) {
+        const scheduledAt = effectiveScheduledAt(row);
+        if (proposedAt.getTime() === scheduledAt?.getTime()) {
           throw badRequest("That is already the scheduled time");
         }
         const pending = await tx.rescheduleRequest.count({
@@ -1420,7 +1449,7 @@ export const trackingRouter = createTRPCRouter({
           data: {
             ticketId,
             requestedById: userId,
-            fromScheduledAt: ticket.scheduledAt,
+            fromScheduledAt: scheduledAt,
             proposedAt,
             reason: reason || null,
           },

@@ -14,8 +14,13 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { getChipClass } from "@/features/tag-colors/palette";
 import { formatDate, formatScheduled, relativeTime } from "@/lib/date-utils";
-import type { TicketDetail } from "../../types";
-import { CategoryChip, StatusChip, useReadOnly } from "./shared";
+import { effectiveTicketField, type TicketDetail } from "../../types";
+import {
+  CategoryChip,
+  FromParentHint,
+  StatusChip,
+  useReadOnly,
+} from "./shared";
 
 const FieldLabel = ({ children }: { children: React.ReactNode }) => (
   <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -25,14 +30,17 @@ const FieldLabel = ({ children }: { children: React.ReactNode }) => (
 
 const MetaField = ({
   label,
+  fromParent = false,
   children,
 }: {
   label: string;
+  fromParent?: boolean;
   children: React.ReactNode;
 }) => (
   <div className="flex flex-col gap-1.5">
     <FieldLabel>{label}</FieldLabel>
     <div className="text-sm">{children}</div>
+    {fromParent && <FromParentHint />}
   </div>
 );
 
@@ -40,7 +48,8 @@ const SourceHeader = ({ data }: { data: TicketDetail }) => {
   const readOnly = useReadOnly();
   const mapping = data.externalMapping;
   const source = data.sourceLinks[0]?.sourceRecord;
-  const label = data.sourceLabel ?? mapping?.integration.name;
+  const sourceLabel = effectiveTicketField(data, "sourceLabel");
+  const label = sourceLabel.value ?? mapping?.integration.name;
   const externalRef = mapping?.externalId ?? source?.externalId;
 
   // `webUrl` is filled in on read by the platform module that owns the mapping,
@@ -59,6 +68,11 @@ const SourceHeader = ({ data }: { data: TicketDetail }) => {
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{label}</p>
+          {sourceLabel.inherited && (
+            <p>
+              <FromParentHint />
+            </p>
+          )}
           {mapping?.lastSynced && (
             <p className="text-xs text-muted-foreground">
               Last synced {relativeTime(mapping.lastSynced)}
@@ -92,7 +106,7 @@ const CreatedFooter = ({ data }: { data: TicketDetail }) => {
   // An integration work order belongs to the automation. Do not show its
   // creator, if it has one.
   const fromAutomation =
-    !!data.sourceLabel ||
+    !!effectiveTicketField(data, "sourceLabel").value ||
     data.externalMapping !== null ||
     data.sourceLinks.length > 0;
   return (
@@ -133,13 +147,20 @@ const CreatedFooter = ({ data }: { data: TicketDetail }) => {
 };
 
 export const OverviewCard = ({ data }: { data: TicketDetail }) => {
+  const priority = effectiveTicketField(data, "priority");
+  const scheduledAt = effectiveTicketField(data, "scheduledAt");
+  const category = effectiveTicketField(data, "category");
   return (
     <Card className="flex flex-col gap-5 p-5">
       <SourceHeader data={data} />
 
       <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-        <MetaField label="Priority">
-          <PriorityBadge priority={data.priority} />
+        <MetaField label="Priority" fromParent={priority.inherited}>
+          {priority.value ? (
+            <PriorityBadge priority={priority.value} />
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
         </MetaField>
 
         <MetaField label="Assignee">
@@ -172,10 +193,10 @@ export const OverviewCard = ({ data }: { data: TicketDetail }) => {
           )}
         </MetaField>
 
-        <MetaField label="Scheduled for">
+        <MetaField label="Scheduled for" fromParent={scheduledAt.inherited}>
           <div className="flex items-center gap-1.5">
             <CalendarIcon className="size-3.5 text-muted-foreground" />
-            {formatScheduled(data.scheduledAt) ?? "—"}
+            {formatScheduled(scheduledAt.value) ?? "—"}
           </div>
         </MetaField>
 
@@ -183,8 +204,8 @@ export const OverviewCard = ({ data }: { data: TicketDetail }) => {
           {formatScheduled(data.scheduledEndTime) ?? "—"}
         </MetaField>
 
-        <MetaField label="Category">
-          <CategoryChip category={data.category} />
+        <MetaField label="Category" fromParent={category.inherited}>
+          <CategoryChip category={category.value} />
         </MetaField>
 
         <MetaField label="Status">

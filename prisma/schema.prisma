@@ -1511,11 +1511,19 @@ model WorkOrderTicket {
   id      String @id @default(cuid())
   summary String
 
-  status   TicketStatus   @default(TO_DO)
-  category TicketCategory @default(OTHER)
+  status TicketStatus @default(TO_DO)
 
-  priority          Priority @default(Unsorted)
-  priorityReasonWhy String?  @db.Text
+  // Null on an asset sub-ticket means "the same as the parent ticket". This is
+  // also true for `priority`, `sourceLabel` and `scheduledAt`. Read them with
+  // `effectiveTicketField`, which applies the parent's values.
+  //
+  // The defaults of `category` and `priority` must be equal to
+  // `DEFAULT_TICKET_CATEGORY` and `DEFAULT_TICKET_PRIORITY` in
+  // `src/features/tracking/types.ts`.
+  category TicketCategory? @default(OTHER)
+
+  priority          Priority? @default(Unsorted)
+  priorityReasonWhy String?   @db.Text
 
   sourceLabel String?
   sourceLinks SourceLink[]

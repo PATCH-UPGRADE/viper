@@ -244,7 +244,9 @@ describe("the inbox.triage and inbox.mitigation flags", () => {
 
     expect(mockTriage).not.toHaveBeenCalled();
     expect(mockPersistTriage).not.toHaveBeenCalled();
-    expect(stepResults.get("triage-notification")).toEqual({ skipped: true });
+    expect(stepResults.get("triage-notification")).toEqual({
+      skipped: "feature-disabled",
+    });
     // Mitigation is a separate flag and still runs.
     expect(mockMitigation).toHaveBeenCalled();
   });
@@ -256,9 +258,9 @@ describe("the inbox.triage and inbox.mitigation flags", () => {
 
     expect(mockMitigation).not.toHaveBeenCalled();
     expect(stepResults.get("create-mitigation-plans")).toEqual({
-      skipped: true,
+      skipped: "feature-disabled",
     });
-    expect(result.mitigationSummary).toEqual({ skipped: true });
+    expect(result.mitigationSummary).toEqual({ skipped: "feature-disabled" });
     // Triage is a separate flag and still runs.
     expect(mockTriage).toHaveBeenCalled();
   });

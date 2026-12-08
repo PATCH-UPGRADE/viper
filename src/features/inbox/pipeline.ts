@@ -186,7 +186,8 @@ export async function runNotificationPipeline({
     // Triage: assign priority, reason, and hospital impact
     step.run("triage-notification", async () => {
       if (!notificationId) return { skipped: true as const };
-      if (!isEnabled("inbox.triage")) return { skipped: true as const };
+      if (!isEnabled("inbox.triage"))
+        return { skipped: "feature-disabled" as const };
       const result = await triageNotification(
         sourceId,
         notificationId,
@@ -203,7 +204,8 @@ export async function runNotificationPipeline({
     // draft work orders (isDraft=true; accepting a plan promotes them).
     step.run("create-mitigation-plans", async () => {
       if (!notificationId) return null;
-      if (!isEnabled("inbox.mitigation")) return { skipped: true as const };
+      if (!isEnabled("inbox.mitigation"))
+        return { skipped: "feature-disabled" as const };
       return persistMitigationPlans(sourceId, notificationId, attachments);
     }),
   ]);

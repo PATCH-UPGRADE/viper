@@ -78,7 +78,7 @@ export function payloadLinks<
   L extends { sourceRecord: { channel: SourceChannel; raw: unknown } },
 >(sourceLinks: L[]): PayloadLink<L>[] {
   return sourceLinks.map(({ sourceRecord, ...link }) => {
-    const { raw, ...rest }: Record<string, unknown> = { ...sourceRecord };
+    const { raw, ...rest }: Record<string, unknown> = sourceRecord;
     for (const kind of Object.keys(SOURCE_RECORD_MAPPING_KEYS)) {
       delete rest[kind];
     }

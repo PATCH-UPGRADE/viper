@@ -42,12 +42,14 @@ import {
 } from "../types";
 import {
   AFFECTED_BUCKETS,
+  type AffectedBucket,
   addDirectAssets,
-  bucketForStatus,
   buildAffectedAssetsSummary,
   computeMatchingBuckets,
   type DirectAssetInput,
   type MatchingBucketGroup,
+  type MatchingBucketResult,
+  notesForBucket,
 } from "./affected-assets";
 import {
   linked,
@@ -271,57 +273,78 @@ async function buildMatchingContexts(
 }
 
 /**
+ * The assets that one bucket of a matching lists. `matchedWhere` is
+ * `assetWhereForMatchings` for the matching.
+ */
+function bucketAssetWhere(
+  matching: MatchingIdentity,
+  matchedWhere: Prisma.AssetWhereInput,
+  bucket: AffectedBucket,
+  { filter }: MatchingBucketResult,
+): Prisma.AssetWhereInput {
+  const idFilter =
+    filter.kind === "only"
+      ? { in: filter.assetIds }
+      : filter.excludedAssetIds.length > 0
+        ? { notIn: filter.excludedAssetIds }
+        : undefined;
+  const matched: Prisma.AssetWhereInput = {
+    AND: [matchedWhere, ...(idFilter ? [{ id: idFilter }] : [])],
+  };
+  const unknownWhere = unknownVersionAssetWhere(matching);
+  return bucket === "UNDER_INVESTIGATION" && unknownWhere
+    ? { OR: [matched, unknownWhere] }
+    : matched;
+}
+
+/**
  * The assets that the sources name themselves, with their own issues. An asset
- * that a matching of `contexts` already lists is left out, so the tab shows it
- * once, below that matching.
+ * that a bucket of a matching already lists (`listedWheres`) is left out, so
+ * the tab shows it once, below that matching.
  */
 async function loadDirectAssets(
   assetMappings: { id: string; assetId: string }[],
-  contexts: AffectedMatchingContext[],
+  listedWheres: Prisma.AssetWhereInput[],
   vulnIds: string[],
 ): Promise<DirectAssetInput[]> {
   if (assetMappings.length === 0) return [];
   const mappingIdByAsset = new Map(assetMappings.map((m) => [m.assetId, m.id]));
+  const named = { id: { in: [...mappingIdByAsset.keys()] } };
 
-  // A matching lists its unknown-version assets only when it has an issue.
-  const unknownVersion = contexts
-    .filter(
-      (c) =>
-        Object.keys(c.matchingStatusByVuln).length > 0 ||
-        c.overrides.length > 0,
-    )
-    .map((c) => unknownVersionAssetWhere(c.deviceGroupMatching))
-    .filter((where) => where !== null);
-  const listedByMatching: Prisma.AssetWhereInput = {
-    OR: [
-      await assetWhereForMatchings(contexts.map((c) => c.deviceGroupMatching)),
-      ...unknownVersion,
-    ],
-  };
-
-  const assets = await prisma.asset.findMany({
-    where: { id: { in: [...mappingIdByAsset.keys()] }, NOT: listedByMatching },
-    select: {
-      ...affectedAssetRowSelect,
-      manufacturer: true,
-      product: true,
-      issues: {
-        where: { vulnerabilityId: { in: vulnIds } },
-        select: { status: true, statusNotes: true },
+  // The listed assets are read as a positive filter and subtracted in memory.
+  // A `NOT` in SQL also drops an asset whose manufacturer or product is null.
+  const [listed, assets] = await Promise.all([
+    prisma.asset.findMany({
+      where: { ...named, OR: listedWheres },
+      select: { id: true },
+    }),
+    prisma.asset.findMany({
+      where: named,
+      select: {
+        ...affectedAssetRowSelect,
+        manufacturer: true,
+        product: true,
+        issues: {
+          where: { vulnerabilityId: { in: vulnIds } },
+          select: { status: true, statusNotes: true },
+        },
       },
-    },
-    orderBy: { id: "asc" },
-  });
+      orderBy: { id: "asc" },
+    }),
+  ]);
+  const listedIds = new Set(listed.map((a) => a.id));
 
-  return assets.map(({ manufacturer, product, issues, ...asset }) => ({
-    asset: {
-      ...toAffectedAssetRow(asset),
-      mappingId: mappingIdByAsset.get(asset.id) as string,
-    },
-    manufacturer,
-    product,
-    issues,
-  }));
+  return assets
+    .filter((asset) => !listedIds.has(asset.id))
+    .map(({ manufacturer, product, issues, ...asset }) => ({
+      asset: {
+        ...toAffectedAssetRow(asset),
+        mappingId: mappingIdByAsset.get(asset.id) as string,
+      },
+      manufacturer,
+      product,
+      issues,
+    }));
 }
 
 /**
@@ -475,13 +498,18 @@ export const notificationsRouter = createTRPCRouter({
       // One COUNT per display matching
       const countByMatchingId = new Map<string, number>();
       const unknownCountByMatchingId = new Map<string, number>();
+      const matchedWhereById = new Map<string, Prisma.AssetWhereInput>();
 
       await Promise.all(
         contexts.map(async (c) => {
+          const matchedWhere = await assetWhereForMatchings([
+            c.deviceGroupMatching,
+          ]);
           const [count, unknownCount] = await Promise.all([
-            resolvedAssetCount(c.deviceGroupMatching),
+            prisma.asset.count({ where: matchedWhere }),
             unknownVersionAssetCount(c.deviceGroupMatching),
           ]);
+          matchedWhereById.set(c.matchingId, matchedWhere);
           countByMatchingId.set(c.matchingId, count);
           unknownCountByMatchingId.set(c.matchingId, unknownCount);
         }),
@@ -502,11 +530,28 @@ export const notificationsRouter = createTRPCRouter({
         }),
       }));
       const affectedAssets = buildAffectedAssetsSummary(groups);
+      const listedWheres = groups.flatMap((group) =>
+        AFFECTED_BUCKETS.flatMap((bucket) => {
+          const result = group.buckets[bucket];
+          const { id } = group.deviceGroupMatching;
+          const matchedWhere = matchedWhereById.get(id);
+          return result && matchedWhere
+            ? [
+                bucketAssetWhere(
+                  group.deviceGroupMatching,
+                  matchedWhere,
+                  bucket,
+                  result,
+                ),
+              ]
+            : [];
+        }),
+      );
       addDirectAssets(
         affectedAssets,
         await loadDirectAssets(
           linked(notification.sourceLinks, "assets"),
-          contexts,
+          listedWheres,
           vulnIds,
         ),
       );
@@ -600,22 +645,12 @@ export const notificationsRouter = createTRPCRouter({
         return createPaginatedResponse<ResolvedDeviceGroupAsset>([], emptyMeta);
       }
 
-      const unknownWhere = unknownVersionAssetWhere(ctx.deviceGroupMatching);
-
-      const idFilter =
-        result.filter.kind === "only"
-          ? { in: result.filter.assetIds }
-          : result.filter.excludedAssetIds.length > 0
-            ? { notIn: result.filter.excludedAssetIds }
-            : undefined;
-
-      const matched: Prisma.AssetWhereInput = {
-        AND: [matchedWhere, ...(idFilter ? [{ id: idFilter }] : [])],
-      };
-      const where: Prisma.AssetWhereInput =
-        bucket === "UNDER_INVESTIGATION" && unknownWhere
-          ? { OR: [matched, unknownWhere] }
-          : matched;
+      const where = bucketAssetWhere(
+        ctx.deviceGroupMatching,
+        matchedWhere,
+        bucket,
+        result,
+      );
 
       // Asset-level override notes for this matching, one joined string per asset.
       // Only keep notes whose vuln status maps to the bucket being paged, so an
@@ -623,19 +658,14 @@ export const notificationsRouter = createTRPCRouter({
       // TODO: Consider using a dict to separate these by vuln?
       const noteByAsset = new Map<string, string>();
       for (const o of ctx.overrides) {
-        const notes = [
-          ...new Set(
-            Object.entries(o.notesByVuln)
-              .filter(
-                ([vulnId]) =>
-                  bucketForStatus(o.statusByVuln[vulnId]) === bucket,
-              )
-              .map(([, note]) => note),
-          ),
-        ];
-        if (notes.length > 0) {
-          noteByAsset.set(o.assetId, notes.join("\n"));
-        }
+        const note = notesForBucket(
+          Object.entries(o.notesByVuln).map(([vulnId, statusNotes]) => ({
+            status: o.statusByVuln[vulnId],
+            statusNotes,
+          })),
+          bucket,
+        );
+        if (note) noteByAsset.set(o.assetId, note);
       }
 
       const totalCount = await prisma.asset.count({ where });

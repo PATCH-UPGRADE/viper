@@ -106,7 +106,7 @@ export function firstNonEmptyBucket(
 }
 
 // ---------------------------------------------------------------------------
-// Per (matching, bucket) asset table — fetches page 1, then "Load more"
+// Asset tables — the shared rows, then one table per kind of group
 // ---------------------------------------------------------------------------
 
 /**
@@ -169,8 +169,8 @@ function AssetRowsTable<A extends ResolvedDeviceGroupAsset>({
       cellClassName: "font-mono text-xs",
       cell: (asset) => (
         <span className="inline-flex items-center gap-1">
-          {/* Every row is the same product, so the id names a row better
-              than the shared device type does. */}
+          {/* The group header names the device, so the id names a row
+              better than the shared device type does. */}
           {getAssetDisplayName({ ...asset, product: null })}
           {asset.statusNotes && (
             <QuestionTooltip>
@@ -272,6 +272,7 @@ function AssetRowsTable<A extends ResolvedDeviceGroupAsset>({
   );
 }
 
+/** The assets of one (matching, bucket): fetches page 1, then "Load more". */
 export function MatchingAssetTable({
   notificationId,
   group,
@@ -385,7 +386,7 @@ const groupKey = (group: AffectedAssetGroupSummary): string =>
     : group.deviceGroupMatching.id;
 
 // ---------------------------------------------------------------------------
-// Bucket accordion — outer item per bucket, inner item per device group
+// Bucket accordion — outer item per bucket, inner item per group
 // ---------------------------------------------------------------------------
 
 export function BucketAccordion({
@@ -431,21 +432,44 @@ export function BucketAccordion({
             className="flex flex-col"
           >
             {groups.map((group) => {
-              const direct = isDirectGroup(group);
-              const notes = direct ? [] : Object.entries(group.notesByVuln);
-              const subtitle = direct
-                ? [displayName(group.manufacturer), "Named in the source"]
-                : [
-                    displayName(group.deviceGroupMatching.manufacturer),
-                    matchingVersionLabel(group.deviceGroupMatching),
-                  ];
-              const title = direct
-                ? (displayName(group.product) ?? "Unknown product")
-                : displayName(group.deviceGroupMatching.product);
+              const key = groupKey(group);
+              const view = isDirectGroup(group)
+                ? {
+                    title: displayName(group.product) ?? "Unknown product",
+                    subtitle: [
+                      displayName(group.manufacturer),
+                      "Named in the source",
+                    ],
+                    notes: [],
+                    table: (
+                      <DirectAssetTable
+                        notificationId={notificationId}
+                        group={group}
+                        variant={variant}
+                      />
+                    ),
+                  }
+                : {
+                    title: displayName(group.deviceGroupMatching.product),
+                    subtitle: [
+                      displayName(group.deviceGroupMatching.manufacturer),
+                      matchingVersionLabel(group.deviceGroupMatching),
+                    ],
+                    notes: Object.entries(group.notesByVuln),
+                    table: (
+                      <MatchingAssetTable
+                        notificationId={notificationId}
+                        group={group}
+                        bucket={bucket}
+                        variant={variant}
+                      />
+                    ),
+                  };
+              const { title, subtitle, notes } = view;
               return (
                 <AccordionItem
-                  key={`${notificationId}-${bucket}-${groupKey(group)}`}
-                  value={groupKey(group)}
+                  key={`${notificationId}-${bucket}-${key}`}
+                  value={key}
                 >
                   <AccordionTrigger className="items-center bg-muted px-4">
                     <div className="flex w-full items-center justify-between gap-4">
@@ -479,20 +503,7 @@ export function BucketAccordion({
                         </ul>
                       </div>
                     )}
-                    {direct ? (
-                      <DirectAssetTable
-                        notificationId={notificationId}
-                        group={group}
-                        variant={variant}
-                      />
-                    ) : (
-                      <MatchingAssetTable
-                        notificationId={notificationId}
-                        group={group}
-                        bucket={bucket}
-                        variant={variant}
-                      />
-                    )}
+                    {view.table}
                   </AccordionContent>
                 </AccordionItem>
               );

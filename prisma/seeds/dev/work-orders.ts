@@ -480,14 +480,16 @@ async function createWorkOrderTicket(ticket: SampleTicket, userId: string) {
         })
       : [];
 
+  const emailRaw = ticket.isEmail
+    ? seedEmailRaw({
+        id: `seed-work-order-${ticket.summary.toLowerCase().replace(/\W+/g, "-")}`,
+        from: "Biomed Service Desk <servicedesk@hospital.example>",
+        subject: ticket.summary,
+        text: ticket.description ?? null,
+      })
+    : null;
   // Created first, so the ticket's CREATE can point at it.
-  const emailRaw = seedEmailRaw({
-    id: `seed-work-order-${ticket.summary.toLowerCase().replace(/\W+/g, "-")}`,
-    from: "Biomed Service Desk <servicedesk@hospital.example>",
-    subject: ticket.summary,
-    text: ticket.description ?? null,
-  });
-  const email = ticket.isEmail
+  const email = emailRaw
     ? await prisma.sourceRecord.create({
         data: {
           channel: SourceChannel.Email,

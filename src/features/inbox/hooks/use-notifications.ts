@@ -126,9 +126,11 @@ export const useVersionForManufacturerProduct = (args: {
   productId: string;
 }) => {
   const trpc = useTRPC();
-  return useQuery(
-    trpc.notifications.getVersionForManufacturerProduct.queryOptions(args),
-  );
+  return useQuery({
+    ...trpc.notifications.getVersionForManufacturerProduct.queryOptions(args),
+    // A version belongs to a product, so no product means no versions.
+    enabled: Boolean(args.manufacturerId && args.productId),
+  });
 };
 
 export const useAnswerAssetVersion = () => {

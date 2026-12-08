@@ -4,10 +4,9 @@ import {
 } from "@/components/activity-timeline";
 import type { SourceChannel, SourceLinkType } from "@/generated/prisma";
 import type { HistoryItem } from "@/lib/provenance/read";
-import type { RawEmailPayload } from "../types";
 
-export function emailSenderName(raw: unknown): string | null {
-  const from = (raw as RawEmailPayload | null)?.data?.from;
+/** The name to show for an email's From header. */
+export function emailSenderName(from: string | null): string | null {
   if (!from) return null;
   const quotedDisplayName = from.split("<")[0]?.trim() ?? "";
   const displayName = quotedDisplayName.replace(/^"(.*)"$/, "$1").trim();
@@ -16,10 +15,6 @@ export function emailSenderName(raw: unknown): string | null {
     .replace(/[<>]/g, "")
     .trim();
   return displayName || bareAddress || null;
-}
-
-export function emailSubject(raw: unknown): string | null {
-  return (raw as RawEmailPayload | null)?.data?.subject ?? null;
 }
 
 export function nvdUrl(cveId: string): string {
@@ -61,7 +56,11 @@ type ActivitySource = {
   sourceType: SourceLinkType;
   reasonWhy: string | null;
   createdAt: Date;
-  sourceRecord: { id: string; channel: SourceChannel; raw: unknown };
+  sourceRecord: {
+    id: string;
+    channel: SourceChannel;
+    emailFrom: string | null;
+  };
 };
 
 type ActivityHistoryItem = Pick<
@@ -71,7 +70,7 @@ type ActivityHistoryItem = Pick<
 
 // An integration's actor is already its name, so it needs no label.
 const senderLabel = ({ sourceRecord }: ActivitySource): string | null =>
-  emailSenderName(sourceRecord.raw) ??
+  emailSenderName(sourceRecord.emailFrom) ??
   (sourceRecord.channel === "Integration" ? null : sourceRecord.channel);
 
 const linkedRow = (link: ActivitySource): NotificationActivityRow => ({
@@ -79,7 +78,7 @@ const linkedRow = (link: ActivitySource): NotificationActivityRow => ({
   id: `source-${link.sourceRecord.id}`,
   createdAt: new Date(link.createdAt),
   sourceLabel:
-    emailSenderName(link.sourceRecord.raw) ?? link.sourceRecord.channel,
+    emailSenderName(link.sourceRecord.emailFrom) ?? link.sourceRecord.channel,
   reasonWhy: link.reasonWhy,
 });
 
@@ -133,14 +132,14 @@ export function notificationActivityRows(notification: {
 
 type LabelSource = {
   channel: string;
-  raw: unknown;
+  emailFrom: string | null;
   mapping?: { integration: { name: string } } | null;
 };
 
 export function sourceLabel(source: LabelSource) {
   return (
     source.mapping?.integration.name ??
-    emailSenderName(source.raw) ??
+    emailSenderName(source.emailFrom) ??
     source.channel
   );
 }

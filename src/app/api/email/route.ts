@@ -26,7 +26,7 @@ export const POST = async (req: NextRequest) => {
     if (event.type === "email.received") {
       await inngest.send({
         name: "inbox/email.received",
-        data: { emailId: event.data.email_id, raw: event },
+        data: { emailId: event.data.email_id },
       });
     }
 

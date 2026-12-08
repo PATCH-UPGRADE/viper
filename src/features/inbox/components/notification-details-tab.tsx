@@ -10,7 +10,6 @@ import {
   Unlink,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { toast } from "sonner";
 import { DeviceQuestionAccordionItem } from "@/components/device-question-accordion-item";
 import { SeverityBadge } from "@/components/severity-badge";
 import { TlpBadge } from "@/components/tlp-badge";
@@ -23,13 +22,6 @@ import {
   CollapsibleCardTrigger,
 } from "@/components/ui/collapsible-card";
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   Table,
   TableBody,
   TableCell,
@@ -37,7 +29,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { UtilizationGridList } from "@/features/assets/components/asset-utilization-grid";
 import { DeviceGuideList } from "@/features/device-types/components/device-guide-list";
 import {
@@ -45,17 +36,12 @@ import {
   type PageProduct,
 } from "@/features/device-types/device-guides";
 import { CVE_PATTERN } from "@/features/vulnerabilities/utils";
-import type { MatchFeedbackTargetType } from "@/generated/prisma";
 import { deviceGroupMatchingLabel, matchingVersionLabel } from "@/lib/markdown";
 import { displayName } from "@/lib/markdown/device-group";
-import {
-  useAffectedfAssetUtilization,
-  useMarkMatchIncorrect,
-} from "../hooks/use-notifications";
+import { useAffectedfAssetUtilization } from "../hooks/use-notifications";
 import type {
   NotificationDetailSource,
   NotificationDetailWithRelations,
-  RawEmailPayload,
 } from "../types";
 import { EmailSourceModal } from "./email-source-modal";
 import { NotificationActivityTimeline } from "./notification-activity-timeline";
@@ -64,16 +50,10 @@ import {
   NotificationSummaryCard,
 } from "./notification-impact-cards";
 import { nvdUrl, sourceLabel } from "./shared";
+import { UnlinkMatchDialog, type UnlinkTarget } from "./unlink-match-dialog";
 
 type DeviceGroupMapping =
   NotificationDetailWithRelations["deviceGroupsMatchings"][number];
-
-type RejectTarget = {
-  targetType: MatchFeedbackTargetType;
-  id: string;
-  label: string;
-  noun: "product" | "vulnerability";
-};
 
 function UnlinkButton({
   label,
@@ -101,11 +81,7 @@ function UnlinkButton({
 
 function SourceReference({ source }: { source: NotificationDetailSource }) {
   const [open, setOpen] = useState(false);
-  const raw =
-    source.channel === "Email"
-      ? (source.raw as unknown as RawEmailPayload)
-      : null;
-  const label = raw?.data?.subject ?? source.channel;
+  const label = source.emailSubject ?? source.channel;
 
   if (source.channel === "Email") {
     return (
@@ -164,9 +140,7 @@ export function NotificationDetailsTab({
   notification: NotificationDetailWithRelations;
   firstReceived: Date;
 }) {
-  const [rejecting, setRejecting] = useState<RejectTarget | null>(null);
-  const [comment, setComment] = useState("");
-  const markMatchIncorrect = useMarkMatchIncorrect();
+  const [rejecting, setRejecting] = useState<UnlinkTarget | null>(null);
 
   const sources = notification.sourceLinks.map((link) => link.sourceRecord);
   const marked = [...sources]
@@ -240,28 +214,6 @@ export function NotificationDetailsTab({
     else groups.set(manufacturer, [m]);
     return groups;
   }, new Map());
-
-  const closeDialog = () => {
-    setRejecting(null);
-    setComment("");
-  };
-
-  const confirmUnlink = async (commentToSave: string | undefined) => {
-    if (!rejecting) return;
-    try {
-      await markMatchIncorrect.mutateAsync({
-        targetType: rejecting.targetType,
-        targetId: rejecting.id,
-        notificationId: notification.id,
-        comment: commentToSave,
-      });
-      toast.success(`${rejecting.label} unlinked from notification`);
-      closeDialog();
-    } catch {
-      // Failure toast is surfaced by useMarkMatchIncorrect's onError; keep the
-      // dialog open so the user can retry.
-    }
-  };
 
   const hasAssets = withAssets.length > 0;
 
@@ -438,45 +390,11 @@ export function NotificationDetailsTab({
 
       <NotificationActivityTimeline notification={notification} />
 
-      <Dialog
-        open={!!rejecting}
-        onOpenChange={(open) => !open && closeDialog()}
-      >
-        <DialogContent className="w-full min-w-0 sm:w-fit sm:min-w-80 sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 wrap-anywhere">
-              <Unlink className="size-4 text-destructive shrink-0" />
-              Unlink {rejecting?.label}?
-            </DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            {rejecting &&
-              `This ${rejecting.noun} should not have been attached to this notification`}
-          </p>
-          <Textarea
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="Add a comment describing the error (optional)"
-            rows={3}
-          />
-          <DialogFooter>
-            <Button
-              variant="ghost"
-              onClick={closeDialog}
-              disabled={markMatchIncorrect.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => confirmUnlink(comment.trim() || undefined)}
-              disabled={markMatchIncorrect.isPending}
-            >
-              Unlink
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <UnlinkMatchDialog
+        notificationId={notification.id}
+        target={rejecting}
+        onClose={() => setRejecting(null)}
+      />
     </>
   );
 }

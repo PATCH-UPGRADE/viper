@@ -653,21 +653,35 @@ export async function applyDecisions(
           summary.skipped++;
           continue;
         }
-        await tx.sourceRecordAssetMapping.upsert({
-          where: {
-            sourceRecordId_assetId: {
+        // Not an upsert, for the reason the vulnerability link above gives.
+        const { count: updated } = await tx.sourceRecordAssetMapping.updateMany(
+          {
+            where: {
               sourceRecordId: owner.sourceRecordId,
               assetId: decision.targetId,
+              ...notRejected,
             },
+            data: { confidence, reasonWhy: decision.reasonWhy },
           },
-          create: {
-            sourceRecordId: owner.sourceRecordId,
-            assetId: decision.targetId,
-            confidence,
-            reasonWhy: decision.reasonWhy,
-          },
-          update: { confidence, reasonWhy: decision.reasonWhy },
-        });
+        );
+        const { count: created } =
+          updated > 0
+            ? { count: 0 }
+            : await tx.sourceRecordAssetMapping.createMany({
+                data: [
+                  {
+                    sourceRecordId: owner.sourceRecordId,
+                    assetId: decision.targetId,
+                    confidence,
+                    reasonWhy: decision.reasonWhy,
+                  },
+                ],
+                skipDuplicates: true,
+              });
+        if (updated + created === 0) {
+          summary.skipped++;
+          continue;
+        }
         if (assetOrigin && statesAssetIdentifiers(decision)) {
           const { macAddress, serialNumber } = cleanFields(decision.fields);
           await enrichAssetIdentifiers(tx, {

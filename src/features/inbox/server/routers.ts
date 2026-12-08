@@ -42,18 +42,20 @@ import {
 } from "../types";
 import {
   AFFECTED_BUCKETS,
+  addDirectAssets,
   bucketForStatus,
   buildAffectedAssetsSummary,
   computeMatchingBuckets,
+  type DirectAssetInput,
   type MatchingBucketGroup,
 } from "./affected-assets";
 import {
   linked,
-  linkedMatchingIdentitySelect,
+  linkedAssetSourcesSelect,
   notificationWhereForAsset,
   notificationWhereForVulnerability,
+  payloadLinks,
   rejectLinkedMapping,
-  stripMappings,
 } from "./source-links";
 
 type MatchingIdentity = {
@@ -103,6 +105,26 @@ const createSearchFilter = (search: string) => {
     OR: [{ title: insensitive }, { summary: insensitive }],
   };
 };
+
+const affectedAssetRowSelect = {
+  id: true,
+  ip: true,
+  hostname: true,
+  serialNumber: true,
+  location: true,
+  status: true,
+  manufacturerId: true,
+  productId: true,
+  versionStatus: true,
+  version: { select: { canonicalName: true } },
+} satisfies Prisma.AssetSelect;
+
+const toAffectedAssetRow = (
+  asset: Prisma.AssetGetPayload<{ select: typeof affectedAssetRowSelect }>,
+): Omit<ResolvedDeviceGroupAsset, "statusNotes"> => ({
+  ...asset,
+  version: asset.version?.canonicalName ?? null,
+});
 
 async function unknownVersionAssetCount(
   matching: MatchingIdentity,
@@ -249,6 +271,60 @@ async function buildMatchingContexts(
 }
 
 /**
+ * The assets that the sources name themselves, with their own issues. An asset
+ * that a matching of `contexts` already lists is left out, so the tab shows it
+ * once, below that matching.
+ */
+async function loadDirectAssets(
+  assetMappings: { id: string; assetId: string }[],
+  contexts: AffectedMatchingContext[],
+  vulnIds: string[],
+): Promise<DirectAssetInput[]> {
+  if (assetMappings.length === 0) return [];
+  const mappingIdByAsset = new Map(assetMappings.map((m) => [m.assetId, m.id]));
+
+  // A matching lists its unknown-version assets only when it has an issue.
+  const unknownVersion = contexts
+    .filter(
+      (c) =>
+        Object.keys(c.matchingStatusByVuln).length > 0 ||
+        c.overrides.length > 0,
+    )
+    .map((c) => unknownVersionAssetWhere(c.deviceGroupMatching))
+    .filter((where) => where !== null);
+  const listedByMatching: Prisma.AssetWhereInput = {
+    OR: [
+      await assetWhereForMatchings(contexts.map((c) => c.deviceGroupMatching)),
+      ...unknownVersion,
+    ],
+  };
+
+  const assets = await prisma.asset.findMany({
+    where: { id: { in: [...mappingIdByAsset.keys()] }, NOT: listedByMatching },
+    select: {
+      ...affectedAssetRowSelect,
+      manufacturer: true,
+      product: true,
+      issues: {
+        where: { vulnerabilityId: { in: vulnIds } },
+        select: { status: true, statusNotes: true },
+      },
+    },
+    orderBy: { id: "asc" },
+  });
+
+  return assets.map(({ manufacturer, product, issues, ...asset }) => ({
+    asset: {
+      ...toAffectedAssetRow(asset),
+      mappingId: mappingIdByAsset.get(asset.id) as string,
+    },
+    manufacturer,
+    product,
+    issues,
+  }));
+}
+
+/**
  * The `where` clauses that keep the notifications linked to one asset or one
  * vulnerability, after rejections. The asset filter needs the asset's identity
  * to resolve the matchings that apply to it.
@@ -337,7 +413,7 @@ export const notificationsRouter = createTRPCRouter({
       const items = await Promise.all(
         notifications.map(async (n) => ({
           ...n,
-          sourceLinks: stripMappings(n.sourceLinks),
+          sourceLinks: payloadLinks(n.sourceLinks),
           deviceGroupsMatchings: await Promise.all(
             linked(n.sourceLinks, "deviceGroupMatchings").map(async (m) => ({
               ...m,
@@ -426,6 +502,14 @@ export const notificationsRouter = createTRPCRouter({
         }),
       }));
       const affectedAssets = buildAffectedAssetsSummary(groups);
+      addDirectAssets(
+        affectedAssets,
+        await loadDirectAssets(
+          linked(notification.sourceLinks, "assets"),
+          contexts,
+          vulnIds,
+        ),
+      );
 
       const deviceGroupsMatchings = notifMatchings.map((m) => ({
         ...m,
@@ -434,7 +518,7 @@ export const notificationsRouter = createTRPCRouter({
 
       return {
         ...notification,
-        sourceLinks: stripMappings(notification.sourceLinks),
+        sourceLinks: payloadLinks(notification.sourceLinks),
         deviceGroupsMatchings,
         vulnerabilities,
         affectedAssets,
@@ -560,32 +644,12 @@ export const notificationsRouter = createTRPCRouter({
         skip: meta.skip,
         take: meta.take,
         where,
-        select: {
-          id: true,
-          ip: true,
-          hostname: true,
-          serialNumber: true,
-          location: true,
-          status: true,
-          manufacturerId: true,
-          productId: true,
-          versionStatus: true,
-          version: { select: { canonicalName: true } },
-        },
+        select: affectedAssetRowSelect,
         orderBy: { id: "asc" },
       });
 
       const items: ResolvedDeviceGroupAsset[] = assets.map((a) => ({
-        id: a.id,
-        ip: a.ip,
-        hostname: a.hostname,
-        serialNumber: a.serialNumber,
-        location: a.location,
-        status: a.status,
-        manufacturerId: a.manufacturerId,
-        productId: a.productId,
-        version: a.version?.canonicalName ?? null,
-        versionStatus: a.versionStatus,
+        ...toAffectedAssetRow(a),
         statusNotes: noteByAsset.get(a.id) ?? null,
       }));
       return createPaginatedResponse(items, meta);
@@ -596,20 +660,26 @@ export const notificationsRouter = createTRPCRouter({
     .query(async ({ input }) => {
       const notification = await prisma.notification.findUnique({
         where: { id: input.notificationId },
-        select: { sourceLinks: linkedMatchingIdentitySelect },
+        select: { sourceLinks: linkedAssetSourcesSelect },
       });
       if (!notification) throw new TRPCError({ code: "NOT_FOUND" });
       const matchings = linked(
         notification.sourceLinks,
         "deviceGroupMatchings",
       ).map((m) => m.deviceGroupMatching);
+      const directAssetIds = linked(notification.sourceLinks, "assets").map(
+        (m) => m.assetId,
+      );
 
-      if (matchings.length === 0) {
+      if (matchings.length === 0 && directAssetIds.length === 0) {
         return { assets: [], totalAssetCount: 0 };
       }
-      return fetchUtilizationGrids(
-        await assetWhereForMatchings(matchings, { loose: true }),
-      );
+      return fetchUtilizationGrids({
+        OR: [
+          await assetWhereForMatchings(matchings, { loose: true }),
+          { id: { in: directAssetIds } },
+        ],
+      });
     }),
 
   markRead: protectedProcedure

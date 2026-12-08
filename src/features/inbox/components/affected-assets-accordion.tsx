@@ -20,7 +20,10 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { MoreVerticalDropdownMenu } from "@/components/ui/dropdown-menu";
+import {
+  MoreVerticalDropdownMenu,
+  type MoreVerticalMenuItem,
+} from "@/components/ui/dropdown-menu";
 import { QuestionTooltip } from "@/components/ui/question-tooltip";
 import {
   Table,
@@ -47,10 +50,13 @@ import {
 import type {
   AffectedAssetGroupSummary,
   AffectedAssetsSummary,
+  DirectAssetGroupSummary,
+  MatchingAssetGroupSummary,
   NotificationDetailWithRelations,
   ResolvedDeviceGroupAsset,
 } from "../types";
 import DropdownCell from "./DropdownCell";
+import { UnlinkMatchDialog, type UnlinkTarget } from "./unlink-match-dialog";
 
 const PAGE_SIZE = 10;
 
@@ -109,38 +115,41 @@ export function firstNonEmptyBucket(
  */
 export type AssetTableVariant = "full" | "compact";
 
-type AssetColumn = {
+type AssetColumn<A> = {
   head: string;
-  cell: (asset: ResolvedDeviceGroupAsset) => ReactNode;
+  cell: (asset: A) => ReactNode;
   fullOnly: boolean;
   cellClassName?: string;
   headClassName?: string;
 };
 
-export function MatchingAssetTable({
-  notificationId,
-  group,
-  bucket,
-  variant = "full",
+function AssetRowsTable<A extends ResolvedDeviceGroupAsset>({
+  rows,
+  manufacturerId,
+  productId,
+  suggestedVersion = null,
+  variant,
+  rowMenuItems,
+  statusRows,
 }: {
-  notificationId: string;
-  group: AffectedAssetGroupSummary;
-  bucket: Bucket;
-  variant?: AssetTableVariant;
+  rows: A[];
+  manufacturerId: string | null;
+  productId: string | null;
+  /** The version to offer first, when one rule covers every row. */
+  suggestedVersion?: string | null;
+  variant: AssetTableVariant;
+  rowMenuItems?: (asset: A) => MoreVerticalMenuItem[];
+  /** The loading and error rows of a table that pages its rows. */
+  statusRows?: (columnCount: number) => ReactNode;
 }) {
-  const [page, setPage] = useState(1);
-
-  const matching = group.deviceGroupMatching;
   // TODO: confrim if there are unnecessary api calls where DGM with same manufacturer/product
   // appears in both AFFECTED and NOT_AFFECTED, or two DGM with same manufacturer/product both
   // AFFECTED but with different version range. If so, make it more efficient by
   // https://github.com/PATCH-UPGRADE/viper/pull/171#discussion_r3631431484
   const { data: knownVersions } = useVersionForManufacturerProduct({
-    manufacturerId: matching.manufacturerId,
-    productId: matching.productId ?? "",
+    manufacturerId: manufacturerId ?? "",
+    productId: productId ?? "",
   });
-
-  const suggestedVersion = displayName(matching.version);
 
   const options = useMemo(() => {
     const names = (knownVersions ?? []).map((v) => v.canonicalDisplayName);
@@ -151,27 +160,17 @@ export function MatchingAssetTable({
 
   const answerVersion = useAnswerAssetVersion();
 
-  const { data, isLoading, isFetching, isError, refetch } =
-    useAffectedAssetsPage({
-      notificationId,
-      matchingId: group.deviceGroupMatching.id,
-      bucket,
-      page,
-      pageSize: PAGE_SIZE,
-    });
-  const rows = usePagedRows(data);
-
   const isFull = variant === "full";
 
-  const columns: AssetColumn[] = [
+  const columns: AssetColumn<A>[] = [
     {
       head: "Asset",
       fullOnly: false,
       cellClassName: "font-mono text-xs",
       cell: (asset) => (
         <span className="inline-flex items-center gap-1">
-          {/* Every row comes from one matching, so the id names a row
-              better than the shared device type does. */}
+          {/* Every row is the same product, so the id names a row better
+              than the shared device type does. */}
           {getAssetDisplayName({ ...asset, product: null })}
           {asset.statusNotes && (
             <QuestionTooltip>
@@ -227,7 +226,10 @@ export function MatchingAssetTable({
       headClassName: "w-10",
       cell: (asset) => (
         <MoreVerticalDropdownMenu
-          items={[{ label: "View asset detail", href: `/assets/${asset.id}` }]}
+          items={[
+            { label: "View asset detail", href: `/assets/${asset.id}` },
+            ...(rowMenuItems?.(asset) ?? []),
+          ]}
         />
       ),
     },
@@ -238,45 +240,85 @@ export function MatchingAssetTable({
   const columnCount = visibleColumns.length;
 
   return (
-    <>
-      <Table>
-        <TableHeader>
-          <TableRow>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          {visibleColumns.map((col, i) => (
+            <TableHead
+              key={col.head || `col-${i}`}
+              className={col.headClassName}
+            >
+              {col.head}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((asset) => (
+          <TableRow key={asset.id}>
             {visibleColumns.map((col, i) => (
-              <TableHead
+              <TableCell
                 key={col.head || `col-${i}`}
-                className={col.headClassName}
+                className={col.cellClassName}
               >
-                {col.head}
-              </TableHead>
+                {col.cell(asset)}
+              </TableCell>
             ))}
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((asset) => (
-            <TableRow key={asset.id}>
-              {visibleColumns.map((col, i) => (
-                <TableCell
-                  key={col.head || `col-${i}`}
-                  className={col.cellClassName}
-                >
-                  {col.cell(asset)}
-                </TableCell>
-              ))}
-            </TableRow>
-          ))}
-          {isLoading && rows.length === 0 && (
-            <TableStatusRow colSpan={columnCount}>
-              Loading assets…
-            </TableStatusRow>
-          )}
-          {isError && rows.length === 0 && (
-            <TableErrorRow colSpan={columnCount} onRetry={() => refetch()}>
-              Failed to load assets.
-            </TableErrorRow>
-          )}
-        </TableBody>
-      </Table>
+        ))}
+        {statusRows?.(columnCount)}
+      </TableBody>
+    </Table>
+  );
+}
+
+export function MatchingAssetTable({
+  notificationId,
+  group,
+  bucket,
+  variant = "full",
+}: {
+  notificationId: string;
+  group: MatchingAssetGroupSummary;
+  bucket: Bucket;
+  variant?: AssetTableVariant;
+}) {
+  const [page, setPage] = useState(1);
+  const matching = group.deviceGroupMatching;
+
+  const { data, isLoading, isFetching, isError, refetch } =
+    useAffectedAssetsPage({
+      notificationId,
+      matchingId: matching.id,
+      bucket,
+      page,
+      pageSize: PAGE_SIZE,
+    });
+  const rows = usePagedRows(data);
+
+  return (
+    <>
+      <AssetRowsTable
+        rows={rows}
+        manufacturerId={matching.manufacturerId}
+        productId={matching.productId}
+        suggestedVersion={displayName(matching.version)}
+        variant={variant}
+        statusRows={(columnCount) => (
+          <>
+            {isLoading && rows.length === 0 && (
+              <TableStatusRow colSpan={columnCount}>
+                Loading assets…
+              </TableStatusRow>
+            )}
+            {isError && rows.length === 0 && (
+              <TableErrorRow colSpan={columnCount} onRetry={() => refetch()}>
+                Failed to load assets.
+              </TableErrorRow>
+            )}
+          </>
+        )}
+      />
       {(data?.hasNextPage ?? false) && (
         <LoadMoreButton
           loaded={rows.length}
@@ -288,6 +330,59 @@ export function MatchingAssetTable({
     </>
   );
 }
+
+/** The assets of one product that the sources name themselves. Each row can be unlinked. */
+function DirectAssetTable({
+  notificationId,
+  group,
+  variant,
+}: {
+  notificationId: string;
+  group: DirectAssetGroupSummary;
+  variant: AssetTableVariant;
+}) {
+  const [unlinking, setUnlinking] = useState<UnlinkTarget | null>(null);
+  const [first] = group.directAssets;
+
+  return (
+    <>
+      <AssetRowsTable
+        rows={group.directAssets}
+        manufacturerId={first?.manufacturerId ?? null}
+        productId={first?.productId ?? null}
+        variant={variant}
+        rowMenuItems={(asset) => [
+          {
+            label: "Unlink from notification",
+            variant: "destructive",
+            onClick: () =>
+              setUnlinking({
+                targetType: "SourceRecordAssetMapping",
+                id: asset.mappingId,
+                label: getAssetDisplayName({ ...asset, product: null }),
+                noun: "asset",
+              }),
+          },
+        ]}
+      />
+      <UnlinkMatchDialog
+        notificationId={notificationId}
+        target={unlinking}
+        onClose={() => setUnlinking(null)}
+      />
+    </>
+  );
+}
+
+const isDirectGroup = (
+  group: AffectedAssetGroupSummary,
+): group is DirectAssetGroupSummary => "directAssets" in group;
+
+/** The accordion value of a group: unique inside one bucket. */
+const groupKey = (group: AffectedAssetGroupSummary): string =>
+  isDirectGroup(group)
+    ? `direct:${group.manufacturer?.id}:${group.product?.id}`
+    : group.deviceGroupMatching.id;
 
 // ---------------------------------------------------------------------------
 // Bucket accordion — outer item per bucket, inner item per device group
@@ -332,34 +427,32 @@ export function BucketAccordion({
         <AccordionContent className="pb-0">
           <Accordion
             type="multiple"
-            defaultValue={
-              expandGroups
-                ? groups.map((g) => g.deviceGroupMatching.id)
-                : undefined
-            }
+            defaultValue={expandGroups ? groups.map(groupKey) : undefined}
             className="flex flex-col"
           >
             {groups.map((group) => {
-              const matching = group.deviceGroupMatching;
-              const notes = Object.entries(group.notesByVuln);
+              const direct = isDirectGroup(group);
+              const notes = direct ? [] : Object.entries(group.notesByVuln);
+              const subtitle = direct
+                ? [displayName(group.manufacturer), "Named in the source"]
+                : [
+                    displayName(group.deviceGroupMatching.manufacturer),
+                    matchingVersionLabel(group.deviceGroupMatching),
+                  ];
+              const title = direct
+                ? (displayName(group.product) ?? "Unknown product")
+                : displayName(group.deviceGroupMatching.product);
               return (
                 <AccordionItem
-                  key={`${notificationId}-${bucket}-${matching.id}`}
-                  value={matching.id}
+                  key={`${notificationId}-${bucket}-${groupKey(group)}`}
+                  value={groupKey(group)}
                 >
                   <AccordionTrigger className="items-center bg-muted px-4">
                     <div className="flex w-full items-center justify-between gap-4">
                       <div className="flex min-w-0 flex-col gap-0.5 text-left">
-                        <span className="font-semibold">
-                          {displayName(matching.product)}
-                        </span>
+                        <span className="font-semibold">{title}</span>
                         <span className="text-xs font-normal text-muted-foreground">
-                          {[
-                            displayName(matching.manufacturer),
-                            matchingVersionLabel(matching),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          {subtitle.filter(Boolean).join(" · ")}
                         </span>
                       </div>
                       <Badge variant="secondary" className="shrink-0">
@@ -386,12 +479,20 @@ export function BucketAccordion({
                         </ul>
                       </div>
                     )}
-                    <MatchingAssetTable
-                      notificationId={notificationId}
-                      group={group}
-                      bucket={bucket}
-                      variant={variant}
-                    />
+                    {direct ? (
+                      <DirectAssetTable
+                        notificationId={notificationId}
+                        group={group}
+                        variant={variant}
+                      />
+                    ) : (
+                      <MatchingAssetTable
+                        notificationId={notificationId}
+                        group={group}
+                        bucket={bucket}
+                        variant={variant}
+                      />
+                    )}
                   </AccordionContent>
                 </AccordionItem>
               );

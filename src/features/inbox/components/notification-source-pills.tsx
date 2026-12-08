@@ -13,12 +13,7 @@ import type {
   NotificationDetailWithRelations,
 } from "../types";
 import { EmailSourceModal } from "./email-source-modal";
-import {
-  attachmentDownloadPath,
-  emailSenderName,
-  emailSubject,
-  nvdUrl,
-} from "./shared";
+import { attachmentDownloadPath, emailSenderName, nvdUrl } from "./shared";
 
 const PILL =
   "inline-flex min-w-0 max-w-64 items-center gap-1.5 rounded-full border bg-background px-3 py-1 text-xs font-medium hover:bg-accent";
@@ -122,8 +117,8 @@ export function NotificationSourcePills({
         );
       })}
       {emailSources.map((source) => {
-        const senderName = emailSenderName(source.raw) ?? "Email";
-        const subject = emailSubject(source.raw);
+        const senderName = emailSenderName(source.emailFrom) ?? "Email";
+        const subject = source.emailSubject;
         return (
           <button
             key={source.id}

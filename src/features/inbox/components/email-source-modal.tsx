@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn, fileExtensionLabel, formatFileSize } from "@/lib/utils";
-import type { NotificationDetailSource, RawEmailPayload } from "../types";
+import type { NotificationDetailSource } from "../types";
 import { attachmentDownloadPath, emailSenderName } from "./shared";
 
 export function EmailSourceModal({
@@ -24,8 +24,7 @@ export function EmailSourceModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const raw = source.raw as unknown as RawEmailPayload;
-  const senderName = emailSenderName(source.raw);
+  const senderName = emailSenderName(source.emailFrom);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -43,8 +42,8 @@ export function EmailSourceModal({
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
                 {(
                   [
-                    { label: "From", value: raw.data?.from ?? "—" },
-                    { label: "Subject", value: raw.data?.subject ?? "—" },
+                    { label: "From", value: source.emailFrom ?? "—" },
+                    { label: "Subject", value: source.emailSubject ?? "—" },
                     {
                       label: "Date",
                       value: format(source.observedAt, "PPP p"),

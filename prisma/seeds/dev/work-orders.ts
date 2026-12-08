@@ -12,6 +12,7 @@ import {
 import prisma from "@/lib/db";
 import { createWithObservation } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
+import { seedEmailRaw } from "./email-raw";
 
 type SampleTicket = {
   summary: string;
@@ -480,12 +481,18 @@ async function createWorkOrderTicket(ticket: SampleTicket, userId: string) {
       : [];
 
   // Created first, so the ticket's CREATE can point at it.
+  const emailRaw = seedEmailRaw({
+    id: `seed-work-order-${ticket.summary.toLowerCase().replace(/\W+/g, "-")}`,
+    from: "Biomed Service Desk <servicedesk@hospital.example>",
+    subject: ticket.summary,
+    text: ticket.description ?? null,
+  });
   const email = ticket.isEmail
     ? await prisma.sourceRecord.create({
         data: {
           channel: SourceChannel.Email,
-          raw: {},
-          contentHash: sourceContentHash({}, null),
+          raw: emailRaw,
+          contentHash: sourceContentHash(emailRaw, null),
         },
         select: { id: true },
       })

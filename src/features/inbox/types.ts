@@ -1,4 +1,4 @@
-import type { EmailReceivedEvent } from "resend";
+import type { GetReceivingEmailResponseSuccess } from "resend";
 import { z } from "zod";
 import type { ReadReceipt } from "@/components/read-receipts";
 import { externalMappingSelect } from "@/features/integrations/core/urls";
@@ -21,8 +21,8 @@ export const notRejected = {
 /**
  * The mapping relations a source record carries, each with the column that
  * names its target. A notification collapses them across its records with
- * `linked` (server/source-links.ts) and sends the collapsed lists, so the
- * API drops them from each link.
+ * `linked` (server/source-links.ts) and sends the collapsed lists, so
+ * `payloadLinks` drops them from each link.
  */
 export const SOURCE_RECORD_MAPPING_KEYS = {
   deviceGroupMatchings: "deviceGroupMatchingId",
@@ -33,9 +33,20 @@ export const SOURCE_RECORD_MAPPING_KEYS = {
 
 export type SourceRecordMappingKind = keyof typeof SOURCE_RECORD_MAPPING_KEYS;
 
-/** A source link whose record carries no mapping rows. */
-export type WithoutMappings<L> = L extends { sourceRecord: infer S }
-  ? Omit<L, "sourceRecord"> & { sourceRecord: Omit<S, SourceRecordMappingKind> }
+/** The two values of an email's `raw` that the UI shows. Null on every other source. */
+export type EmailHeaders = {
+  emailFrom: string | null;
+  emailSubject: string | null;
+};
+
+/**
+ * A source link as a payload carries it: no mapping rows, and the email
+ * headers in place of `raw`.
+ */
+export type PayloadLink<L> = L extends { sourceRecord: infer S }
+  ? Omit<L, "sourceRecord"> & {
+      sourceRecord: Omit<S, SourceRecordMappingKind | "raw"> & EmailHeaders;
+    }
   : L;
 
 const canonicalLabel = { select: { canonicalDisplayName: true } };
@@ -95,9 +106,7 @@ export type NotificationWithRelations = Omit<
   NotificationBasePayload,
   "sourceLinks"
 > & {
-  sourceLinks: WithoutMappings<
-    NotificationBasePayload["sourceLinks"][number]
-  >[];
+  sourceLinks: PayloadLink<NotificationBasePayload["sourceLinks"][number]>[];
   deviceGroupsMatchings: (NotificationSourceRecord["deviceGroupMatchings"][number] & {
     /** Null when the list asked for no asset counts. */
     assetCount: number | null;
@@ -129,6 +138,7 @@ export const notificationDetailInclude = {
           // needs to do that is part of `externalMappingSelect`.
           mapping: externalMappingSelect,
           deviceGroupMatchings: deviceGroupMappingInclude,
+          assets: { select: { id: true, assetId: true, confidence: true } },
           vulnerabilities: {
             select: {
               id: true,
@@ -177,14 +187,35 @@ export type MatchingWithLabels =
  * One device group matching in a triage bucket, with the number of assets that
  * fall in that bucket.
  */
-export type AffectedAssetGroupSummary = {
+export type MatchingAssetGroupSummary = {
   mappingId: string | null;
   deviceGroupMatching: MatchingWithLabels;
   assetCount: number;
   notesByVuln: Record<string, string>;
 };
 
-/** Device group matchings grouped by triage status for the affected-assets tab. */
+/** An asset that a source record names itself, with the mapping row that links it. */
+export type DirectlyLinkedAsset = ResolvedDeviceGroupAsset & {
+  mappingId: string;
+};
+
+/**
+ * The assets of one product in a triage bucket that the sources name
+ * themselves, and that no matching in the summary lists. They are few, so the
+ * rows travel with the summary.
+ */
+export type DirectAssetGroupSummary = {
+  manufacturer: MatchingWithLabels["manufacturer"] | null;
+  product: MatchingWithLabels["product"];
+  assetCount: number;
+  directAssets: DirectlyLinkedAsset[];
+};
+
+export type AffectedAssetGroupSummary =
+  | MatchingAssetGroupSummary
+  | DirectAssetGroupSummary;
+
+/** The matchings and the directly named assets, grouped by triage status for the affected-assets tab. */
 export type AffectedAssetsSummary = {
   AFFECTED: AffectedAssetGroupSummary[];
   UNDER_INVESTIGATION: AffectedAssetGroupSummary[];
@@ -209,7 +240,7 @@ export type NotificationDetailWithRelations = Omit<
   NotificationDetailBasePayload,
   "sourceLinks"
 > & {
-  sourceLinks: WithoutMappings<
+  sourceLinks: PayloadLink<
     NotificationDetailBasePayload["sourceLinks"][number]
   >[];
   deviceGroupsMatchings: (NotificationDetailSourceRecord["deviceGroupMatchings"][number] & {
@@ -225,10 +256,8 @@ export type NotificationDetailWithRelations = Omit<
 export type NotificationDetailSource =
   NotificationDetailWithRelations["sourceLinks"][number]["sourceRecord"];
 
-/**
- * The value stored in `NotificationSource.raw` for email sources
- */
-export type RawEmailPayload = EmailReceivedEvent;
+/** The value stored in `SourceRecord.raw` for an email: the email as Resend returns it. */
+export type RawEmailPayload = GetReceivingEmailResponseSuccess;
 
 // TODO: Get a discriminated union of what fields should actually live on Advisory|Recall|UpdateAvailable (see `details`)
 export const notificationPayloadSchema = z.object({

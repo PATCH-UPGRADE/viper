@@ -1,6 +1,11 @@
 import "server-only";
 import { IssueStatus } from "@/generated/prisma";
-import type { AffectedAssetsSummary, MatchingWithLabels } from "../types";
+import type {
+  AffectedAssetsSummary,
+  DirectAssetGroupSummary,
+  DirectlyLinkedAsset,
+  MatchingWithLabels,
+} from "../types";
 
 // ============================================================================
 // Affected-assets triage bucketing
@@ -202,4 +207,51 @@ export function buildAffectedAssetsSummary(
     }
   }
   return summary;
+}
+
+export type DirectAssetInput = {
+  asset: Omit<DirectlyLinkedAsset, "statusNotes">;
+  manufacturer: DirectAssetGroupSummary["manufacturer"];
+  product: DirectAssetGroupSummary["product"];
+  /** The asset's own issues for the vulnerabilities of the notification. */
+  issues: { status: IssueStatus; statusNotes: string | null }[];
+};
+
+/**
+ * Add the directly named assets to the summary, one group per product in each
+ * bucket. An asset with no issue is not yet triaged. An asset whose issues are
+ * all FIXED lands in no bucket, as a fixed asset of a matching does.
+ */
+export function addDirectAssets(
+  summary: AffectedAssetsSummary,
+  inputs: DirectAssetInput[],
+): void {
+  for (const bucket of AFFECTED_BUCKETS) {
+    const groups = new Map<string, DirectAssetGroupSummary>();
+    for (const { asset, manufacturer, product, issues } of inputs) {
+      const inBucket =
+        bucket === "NO_ISSUES"
+          ? issues.length === 0
+          : triageBucketsFor(issues.map((i) => i.status)).has(bucket);
+      if (!inBucket) continue;
+
+      const notes = issues
+        .filter((i) => i.statusNotes && bucketForStatus(i.status) === bucket)
+        .map((i) => i.statusNotes);
+      const key = `${asset.manufacturerId}:${asset.productId}`;
+      const group = groups.get(key) ?? {
+        manufacturer,
+        product,
+        assetCount: 0,
+        directAssets: [],
+      };
+      group.directAssets.push({
+        ...asset,
+        statusNotes: [...new Set(notes)].join("\n") || null,
+      });
+      group.assetCount = group.directAssets.length;
+      groups.set(key, group);
+    }
+    summary[bucket].push(...groups.values());
+  }
 }

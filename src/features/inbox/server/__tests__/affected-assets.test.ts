@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { IssueStatus } from "@/generated/prisma";
 import type { MatchingWithLabels } from "../../types";
 import {
+  addDirectAssets,
   buildAffectedAssetsSummary,
   computeMatchingBuckets,
+  type DirectAssetInput,
 } from "../affected-assets";
 
-const { AFFECTED, NOT_AFFECTED, UNDER_INVESTIGATION } = IssueStatus;
+const { AFFECTED, FIXED, NOT_AFFECTED, UNDER_INVESTIGATION } = IssueStatus;
 
 // Minimal stand-in for the manufacturer/product/version labels; only identity matters.
 const labels = (id: string) => ({ id }) as unknown as MatchingWithLabels;
@@ -192,5 +194,107 @@ describe("buildAffectedAssetsSummary", () => {
       },
     ]);
     expect(summary.NO_ISSUES).toEqual([]);
+  });
+});
+
+describe("addDirectAssets", () => {
+  const direct = (
+    id: string,
+    productId: string,
+    issues: DirectAssetInput["issues"] = [],
+  ) =>
+    ({
+      asset: { id, mappingId: `map-${id}`, manufacturerId: "m1", productId },
+      manufacturer: { id: "m1" },
+      product: { id: productId },
+      issues,
+    }) as unknown as DirectAssetInput;
+
+  const emptySummary = () => buildAffectedAssetsSummary([]);
+  const ids = (groups: ReturnType<typeof emptySummary>["AFFECTED"]) =>
+    groups.map((g) =>
+      "directAssets" in g ? g.directAssets.map((a) => a.id) : [],
+    );
+
+  it("puts an asset with no issue in Not Yet Triaged, one group per product", () => {
+    const summary = emptySummary();
+
+    addDirectAssets(summary, [
+      direct("a1", "p1"),
+      direct("a2", "p1"),
+      direct("a3", "p2"),
+    ]);
+
+    expect(ids(summary.NO_ISSUES)).toEqual([["a1", "a2"], ["a3"]]);
+    expect(summary.NO_ISSUES.map((g) => g.assetCount)).toEqual([2, 1]);
+    expect(summary.AFFECTED).toEqual([]);
+  });
+
+  it("buckets an asset by its own issues, as an override of a matching", () => {
+    const summary = emptySummary();
+
+    addDirectAssets(summary, [
+      direct("a1", "p1", [
+        { status: AFFECTED, statusNotes: "Runs the vulnerable build." },
+        { status: NOT_AFFECTED, statusNotes: "Module not installed." },
+      ]),
+      direct("a2", "p1", [{ status: UNDER_INVESTIGATION, statusNotes: null }]),
+    ]);
+
+    expect(ids(summary.AFFECTED)).toEqual([["a1"]]);
+    expect(ids(summary.UNDER_INVESTIGATION)).toEqual([["a2"]]);
+    // AFFECTED for one vulnerability suppresses NOT_AFFECTED for another.
+    expect(summary.NOT_AFFECTED).toEqual([]);
+    expect(summary.NO_ISSUES).toEqual([]);
+  });
+
+  it("shows only the notes of the bucket", () => {
+    const summary = emptySummary();
+
+    addDirectAssets(summary, [
+      direct("a1", "p1", [
+        { status: AFFECTED, statusNotes: "Runs the vulnerable build." },
+        { status: UNDER_INVESTIGATION, statusNotes: "Version not confirmed." },
+      ]),
+    ]);
+
+    const [affected] = summary.AFFECTED;
+    expect(
+      "directAssets" in affected && affected.directAssets[0],
+    ).toMatchObject({
+      mappingId: "map-a1",
+      statusNotes: "Runs the vulnerable build.",
+    });
+  });
+
+  it("leaves out an asset whose issues are all fixed", () => {
+    const summary = emptySummary();
+
+    addDirectAssets(summary, [
+      direct("a1", "p1", [{ status: FIXED, statusNotes: null }]),
+    ]);
+
+    expect(summary).toEqual(emptySummary());
+  });
+
+  it("adds the groups after the matchings of the bucket", () => {
+    const summary = buildAffectedAssetsSummary([
+      {
+        mappingId: "m1",
+        deviceGroupMatching: labels("DG1"),
+        statusByVuln: {},
+        notesByVuln: {},
+        buckets: {
+          NO_ISSUES: {
+            count: 3,
+            filter: { kind: "allExcept", excludedAssetIds: [] },
+          },
+        },
+      },
+    ]);
+
+    addDirectAssets(summary, [direct("a1", "p1")]);
+
+    expect(summary.NO_ISSUES.map((g) => g.assetCount)).toEqual([3, 1]);
   });
 });

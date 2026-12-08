@@ -9,6 +9,7 @@ import { prefetchNotification } from "@/features/inbox/server/prefetch";
 import { prefetchMitigationPlans } from "@/features/mitigation/server/prefetch";
 import { prefetchCategoryColors } from "@/features/tag-colors/server/prefetch";
 import { requireAuth } from "@/lib/auth-utils";
+import { isEnabled } from "@/lib/features/server";
 import { HydrateClient } from "@/trpc/server";
 
 interface PageProps {
@@ -20,7 +21,7 @@ const Page = async ({ params }: PageProps) => {
   const { id } = await params;
   await Promise.all([
     prefetchNotification(id),
-    prefetchMitigationPlans(id),
+    isEnabled("inbox.mitigation") ? prefetchMitigationPlans(id) : undefined,
     prefetchCategoryColors(),
   ]);
 

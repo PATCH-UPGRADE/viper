@@ -6,6 +6,7 @@ import { sortVulnerabilities } from "@/features/inbox/agent/vex";
 import { gatherVexContextForIssue } from "@/features/inbox/agent/vex/context";
 import { applyVexDeterminations } from "@/features/inbox/agent/vex/process_output";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 import { inngest } from "../client";
 
 const MAX_FOLLOWUP_ROUNDS = 2;
@@ -44,6 +45,8 @@ export const reevaluateIssueOnAnswer = inngest.createFunction(
 
     if (updatedIssue.status !== "UNDER_INVESTIGATION") {
       await step.run("retriage-notification", async () => {
+        if (!isEnabled("inbox.triage"))
+          return { skipped: "feature-disabled" as const };
         const source = await prisma.sourceRecord.findFirst({
           where: {
             links: { some: { notificationId: question.notificationId } },

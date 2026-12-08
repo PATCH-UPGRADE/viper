@@ -25,8 +25,10 @@ import {
   updateIgnoredFields,
 } from "@/lib/provenance/write";
 import { hasPrismaCode } from "@/lib/router-utils";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, featureProcedure } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
+
+const FEATURE_INBOX_MITIGATION = "inbox.mitigation";
 
 /**
  * File one accepted work order, and never let it fail the acceptance.
@@ -161,7 +163,7 @@ const mitigationPlanInclude = {
 export const mitigationRouter = createTRPCRouter({
   // All mitigation plans for a notification, ordered (order 0 = recommended),
   // each with its (draft or promoted) work orders.
-  getForNotification: protectedProcedure
+  getForNotification: featureProcedure(FEATURE_INBOX_MITIGATION)
     .input(z.object({ notificationId: z.string() }))
     .query(({ input }) =>
       prisma.mitigationPlan.findMany({
@@ -170,11 +172,11 @@ export const mitigationRouter = createTRPCRouter({
         orderBy: { order: "asc" },
       }),
     ),
-
-  // Accept a plan: mark it accepted (and every other plan for the
-  // notification un-accepted — only one may be accepted), promote its drafts
-  // into real tickets, and apply the user's edits to them.
-  accept: protectedProcedure
+  // Accept a plan: apply the user's edits to its draft work orders, mark it
+  // accepted (and every other plan for the notification un-accepted — only one
+  // may be accepted), and promote its drafts into real tickets by clearing
+  // isDraft.
+  accept: featureProcedure(FEATURE_INBOX_MITIGATION)
     .input(
       z.object({
         planId: z.string(),
@@ -307,7 +309,7 @@ export const mitigationRouter = createTRPCRouter({
   // holding a DB transaction open for it risks Prisma's transaction timeout
   // and ties up a pooled connection for no reason — a rare duplicate
   // generation on a concurrent first-load is a cheap, self-correcting race.
-  getBriefing: protectedProcedure
+  getBriefing: featureProcedure(FEATURE_INBOX_MITIGATION)
     .input(z.object({ planId: z.string() }))
     .query(async ({ input }) => {
       const existing = await prisma.planBriefing.findUnique({
@@ -375,7 +377,7 @@ export const mitigationRouter = createTRPCRouter({
     }),
 
   // Edits one audience's briefing text in place; never regenerates it.
-  updateBriefing: protectedProcedure
+  updateBriefing: featureProcedure(FEATURE_INBOX_MITIGATION)
     .input(
       z.object({
         planId: z.string(),

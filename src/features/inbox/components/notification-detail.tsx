@@ -22,7 +22,7 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useSuspenseMitigationPlans } from "@/features/mitigation/hooks/use-mitigation";
+import { useSuspenseMitigationPlansEnabled } from "@/features/mitigation/hooks/use-mitigation";
 import {
   useSuspenseQuestionsByNotificationId,
   useSuspenseSuggestedEmailsByNotificationId,
@@ -90,7 +90,7 @@ export const NotificationDetailError = () => (
 
 export const NotificationDetailPage = ({ id }: { id: string }) => {
   const { data: notification } = useSuspenseNotification(id);
-  const { data: plans } = useSuspenseMitigationPlans(id);
+  const plans = useSuspenseMitigationPlansEnabled(id);
   const markRead = useMarkNotificationRead();
   const updateNotification = useUpdateNotification();
   const [pendingType, setPendingType] = useState<NotificationType | null>(null);

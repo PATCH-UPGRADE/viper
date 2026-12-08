@@ -5,7 +5,7 @@ import { Accordion } from "@/components/ui/accordion";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { MitigationPlanItem } from "@/features/mitigation/components/mitigation-plan-item";
 import { MitigationPlanMatrix } from "@/features/mitigation/components/mitigation-plan-matrix";
-import { useSuspenseMitigationPlans } from "@/features/mitigation/hooks/use-mitigation";
+import { useSuspenseMitigationPlansEnabled } from "@/features/mitigation/hooks/use-mitigation";
 import { cn } from "@/lib/utils";
 import type { NotificationDetailWithRelations } from "../types";
 import { AffectedAssetsSection } from "./affected-assets-section";
@@ -23,7 +23,7 @@ export function NotificationRespondTab({
 }: {
   notification: NotificationDetailWithRelations;
 }) {
-  const { data: plans } = useSuspenseMitigationPlans(notification.id);
+  const plans = useSuspenseMitigationPlansEnabled(notification.id);
   const [view, setView] = useState<PlanView>("list");
   const acceptedPlan = plans.find((p) => p.isAccepted);
 

@@ -4,9 +4,11 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  useSuspenseQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useFeature } from "@/lib/features/client";
 import { useTRPC } from "@/trpc/client";
 
 export const useSuspenseMitigationPlans = (notificationId: string) => {
@@ -14,6 +16,17 @@ export const useSuspenseMitigationPlans = (notificationId: string) => {
   return useSuspenseQuery(
     trpc.mitigation.getForNotification.queryOptions({ notificationId }),
   );
+};
+
+export const useSuspenseMitigationPlansEnabled = (notificationId: string) => {
+  const trpc = useTRPC();
+  const enabled = useFeature("inbox.mitigation");
+  const options = trpc.mitigation.getForNotification.queryOptions({
+    notificationId,
+  });
+  const queries = enabled ? [options] : [];
+  const [result] = useSuspenseQueries({ queries });
+  return result?.data ?? [];
 };
 
 export const useBriefing = (planId: string) => {

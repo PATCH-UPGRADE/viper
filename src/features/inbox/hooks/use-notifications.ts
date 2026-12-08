@@ -94,6 +94,11 @@ export const useMarkMatchIncorrect = () => {
             id: variables.notificationId,
           }),
         );
+        queryClient.invalidateQueries(
+          trpc.notifications.getAffectedAssetUtilization.queryFilter({
+            notificationId: variables.notificationId,
+          }),
+        );
       },
       onError: (error) => {
         toast.error(`Failed to unlink match: ${error.message}`);

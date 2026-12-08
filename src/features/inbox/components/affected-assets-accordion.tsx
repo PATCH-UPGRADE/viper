@@ -206,6 +206,8 @@ function AssetRowsTable<A extends ResolvedDeviceGroupAsset>({
             })
           }
           isPending={answerVersion.isPending}
+          // The version answer needs the manufacturer of the asset.
+          disabled={!asset.manufacturerId}
         />
       ),
     },

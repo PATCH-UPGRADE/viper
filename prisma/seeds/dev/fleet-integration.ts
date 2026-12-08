@@ -3,6 +3,7 @@ import {
   NotificationType,
   PlatformEnum,
   Priority,
+  type Prisma,
   ResourceType,
   SourceChannel,
   Tlp,
@@ -181,8 +182,21 @@ const fleetAdvisorySourceRecord = {
   externalId: FLEET_ADVISORY_SEED_EXTERNALID,
 };
 
+// A database can hold an advisory record that has no `externalId` and carries
+// this marker in `raw`. The seed must find that record too, or it loads the
+// demo data a second time.
+const seededFleetAdvisoryRecords = {
+  OR: [
+    fleetAdvisorySourceRecord,
+    {
+      externalId: null,
+      raw: { equals: { advisoryId: "SHSA-0000-000 (hypothetical)" } },
+    },
+  ],
+} satisfies Prisma.SourceRecordWhereInput;
+
 const fleetAdvisoryNotifications = {
-  sourceLinks: { some: { sourceRecord: fleetAdvisorySourceRecord } },
+  sourceLinks: { some: { sourceRecord: seededFleetAdvisoryRecords } },
 };
 
 export async function isFleetAdvisoryNotificationSeeded() {
@@ -228,7 +242,7 @@ export async function seedFleetAdvisoryNotification(userId: string) {
       ),
     );
   }
-  await prisma.sourceRecord.deleteMany({ where: fleetAdvisorySourceRecord });
+  await prisma.sourceRecord.deleteMany({ where: seededFleetAdvisoryRecords });
 
   // Created first, so the notification's CREATE can point at it.
   const sourceRecord = await prisma.sourceRecord.create({

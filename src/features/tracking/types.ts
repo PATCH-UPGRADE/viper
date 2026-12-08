@@ -86,8 +86,9 @@ export const effectiveScheduledAt = (
 ) => effectiveTicketField(withParentValues(row), "scheduledAt").value;
 
 // Only an asset sub-ticket has a null category or priority. Code that reads a
-// ticket of any other kind uses these to narrow the type. They are the column
-// defaults.
+// ticket of any other kind uses these to narrow the type. They must be equal to
+// the `@default` of the two columns in `prisma/schema.prisma`, which cannot
+// import them.
 export const DEFAULT_TICKET_CATEGORY = TicketCategory.OTHER;
 export const DEFAULT_TICKET_PRIORITY = Priority.Unsorted;
 

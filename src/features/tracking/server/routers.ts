@@ -55,6 +55,8 @@ import {
 } from "@/trpc/init";
 import { requireExistence } from "@/trpc/middleware";
 import {
+  DEFAULT_TICKET_CATEGORY,
+  DEFAULT_TICKET_PRIORITY,
   dedupeOtherAssetWorkOrders,
   effectiveScheduledAt,
   integrationWorkOrderInputSchema,
@@ -735,9 +737,11 @@ export const trackingRouter = createTRPCRouter({
       ticketFieldsSchema.extend({
         status: ticketFieldsSchema.shape.status.default(TicketStatus.TO_DO),
         category: ticketFieldsSchema.shape.category.default(
-          TicketCategory.OTHER,
+          DEFAULT_TICKET_CATEGORY,
         ),
-        priority: ticketFieldsSchema.shape.priority.default(Priority.Unsorted),
+        priority: ticketFieldsSchema.shape.priority.default(
+          DEFAULT_TICKET_PRIORITY,
+        ),
         departmentIds: ticketFieldsSchema.shape.departmentIds.default([]),
         assetIds: z
           .array(z.string())

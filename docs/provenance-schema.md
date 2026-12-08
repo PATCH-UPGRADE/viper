@@ -282,8 +282,9 @@ Email isn't an integration and won't become one, so it has its own source.
 | Demo seeds | `MANUAL` | Seed user |
 
 A system rule triggered by a person's edit is a separate `AUTOMATION` write: the Done cascade (with reason
-`all-child-tickets-done`) and the sub-tickets that deleting an asset removes. A reschedule writes nothing on a device
-ticket: one with no `scheduledAt` of its own is on its work order's time.
+`all-child-tickets-done`) and the sub-tickets that deleting an asset removes. A device ticket with no
+`scheduledAt` of its own is on its work order's time, so a move of the work order writes no start on it. The one rule
+write is `clearStaleDeviceEnds`: it clears the `scheduledEndTime` of such a device when the new start is not before it.
 The edit that triggered it keeps its own source. An approved reschedule is the approver's `PATCH` of `scheduledAt`, with no
 reason: the `RescheduleRequest` holds it, and the timeline shows it from there. The timeline hides the `PATCH` that matches
 an approved request: its actor is `decidedById`, it sets `scheduledAt` to `proposedAt`, and it was written within a second

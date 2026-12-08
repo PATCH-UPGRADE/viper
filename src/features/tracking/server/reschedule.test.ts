@@ -8,6 +8,8 @@ const { mockPrisma } = vi.hoisted(() => {
     user: { findUnique: vi.fn() },
     workOrderTicket: {
       count: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
       findUniqueOrThrow: vi.fn(),
     },
     rescheduleRequest: {
@@ -73,6 +75,8 @@ beforeEach(() => {
     scheduledAt: from,
     scheduledEndTime: end,
   });
+  // No device ticket has an end that the move makes invalid.
+  mockPrisma.workOrderTicket.findMany.mockResolvedValue([]);
   mockPrisma.rescheduleRequest.count.mockResolvedValue(0);
   mockPrisma.rescheduleRequest.create.mockResolvedValue({ id: "r1" });
   mockPrisma.rescheduleRequest.findUnique.mockResolvedValue(request);
@@ -141,6 +145,40 @@ describe("decideReschedule", () => {
       status: "APPROVED",
       decisionReason: null,
     });
+  });
+
+  it("clears the end of a device ticket that the new start passes", async () => {
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
+    mockPrisma.workOrderTicket.findFirst.mockResolvedValue({ id: "device-1" });
+    await decide("approve");
+
+    // Only devices on the work order's start, with an end on or before it.
+    const stale = {
+      ticket: { parentTicketId: "t1" },
+      scheduledAt: null,
+      scheduledEndTime: { lte: proposedAt },
+    };
+    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: stale }),
+    );
+    // A rule that acts for the approver. The device gets no start of its own.
+    expect(mockApplyObservation.mock.calls[1][1]).toEqual({
+      entityType: "WORK_ORDER",
+      entityId: "device-1",
+      kind: "PATCH",
+      origin: { source: "AUTOMATION", actorUserId: "me" },
+      fields: { scheduledEndTime: null },
+    });
+  });
+
+  it("leaves a device that changed after the read", async () => {
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
+    mockPrisma.workOrderTicket.findFirst.mockResolvedValue(null);
+    await decide("approve");
+
+    expect(mockApplyObservation.mock.calls.map(([, p]) => p.entityId)).toEqual([
+      "t1",
+    ]);
   });
 
   it.each([

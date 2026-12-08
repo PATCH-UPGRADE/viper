@@ -91,7 +91,7 @@ import {
   getInterruptionDetail,
   getInterruptionList,
 } from "./interruptions";
-import { applyReschedule } from "./reschedule";
+import { applyReschedule, clearStaleDeviceEnds } from "./reschedule";
 import {
   linkTickets,
   moveChild,
@@ -920,6 +920,13 @@ export const trackingRouter = createTRPCRouter({
                 },
         });
         if (pushed) await recordPushedEdit(tx, id, pushed);
+        if (rest.scheduledAt !== undefined) {
+          await clearStaleDeviceEnds(tx, {
+            ticketId: id,
+            scheduledAt: rest.scheduledAt,
+            actorUserId: ctx.auth.user.id,
+          });
+        }
 
         if (rest.status === TicketStatus.DONE) {
           await cascadeDoneStatus(tx, id, ctx.auth.user.id);
@@ -1496,6 +1503,7 @@ export const trackingRouter = createTRPCRouter({
             ticketId: request.ticketId,
             scheduledAt: request.proposedAt,
             origin: requestOrigin(ctx.auth),
+            actorUserId: userId,
           });
         }
       });

@@ -11,6 +11,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
       count: vi.fn(),
       create: vi.fn(),
       delete: vi.fn(),
+      findFirst: vi.fn(),
       findMany: vi.fn(),
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn(),
@@ -291,6 +292,7 @@ beforeEach(() => {
   // Sensible defaults for the update-flow mocks so tests that don't care
   // about the diff don't have to set them up individually.
   mockPrisma.workOrderTicket.findUnique.mockResolvedValue(makeUpdateBefore());
+  mockPrisma.workOrderTicket.findMany.mockResolvedValue([]);
   mockPrisma.workOrderTicket.findUniqueOrThrow.mockResolvedValue(
     makeTicketDetail(),
   );
@@ -548,6 +550,41 @@ describe("trackingRouter.update", () => {
 
     const arg = mockPrisma.workOrderTicket.update.mock.calls[0][0];
     expect(arg.data.scheduledAt).toBeNull();
+  });
+
+  it("clears the end of a device ticket that a new start passes", async () => {
+    const caller = setup();
+    const scheduledAt = new Date("2026-06-02T09:00:00Z");
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
+    mockPrisma.workOrderTicket.findFirst.mockResolvedValue({ id: "device-1" });
+
+    await caller.update({ id: "t1", scheduledAt });
+
+    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          ticket: { parentTicketId: "t1" },
+          scheduledAt: null,
+          scheduledEndTime: { lte: scheduledAt },
+        },
+      }),
+    );
+    expect(mockApplyObservation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        entityId: "device-1",
+        origin: { source: "AUTOMATION", actorUserId: FAKE_USER_ID },
+        fields: { scheduledEndTime: null },
+      }),
+    );
+  });
+
+  it("does not look at device tickets when the start is not edited", async () => {
+    const caller = setup();
+
+    await caller.update({ id: "t1", summary: "New summary" });
+
+    expect(mockPrisma.workOrderTicket.findMany).not.toHaveBeenCalled();
   });
 
   describe("scheduled end time", () => {

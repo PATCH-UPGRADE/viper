@@ -95,10 +95,10 @@ export function LoginForm({
               </AlertDescription>
             </Alert>
           )}
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)}>
-              <div className="grid gap-6">
-                <SocialLoginButtons next={next} disabled={isPending} />
+          <div className="grid gap-6">
+            <SocialLoginButtons next={next} disabled={isPending} />
+            <Form {...form}>
+              <form onSubmit={form.handleSubmit(onSubmit)}>
                 {emailPassword && (
                   <div className="grid gap-6">
                     <FormField
@@ -156,9 +156,9 @@ export function LoginForm({
                     </Link>
                   </div>
                 )}
-              </div>
-            </form>
-          </Form>
+              </form>
+            </Form>
+          </div>
         </CardContent>
       </Card>
     </div>

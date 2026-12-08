@@ -39,12 +39,14 @@ type LoginFormProps = {
   isVerified?: boolean;
   verificationEmailSent?: boolean;
   next?: string;
+  emailPassword: boolean;
 };
 
 export function LoginForm({
   isVerified = false,
   verificationEmailSent = false,
   next,
+  emailPassword,
 }: LoginFormProps) {
   const safeNext = getSafeRedirectPath(next);
 
@@ -73,6 +75,8 @@ export function LoginForm({
   };
 
   const isPending = form.formState.isSubmitting;
+  const showVerificationBanner =
+    emailPassword && (isVerified || verificationEmailSent);
 
   return (
     <div className="flex flex-col gap-6">
@@ -82,7 +86,7 @@ export function LoginForm({
           <CardDescription>Login to continue</CardDescription>
         </CardHeader>
         <CardContent>
-          {(isVerified || verificationEmailSent) && (
+          {showVerificationBanner && (
             <Alert className="mb-6">
               <AlertDescription>
                 {isVerified
@@ -91,62 +95,70 @@ export function LoginForm({
               </AlertDescription>
             </Alert>
           )}
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)}>
-              <div className="grid gap-6">
-                <SocialLoginButtons next={next} disabled={isPending} />
-                <div className="grid gap-6">
-                  <FormField
-                    control={form.control}
-                    name="email"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Email</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="email"
-                            placeholder="m@example.com"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="password"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Password</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="password"
-                            placeholder="*********"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <Button type="submit" className="w-full" disabled={isPending}>
-                    Login
-                  </Button>
-                </div>
+          <div className="grid gap-6">
+            <SocialLoginButtons next={next} disabled={isPending} />
+            <Form {...form}>
+              <form onSubmit={form.handleSubmit(onSubmit)}>
+                {emailPassword && (
+                  <div className="grid gap-6">
+                    <FormField
+                      control={form.control}
+                      name="email"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Email</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="email"
+                              placeholder="m@example.com"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="password"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Password</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="password"
+                              placeholder="*********"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <Button
+                      type="submit"
+                      className="w-full"
+                      disabled={isPending}
+                    >
+                      Login
+                    </Button>
+                  </div>
+                )}
 
-                <div className="text-center text-sm">
-                  Don&apos;t have an account?{" "}
-                  <Link
-                    href={withNextParam("/signup", safeNext)}
-                    className="underline underline-offset-4"
-                  >
-                    Sign up
-                  </Link>
-                </div>
-              </div>
-            </form>
-          </Form>
+                {emailPassword && (
+                  <div className="text-center text-sm">
+                    Don&apos;t have an account?{" "}
+                    <Link
+                      href={withNextParam("/signup", safeNext)}
+                      className="underline underline-offset-4"
+                    >
+                      Sign up
+                    </Link>
+                  </div>
+                )}
+              </form>
+            </Form>
+          </div>
         </CardContent>
       </Card>
     </div>

@@ -3,6 +3,7 @@ import { APIError, betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { MIN_PASSWORD_LENGTH } from "@/config/constants";
 import prisma from "@/lib/db";
+import { isEnabled } from "@/lib/features/server";
 import { sendEmail } from "@/lib/mail";
 import { mapMicrosoftProfileToUser } from "@/lib/microsoft-profile";
 
@@ -22,6 +23,8 @@ export const validateDomain = (email: string) => {
     });
   }
 };
+
+const emailPasswordEnabled = isEnabled("auth.emailPassword");
 
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
@@ -51,7 +54,7 @@ export const auth = betterAuth({
     },
   },
   emailAndPassword: {
-    enabled: true,
+    enabled: emailPasswordEnabled,
     autoSignIn: true,
     requireEmailVerification: true,
     minPasswordLength: MIN_PASSWORD_LENGTH,
@@ -76,7 +79,7 @@ export const auth = betterAuth({
     },
     sendOnSignUp: true,
     sendOnSignIn: true, // Auto-resend the verification email if the user tries to sign in before verifying their account
-    autoSignInAfterVerification: true,
+    autoSignInAfterVerification: emailPasswordEnabled,
   },
   plugins: [apiKey()],
   socialProviders: {

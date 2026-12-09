@@ -12,6 +12,7 @@ import { type Prisma, ResourceType } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { deviceInputToAsset } from "@/lib/router-utils";
 import type { integrationAssetInputSchema } from "../types";
+import { emitInventoryChanged } from "./inventory-events";
 
 type IntegrationAssetItem = z.infer<
   typeof integrationAssetInputSchema
@@ -37,13 +38,13 @@ async function currentProductId(
   return asset?.productId ?? null;
 }
 
-export function processAssetIntegrationSync(
+export async function processAssetIntegrationSync(
   input: { items: IntegrationAssetItem[] },
   run: SyncRun,
   applyDeviceType: ApplyDeviceType,
   options: { shouldRecordSyncOutcome?: boolean } = {},
 ) {
-  return processIntegrationSync(
+  const response = await processIntegrationSync(
     {
       entityType: "ASSET",
       shouldRecordSyncOutcome: options.shouldRecordSyncOutcome,
@@ -94,6 +95,10 @@ export function processAssetIntegrationSync(
     run,
     ResourceType.Asset,
   );
+
+  await emitInventoryChanged();
+
+  return response;
 }
 
 /**

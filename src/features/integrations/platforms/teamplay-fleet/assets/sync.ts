@@ -1,4 +1,5 @@
 import "server-only";
+import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { fillProductDeviceType } from "@/features/device-types/server/apply-device-type";
 import { resolveDeviceType } from "@/features/device-types/server/resolve-device-type";
 import { computeWeakSerials } from "@/features/integrations/core/sync/serials";
@@ -97,7 +98,7 @@ async function ingestFleetAssets(
     }
   }
 
-  return processIntegrationSync(
+  const response = processIntegrationSync(
     {
       entityType: "ASSET",
       // finalize-sync already records this attempt; a second write double-counts consecutiveFailures.
@@ -137,6 +138,9 @@ async function ingestFleetAssets(
     { integrationId, observedAt },
     ResourceType.Asset,
   );
+  await emitInventoryChanged();
+
+  return response;
 }
 
 export async function syncAssets(

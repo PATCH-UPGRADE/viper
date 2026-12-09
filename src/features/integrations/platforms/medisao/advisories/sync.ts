@@ -126,7 +126,7 @@ async function unprocessedSnapshotIds(
   integrationId: string,
 ): Promise<string[]> {
   const records = await prisma.sourceRecord.findMany({
-    where: { mapping: { integrationId }, links: { none: {} } },
+    where: { mapping: { integrationId }, links: { none: {} }, notificationSkippedAt: null },
     select: { id: true },
     orderBy: { observedAt: "asc" },
     // A bound, so a systemic failure cannot turn one sync into an unbounded

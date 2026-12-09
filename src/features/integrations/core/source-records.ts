@@ -23,6 +23,7 @@ export async function dispatchUnprocessedSnapshots(
         externalId: { in: externalIds },
       },
       links: { none: {} },
+      notificationSkippedAt: null,
     },
     select: { id: true, mappingId: true },
     orderBy: { observedAt: "asc" },

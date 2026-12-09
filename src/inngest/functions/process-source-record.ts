@@ -36,6 +36,7 @@ export const processSourceRecord = inngest.createFunction(
         where: { id: sourceRecordId },
         select: {
           raw: true,
+          notificationSkippedAt: true,
           // A snapshot is linked by the pipeline itself, so a link means this
           // work already ran to completion.
           links: { select: { id: true }, take: 1 },
@@ -55,6 +56,7 @@ export const processSourceRecord = inngest.createFunction(
         raw: record.raw,
         platform: record.mapping.integration.platform,
         alreadyProcessed: record.links.length > 0,
+        skippedForInventory: record.notificationSkippedAt !== null,
       };
     });
 
@@ -64,6 +66,10 @@ export const processSourceRecord = inngest.createFunction(
     // than ours, and a second run would pay for the agents all over again.
     if (snapshot.alreadyProcessed) {
       return { sourceRecordId, skipped: "already-processed" as const };
+    }
+
+    if (snapshot.skippedForInventory) {
+      return { sourceRecordId, skipped: "no-inventory-match" as const };
     }
 
     const adapter = sourceAdapterFor(snapshot.platform);

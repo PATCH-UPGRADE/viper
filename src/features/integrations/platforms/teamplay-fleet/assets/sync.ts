@@ -98,7 +98,7 @@ async function ingestFleetAssets(
     }
   }
 
-  const response = processIntegrationSync(
+  const response = await processIntegrationSync(
     {
       entityType: "ASSET",
       // finalize-sync already records this attempt; a second write double-counts consecutiveFailures.
@@ -138,8 +138,9 @@ async function ingestFleetAssets(
     { integrationId, observedAt },
     ResourceType.Asset,
   );
-  await emitInventoryChanged();
-
+  if (response.createdItemsCount + response.updatedItemsCount > 0) {
+    await emitInventoryChanged();
+  }
   return response;
 }
 

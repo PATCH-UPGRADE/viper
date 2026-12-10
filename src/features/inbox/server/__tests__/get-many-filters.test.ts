@@ -20,6 +20,7 @@ vi.mock("@/lib/auth-utils", () => ({
 }));
 
 import { createCallerFactory } from "@/trpc/init";
+import { visibleToUser } from "../inventory-match";
 import { notificationsRouter } from "../routers";
 import {
   notificationWhereForAsset,
@@ -117,7 +118,25 @@ describe("notifications.getMany filters", () => {
       notificationWhereForAsset("a1", ["applies"]),
     );
   });
+  it("shows only what touches the inventory or this user has read, in the count and the page query", async () => {
+    await setup().getMany({});
 
+    const expected = visibleToUser("user-test");
+    const [countArgs] = mockPrisma.notification.count.mock.calls[0];
+    const [findArgs] = mockPrisma.notification.findMany.mock.calls[0];
+    expect(countArgs.where.AND).toContainEqual(expected);
+    expect(findArgs.where.AND).toContainEqual(expected);
+  });
+
+  it("keeps the visibility rule alongside a vulnerability or asset filter", async () => {
+    await setup().getMany({ vulnerabilityId: "v1" });
+
+    const [countArgs] = mockPrisma.notification.count.mock.calls[0];
+    expect(countArgs.where.AND).toContainEqual(visibleToUser("user-test"));
+    expect(countArgs.where.AND).toContainEqual(
+      notificationWhereForVulnerability("v1"),
+    );
+  });
   it("rejects an assetId that names no asset", async () => {
     mockPrisma.asset.findUnique.mockResolvedValue(null);
 

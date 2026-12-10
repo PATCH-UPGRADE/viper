@@ -61,6 +61,13 @@ vi.mock("../agent/mitigation/persist", () => ({
   persistMitigationPlans: mockMitigation,
 }));
 
+const { mockMarkInventoryMatch } = vi.hoisted(() => ({
+  mockMarkInventoryMatch: vi.fn<(sourceRecordId: string) => Promise<boolean>>(),
+}));
+vi.mock("../server/inventory-match", () => ({
+  markInventoryMatch: mockMarkInventoryMatch,
+}));
+
 const { runNotificationPipeline } = await import("../pipeline");
 
 const stepResults = new Map<string, unknown>();
@@ -90,6 +97,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   stepResults.clear();
   mockIsEnabled.mockImplementation(() => true);
+  mockMarkInventoryMatch.mockResolvedValue(true);
   mockClassify.mockResolvedValue({
     action: "create",
     type: "Advisory",
@@ -284,5 +292,83 @@ describe("the inbox.triage and inbox.mitigation flags", () => {
     );
     expect(mockTriage).not.toHaveBeenCalled();
     expect(mockMitigation).not.toHaveBeenCalled();
+  });
+});
+
+describe("the inventory check", () => {
+  it("runs after linking and before the classifier, as its own step", async () => {
+    const order: string[] = [];
+    const linkEntities = vi.fn(async () => {
+      order.push("link");
+      return { linked: 1 };
+    });
+    mockMarkInventoryMatch.mockImplementation(async () => {
+      order.push("check");
+      return true;
+    });
+    mockClassify.mockImplementation(async () => {
+      order.push("classify");
+      return {
+        action: "create",
+        type: "Advisory",
+        title: "An advisory",
+        summary: "a summary",
+        tlp: null,
+      };
+    });
+
+    await runNotificationPipeline({
+      step,
+      sourceId: "src-1",
+      doc,
+      linkEntities,
+    });
+
+    expect(order).toEqual(["link", "check", "classify"]);
+    expect(mockMarkInventoryMatch).toHaveBeenCalledWith("src-1");
+    expect(stepResults.get("check-inventory")).toBe(true);
+  });
+
+  it("stops before every LLM step when nothing the record names is owned", async () => {
+    mockMarkInventoryMatch.mockResolvedValue(false);
+
+    const result = await run();
+
+    expect(result).toEqual({
+      notificationId: null,
+      linkSummary: { linked: 0 },
+      vexSummary: null,
+      mitigationSummary: null,
+      questionSummary: null,
+    });
+    expect(mockClassify).not.toHaveBeenCalled();
+    expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+    expect(mockVex).not.toHaveBeenCalled();
+    expect(mockQuestions).not.toHaveBeenCalled();
+    expect(mockTriage).not.toHaveBeenCalled();
+    expect(mockMitigation).not.toHaveBeenCalled();
+    expect([...stepResults.keys()]).toEqual(["check-inventory"]);
+  });
+
+  it("goes on to the classifier when the record names something owned", async () => {
+    const result = await run();
+
+    expect(mockClassify).toHaveBeenCalled();
+    expect(result.notificationId).toBe("notif-1");
+  });
+});
+
+describe("a resumed record (no linkEntities)", () => {
+  it("skips linking and still checks the inventory and classifies", async () => {
+    const result = await runNotificationPipeline({
+      step,
+      sourceId: "src-1",
+      doc,
+    });
+
+    expect(result.linkSummary).toBeNull();
+    expect(mockMarkInventoryMatch).toHaveBeenCalledWith("src-1");
+    expect(mockClassify).toHaveBeenCalled();
+    expect(result.notificationId).toBe("notif-1");
   });
 });

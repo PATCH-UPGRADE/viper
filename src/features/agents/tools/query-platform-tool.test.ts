@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 /** Every catalog bullet starts `- <router>.<procedure> — …`. */
-const CATALOG_LINE = /^- ([a-zA-Z]+\.[a-zA-Z]+) —/gm;
+const CATALOG_LINE = /^- ([a-zA-Z]\.[a-zA-Z]) —/gm;
 
 function documentedProcedures(catalog = PLATFORM_CATALOG): string[] {
   return [...catalog.matchAll(CATALOG_LINE)].map((m) => m[1]);
@@ -87,6 +87,16 @@ describe("PLATFORM_CATALOG stays in sync with PLATFORM_QUERY_PROCEDURES", () => 
     });
 
     expect(missing).toEqual([]);
+  });
+
+  it("says the inbox holds only notifications for owned devices, plus ones the user has read", () => {
+    const flat = PLATFORM_CATALOG.replace(/\s/g, " ");
+    expect(flat).toContain(
+      "for devices the hospital owns (matched on manufacturer and product, not version), plus any this user has already read",
+    );
+    expect(flat).toContain(
+      '"no notification found" does not mean no such advisory exists',
+    );
   });
 
   // A matching id sent as an asset id finds nothing, so the model reports "no
@@ -620,7 +630,7 @@ describe("PLATFORM_CATALOG teaches ranking", () => {
     const capped = PLATFORM_QUERY_PROCEDURES.flatMap((procedure) => {
       const pageSize = capPageSize(procedure, { pageSize: 10_000 })?.pageSize;
       const name = procedure.replace(".", "\\.");
-      return pageSize === 10_000 ? [] : [`${name} \\(at\\s+${pageSize}\\)`];
+      return pageSize === 10_000 ? [] : [`${name} \\(at\\s${pageSize}\\)`];
     });
     expect(capped).toHaveLength(2);
     expect(PLATFORM_CATALOG).toMatch(
@@ -633,13 +643,13 @@ describe("PLATFORM_CATALOG teaches ranking", () => {
       "Page 1 of a sorted query is the answer",
     );
     expect(PLATFORM_CATALOG).toMatch(
-      /larger pageSize: one call returns them, where reading the next pages takes\s+several/,
+      /larger pageSize: one call returns them, where reading the next pages takes\sseveral/,
     );
   });
 
   it("pages on with the same sort past the largest pageSize", () => {
     expect(PLATFORM_CATALOG).toMatch(
-      /runs past the largest pageSize a procedure allows, read the next pages\s+with the same sort/,
+      /runs past the largest pageSize a procedure allows, read the next pages\swith the same sort/,
     );
   });
 

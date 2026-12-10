@@ -10,7 +10,11 @@ vi.mock("@/lib/router-utils", () => ({ resolveDevice: vi.fn() }));
 vi.mock("@/features/device-types/server/apply-device-type", () => ({}));
 vi.mock("@/features/device-types/server/resolve-device-type", () => ({}));
 vi.mock("../match-rows", () => ({}));
+vi.mock("@/features/assets/server/inventory-events", () => ({
+  emitInventoryChanged: vi.fn(),
+}));
 
+import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { processIntegrationSync } from "@/features/integrations/core/sync/upsert";
 import { resolveDevice } from "@/lib/router-utils";
 import { addedAssetIdFor, type StagedRow } from "../../contract";
@@ -92,9 +96,22 @@ beforeEach(() => {
     syncedAt: observedAt.toISOString(),
   });
   vi.mocked(resolveDevice).mockResolvedValue(device);
+  vi.mocked(emitInventoryChanged).mockReset().mockResolvedValue(undefined);
 });
 
 describe("applyChunk", () => {
+  it("reports one inventory change per chunk, after its rows are written", async () => {
+    await applyChunk(input);
+
+    expect(processIntegrationSync).toHaveBeenCalledTimes(2);
+    expect(emitInventoryChanged).toHaveBeenCalledTimes(1);
+    const lastWrite = Math.max(
+      ...vi.mocked(processIntegrationSync).mock.invocationCallOrder,
+    );
+    expect(
+      vi.mocked(emitInventoryChanged).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(lastWrite);
+  });
   it("gives each row the time of the import, with the uploader as the actor, under one name", async () => {
     const { runs } = await apply();
     const run = {

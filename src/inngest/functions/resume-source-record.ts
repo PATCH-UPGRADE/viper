@@ -32,7 +32,7 @@ export const resumeSourceRecord = inngest.createFunction(
         },
       });
       if (!found) {
-        throw new NonRetriableError("No SourceRecord ${sourceRecordId}");
+        throw new NonRetriableError(`No SourceRecord ${sourceRecordId}`);
       }
       return {
         channel: found.channel,
@@ -53,7 +53,7 @@ export const resumeSourceRecord = inngest.createFunction(
         name: "remediation/analysis.requested",
         data: { remediationId },
       });
-      return { sourceRecordId, resumeVia: "analyze-remediation" as const };
+      return { sourceRecordId, resumedVia: "analyze-remediation" as const };
     }
 
     if (record.platform) {

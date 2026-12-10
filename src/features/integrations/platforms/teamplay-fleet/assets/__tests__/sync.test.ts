@@ -22,8 +22,12 @@ vi.mock("@/features/device-types/server/resolve-device-type", () => ({
 vi.mock("../manages-relationship", () => ({
   connectUncontractedAssets: vi.fn(),
 }));
+vi.mock("@/features/assets/server/inventory-events", () => ({
+  emitInventoryChanged: vi.fn(),
+}));
 vi.mock("../contracts", () => ({ syncFleetContracts: vi.fn() }));
 
+import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { fillProductDeviceType } from "@/features/device-types/server/apply-device-type";
 import { resolveDeviceType } from "@/features/device-types/server/resolve-device-type";
 import {
@@ -130,6 +134,7 @@ beforeEach(() => {
       ReturnType<typeof resolveDeviceType>
     >);
   vi.mocked(connectUncontractedAssets).mockReset().mockResolvedValue(undefined);
+  vi.mocked(emitInventoryChanged).mockReset().mockResolvedValue(undefined);
   vi.mocked(syncFleetContracts).mockReset().mockResolvedValue({
     contractedAssetIds: new Set(),
     errorMessage: null,
@@ -167,6 +172,17 @@ describe("syncAssets", () => {
     expect(resource).toBe(ResourceType.Asset);
     expect(connectUncontractedAssets).toHaveBeenCalledWith("int-1", new Set());
     expect(outcome).toEqual({ cursor: null });
+  });
+
+  it("reports an inventory change after the assets are saved", async () => {
+    await syncAssets(makeCtx());
+
+    expect(emitInventoryChanged).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(emitInventoryChanged).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(
+      vi.mocked(processIntegrationSync).mock.invocationCallOrder[0],
+    );
   });
 
   it("derives the device from Fleet's product and version names", async () => {

@@ -132,7 +132,6 @@ async function prepareRemediationNotification(
           remediations: { create: { remediationId } },
         },
       });
-      const fields = { type: "UpdateAvailable", title, summary } as const;
       const notificationId = await createIfInInventory(
         tx,
         source.id,

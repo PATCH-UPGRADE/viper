@@ -63,7 +63,7 @@ export async function markInventoryMatch(
   sourceRecordId: string,
   client: Pick<TransactionClient, "sourceRecord"> = prisma,
 ): Promise<boolean> {
-  const matches = await prisma.sourceRecord.count({
+  const matches = await client.sourceRecord.count({
     where: { id: sourceRecordId, AND: [sourceRecordInInventory] },
   });
   const inInventory = matches > 0;

@@ -826,7 +826,7 @@ export const assetsRouter = createTRPCRouter({
           ? undefined
           : await deviceInputToAsset(deviceInput);
       await applyDeviceType(device?.productId ?? current.productId, deviceType);
-      const asset = prisma.$transaction(async (tx) => {
+      const asset = await prisma.$transaction(async (tx) => {
         await applyObservation(tx, {
           entityType: "ASSET",
           entityId: id,

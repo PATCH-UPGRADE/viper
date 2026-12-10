@@ -32,7 +32,7 @@ export const resumeSourceRecord = inngest.createFunction(
         },
       });
       if (!found) {
-        throw new NonRetriableError("No SourceRecord ${sourceRecordId");
+        throw new NonRetriableError("No SourceRecord ${sourceRecordId}");
       }
       return {
         channel: found.channel,

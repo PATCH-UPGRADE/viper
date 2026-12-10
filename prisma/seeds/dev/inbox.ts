@@ -3,10 +3,8 @@ import prisma from "@/lib/db";
 import { sourceContentHash } from "@/lib/source-hash";
 
 const SKIPPED_RAW = {
-  data: {
-    from: "demo-advisories@example.com",
-    subject: "Demo advisory for a device the hospital does not own yet",
-  },
+  from: "demo-advisories@example.com",
+  subject: "Demo advisory for a device the hospital does not own yet",
 };
 const SKIPPED_MARKDOWN =
   "# Demo advisory\n\nA hypothetical advisory, seeded for local testing";

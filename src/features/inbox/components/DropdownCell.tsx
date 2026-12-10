@@ -19,6 +19,7 @@ const DropdownCell = ({
   options,
   onAnswer,
   isPending,
+  disabled,
 }: {
   value: string | null;
   versionStatus: "UNKNOWN" | "UNSURE" | "KNOWN" | "NOT_APPLICABLE";
@@ -27,6 +28,7 @@ const DropdownCell = ({
     answer: { version: string } | { versionStatus: "UNSURE" | "UNKNOWN" },
   ) => Promise<unknown>;
   isPending?: boolean;
+  disabled?: boolean;
 }) => {
   const [selected, setSelected] = useState(
     versionStatus === "UNSURE" ? UNSURE_VALUE : (value ?? UNKNOWN_VALUE),
@@ -50,7 +52,7 @@ const DropdownCell = ({
   return (
     <Select
       value={selected}
-      disabled={isPending}
+      disabled={isPending || disabled}
       onValueChange={(v) => handleDropDownValueChange(v)}
     >
       <SelectTrigger className="h-7 text-sm w-36">

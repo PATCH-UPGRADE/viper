@@ -41,7 +41,7 @@ export const SuggestedWorkOrdersCard = () => {
       {data.map((ticket) => (
         <OverviewCardRow key={ticket.id} href={`/tracking/${ticket.id}`}>
           <div className="flex items-center gap-2">
-            <PriorityBadge priority={ticket.priority} />
+            {ticket.priority && <PriorityBadge priority={ticket.priority} />}
             <StatusChip status={ticket.status} />
           </div>
           <p className="text-sm font-semibold">{ticket.summary}</p>

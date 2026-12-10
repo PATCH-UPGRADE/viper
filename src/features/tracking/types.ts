@@ -29,6 +29,77 @@ import {
 import { createPaginatedResponseSchema } from "@/lib/pagination";
 import { createIntegrationInputSchema } from "@/lib/schemas";
 
+/**
+ * The fields that an asset sub-ticket takes from its parent ticket when its own
+ * value is null. A value on the sub-ticket is an override.
+ */
+export const inheritedTicketFieldsSelect = {
+  category: true,
+  priority: true,
+  sourceLabel: true,
+  scheduledAt: true,
+} satisfies Prisma.WorkOrderTicketSelect;
+
+export type InheritedTicketValues = Prisma.WorkOrderTicketGetPayload<{
+  select: typeof inheritedTicketFieldsSelect;
+}>;
+
+/** Reads the parent's values with a ticket. Only an asset sub-ticket has them. */
+export const parentValuesSelect = {
+  ticket: {
+    select: { parentTicket: { select: inheritedTicketFieldsSelect } },
+  },
+} satisfies Prisma.WorkOrderTicketSelect;
+
+/** Replaces the `ticket` relation of `parentValuesSelect` with `parentValues`. */
+export const withParentValues = <
+  T extends { ticket: { parentTicket: InheritedTicketValues } | null },
+>({
+  ticket,
+  ...rest
+}: T): Omit<T, "ticket"> & { parentValues: InheritedTicketValues | null } => ({
+  ...rest,
+  parentValues: ticket?.parentTicket ?? null,
+});
+
+/**
+ * A ticket's own value of an inherited field, or its parent's when the ticket
+ * has none. `inherited` says that the value shown is the parent's.
+ */
+export const effectiveTicketField = <K extends keyof InheritedTicketValues>(
+  ticket: Pick<InheritedTicketValues, K> & {
+    parentValues: Pick<InheritedTicketValues, K> | null;
+  },
+  field: K,
+): { value: InheritedTicketValues[K]; inherited: boolean } => {
+  const own: Pick<InheritedTicketValues, K> = ticket;
+  const parent = ticket.parentValues;
+  if (own[field] !== null || parent === null || parent[field] === null) {
+    return { value: own[field], inherited: false };
+  }
+  return { value: parent[field], inherited: true };
+};
+
+/** The effective start of a row that was read with `parentValuesSelect`. */
+export const effectiveScheduledAt = (
+  row: { scheduledAt: Date | null } & Parameters<typeof withParentValues>[0],
+) => effectiveTicketField(withParentValues(row), "scheduledAt").value;
+
+// Only an asset sub-ticket has a null category or priority. Code that reads a
+// ticket of any other kind uses these to narrow the type. They must be equal to
+// the `@default` of the two columns in `prisma/schema.prisma`, which cannot
+// import them.
+export const DEFAULT_TICKET_CATEGORY = TicketCategory.OTHER;
+export const DEFAULT_TICKET_PRIORITY = Priority.Unsorted;
+
+/** Orders by `scheduledAt`, with the unscheduled last. */
+export const byScheduledAtNullsLast = (
+  a: { scheduledAt: Date | null },
+  b: { scheduledAt: Date | null },
+) =>
+  (a.scheduledAt?.getTime() ?? Number.POSITIVE_INFINITY) -
+  (b.scheduledAt?.getTime() ?? Number.POSITIVE_INFINITY);
+
 export const ticketBaseInclude = {
   departments: {
     select: { id: true, name: true, color: true },
@@ -120,8 +191,7 @@ export const dedupeOtherAssetWorkOrders = (
   }
   return [...byId.values()].sort(
     (a, b) =>
-      (a.scheduledAt?.getTime() ?? Number.POSITIVE_INFINITY) -
-        (b.scheduledAt?.getTime() ?? Number.POSITIVE_INFINITY) ||
+      byScheduledAtNullsLast(a, b) ||
       a.summary.localeCompare(b.summary) ||
       a.id.localeCompare(b.id),
   );
@@ -206,6 +276,7 @@ export const ticketDetailInclude = {
   },
   creator: { select: { id: true, name: true, email: true } },
   parent: { select: { id: true, summary: true } },
+  ...parentValuesSelect,
   children: {
     where: { ticket: null },
     select: {
@@ -354,8 +425,9 @@ export type RelatedTicketLink = {
 // server also adds the fields that a platform owns, from the ticket's mappings.
 export type TicketDetail = Omit<
   TicketDetailPayload,
-  "linksAsA" | "linksAsB" | "mitigationPlan"
+  "linksAsA" | "linksAsB" | "mitigationPlan" | "ticket"
 > & {
+  parentValues: InheritedTicketValues | null;
   relatedTickets: RelatedTicketLink[];
   mitigationPlan: { title: string } | null;
   lockedFields: LockedField[];
@@ -570,7 +642,7 @@ export const workOrderListItemSchema = z.object({
   id: z.string(),
   summary: z.string(),
   status: z.enum(TicketStatus),
-  category: z.enum(TicketCategory),
+  category: z.enum(TicketCategory).nullable(),
   scheduledAt: z.date().nullable(),
   scheduledEndTime: z.date().nullable(),
   createdAt: z.date(),
@@ -595,6 +667,13 @@ const ticketCreatorSchema = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string().nullable(),
+});
+
+const inheritedTicketValuesSchema = z.object({
+  category: z.enum(TicketCategory).nullable(),
+  priority: z.enum(Priority).nullable(),
+  sourceLabel: z.string().nullable(),
+  scheduledAt: z.date().nullable(),
 });
 
 const ticketParentRefSchema = z
@@ -783,7 +862,7 @@ export const workOrderDetailResponseSchema = z.object({
   id: z.string(),
   summary: z.string(),
   status: z.enum(TicketStatus),
-  category: z.enum(TicketCategory),
+  category: z.enum(TicketCategory).nullable(),
   scheduledAt: z.date().nullable(),
   scheduledEndTime: z.date().nullable(),
   createdAt: z.date(),
@@ -805,7 +884,7 @@ export const workOrderDetailResponseSchema = z.object({
   submissionState: z.enum(SubmissionState),
   submissionError: z.string().nullable(),
   submittedAt: z.date().nullable(),
-  priority: z.enum(Priority),
+  priority: z.enum(Priority).nullable(),
   priorityReasonWhy: z.string().nullable(),
   isDraft: z.boolean(),
   mitigationPlanId: z.string().nullable(),
@@ -814,6 +893,11 @@ export const workOrderDetailResponseSchema = z.object({
   assignee: detailAssigneeSchema.nullable(),
   creator: ticketCreatorSchema.nullable(),
   parent: ticketParentRefSchema,
+  parentValues: inheritedTicketValuesSchema
+    .nullable()
+    .describe(
+      "On an asset sub-ticket, the parent's values of the fields that the sub-ticket takes from it when its own value is null. Null on every other ticket.",
+    ),
   children: z.array(ticketChildRefSchema),
   relatedTickets: z.array(relatedTicketLinkSchema),
   assets: z.array(detailAssetTicketSchema),

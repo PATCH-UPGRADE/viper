@@ -160,7 +160,9 @@ A notification's "deviceGroupsMatchings" and "affectedAssets" entries are matchi
 not asset records, and their ids are NOT asset ids — never send one as an asset id. To
 get the assets themselves, search assets.getMany on the matching's manufacturer and
 product names. That search does not filter on a version or a version range, so compare
-each asset's version with the matching before you call the asset affected. A
+each asset's version with the matching before you call the asset affected. The one
+exception is an "affectedAssets" entry that has "directAssets": those are the asset
+records that a source names itself, and each "id" there is an asset id. A
 notification's "vulnerabilities" array holds vulnerabilityId values; send one to
 vulnerabilities.getOne for the CVE.
 
@@ -331,7 +333,7 @@ function trimCanonicalRecord(record: Record<string, any>): void {
 
 /**
  * A source record carries `raw`: the entire inbound payload, e.g. a whole
- * Resend email event. It is worth tens of KB of context per row, and the model
+ * Resend email. It is worth tens of KB of context per row, and the model
  * never needs it — `markdown` and the parent's own summary already carry the
  * content.
  *

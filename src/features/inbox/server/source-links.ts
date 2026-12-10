@@ -3,13 +3,16 @@ import type {
   ConfidenceLevel,
   MatchFeedbackTargetType,
   Prisma,
+  SourceChannel,
 } from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
 import { matchingIdentitySelect } from "@/lib/router-utils";
 import {
+  type EmailHeaders,
+  type PayloadLink,
+  type RawEmailPayload,
   SOURCE_RECORD_MAPPING_KEYS,
   type SourceRecordMappingKind,
-  type WithoutMappings,
 } from "../types";
 
 // What a notification is about lives on its source records. These helpers turn
@@ -57,19 +60,32 @@ export function linked<
   return collectMappings(rows, (row) => (row as MappingRow<K>)[key]);
 }
 
+function emailHeaders(channel: SourceChannel, raw: unknown): EmailHeaders {
+  const email =
+    channel === "Email" ? (raw as Partial<RawEmailPayload> | null) : null;
+  return {
+    emailFrom: email?.from ?? null,
+    emailSubject: email?.subject ?? null,
+  };
+}
+
 /**
- * The links without their mapping rows, for a payload that already carries the
- * collapsed lists. Otherwise every mapping would travel twice.
+ * The links as a payload sends them. The mapping rows go, because the payload
+ * already carries the collapsed lists. `raw` goes too: it is the whole inbound
+ * document, and the UI reads only the sender and the subject of an email.
  */
-export function stripMappings<L extends { sourceRecord: object }>(
-  sourceLinks: L[],
-): WithoutMappings<L>[] {
+export function payloadLinks<
+  L extends { sourceRecord: { channel: SourceChannel; raw: unknown } },
+>(sourceLinks: L[]): PayloadLink<L>[] {
   return sourceLinks.map(({ sourceRecord, ...link }) => {
-    const rest: Record<string, unknown> = { ...sourceRecord };
+    const { raw, ...rest }: Record<string, unknown> = sourceRecord;
     for (const kind of Object.keys(SOURCE_RECORD_MAPPING_KEYS)) {
       delete rest[kind];
     }
-    return { ...link, sourceRecord: rest } as WithoutMappings<L>;
+    return {
+      ...link,
+      sourceRecord: { ...rest, ...emailHeaders(sourceRecord.channel, raw) },
+    } as PayloadLink<L>;
   });
 }
 
@@ -152,6 +168,18 @@ export const linkedMatchingIdentitySelect = {
   },
 } satisfies Prisma.Notification$sourceLinksArgs;
 
+/** `linkedMatchingIdentitySelect`, with the assets the notification names itself. */
+export const linkedAssetSourcesSelect = {
+  select: {
+    sourceRecord: {
+      select: {
+        ...linkedMatchingIdentitySelect.select.sourceRecord.select,
+        assets: { select: { assetId: true, confidence: true } },
+      },
+    },
+  },
+} satisfies Prisma.Notification$sourceLinksArgs;
+
 /** The vulnerabilities a notification is about, after rejections. */
 export async function notificationVulnerabilityIds(
   notificationId: string,
@@ -170,8 +198,8 @@ export async function notificationVulnerabilityIds(
  *
  * `targetId` names one mapping row. The same entity can sit on several records
  * of the notification, and a user who unlinks it means the notification, so
- * every row for that entity is rejected. Only device group and vulnerability
- * links can be unlinked; the other target types record feedback only.
+ * every row for that entity is rejected. Only device group, vulnerability and
+ * asset links can be unlinked; the other target types record feedback only.
  */
 export async function rejectLinkedMapping(
   tx: TransactionClient,
@@ -202,6 +230,15 @@ export async function rejectLinkedMapping(
     });
     await tx.sourceRecordVulnerabilityMapping.updateMany({
       where: { vulnerabilityId: row.vulnerabilityId, ...scope },
+      data,
+    });
+  } else if (targetType === "SourceRecordAssetMapping") {
+    const row = await tx.sourceRecordAssetMapping.findFirstOrThrow({
+      where: one,
+      select: { assetId: true },
+    });
+    await tx.sourceRecordAssetMapping.updateMany({
+      where: { assetId: row.assetId, ...scope },
       data,
     });
   }

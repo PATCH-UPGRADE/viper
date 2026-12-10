@@ -75,9 +75,8 @@ beforeEach(() => {
     scheduledAt: from,
     scheduledEndTime: end,
   });
-  mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
-  // The device is still on the old time once it is locked.
-  mockPrisma.workOrderTicket.findFirst.mockResolvedValue({ id: "device-1" });
+  // No device ticket has an end that the move makes invalid.
+  mockPrisma.workOrderTicket.findMany.mockResolvedValue([]);
   mockPrisma.rescheduleRequest.count.mockResolvedValue(0);
   mockPrisma.rescheduleRequest.create.mockResolvedValue({ id: "r1" });
   mockPrisma.rescheduleRequest.findUnique.mockResolvedValue(request);
@@ -105,13 +104,29 @@ describe("requestReschedule", () => {
     mockPrisma.rescheduleRequest.count.mockResolvedValue(pending);
     await expect(ask(input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
+
+  it("reads a device ticket with no time of its own at its work order's time", async () => {
+    mockPrisma.workOrderTicket.findUniqueOrThrow.mockResolvedValue({
+      scheduledAt: null,
+      ticket: { parentTicket: { scheduledAt: from } },
+    });
+
+    await expect(ask({ proposedAt: from })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await ask();
+    expect(
+      mockPrisma.rescheduleRequest.create.mock.calls[0][0].data,
+    ).toMatchObject({ fromScheduledAt: from });
+  });
 });
 
 describe("decideReschedule", () => {
-  it("approving moves the ticket, its duration and its devices", async () => {
+  it("approving moves the ticket and its duration, and no device ticket", async () => {
     await decide("approve");
 
-    // The approver's edit, and then a rule that acts for them.
+    // A device ticket with no time of its own follows its work order, so the
+    // work order's PATCH is the only write.
     expect(mockApplyObservation.mock.calls.map(([, params]) => params)).toEqual(
       [
         {
@@ -124,19 +139,7 @@ describe("decideReschedule", () => {
             scheduledEndTime: new Date("2099-01-02T14:30:00Z"),
           },
         },
-        {
-          entityType: "WORK_ORDER",
-          entityId: "device-1",
-          kind: "PATCH",
-          origin: { source: "AUTOMATION", actorUserId: "me" },
-          fields: { scheduledAt: proposedAt },
-        },
       ],
-    );
-    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { parentId: "t1", ticket: { isNot: null }, scheduledAt: from },
-      }),
     );
     expect(decision()).toMatchObject({
       status: "APPROVED",
@@ -144,17 +147,38 @@ describe("decideReschedule", () => {
     });
   });
 
-  it("leaves a device that was moved after the read", async () => {
+  it("clears the end of a device ticket that the new start passes", async () => {
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
+    mockPrisma.workOrderTicket.findFirst.mockResolvedValue({ id: "device-1" });
+    await decide("approve");
+
+    // Only devices on the work order's start, with an end on or before it.
+    const stale = {
+      ticket: { parentTicketId: "t1" },
+      scheduledAt: null,
+      scheduledEndTime: { lte: proposedAt },
+    };
+    expect(mockPrisma.workOrderTicket.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: stale }),
+    );
+    // A rule that acts for the approver. The device gets no start of its own.
+    expect(mockApplyObservation.mock.calls[1][1]).toEqual({
+      entityType: "WORK_ORDER",
+      entityId: "device-1",
+      kind: "PATCH",
+      origin: { source: "AUTOMATION", actorUserId: "me" },
+      fields: { scheduledEndTime: null },
+    });
+  });
+
+  it("leaves a device that changed after the read", async () => {
+    mockPrisma.workOrderTicket.findMany.mockResolvedValue([{ id: "device-1" }]);
     mockPrisma.workOrderTicket.findFirst.mockResolvedValue(null);
     await decide("approve");
 
     expect(mockApplyObservation.mock.calls.map(([, p]) => p.entityId)).toEqual([
       "t1",
     ]);
-    expect(mockPrisma.workOrderTicket.findFirst).toHaveBeenCalledWith({
-      where: { id: "device-1", scheduledAt: from },
-      select: { id: true },
-    });
   });
 
   it.each([

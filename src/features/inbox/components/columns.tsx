@@ -15,7 +15,7 @@ import { Pill } from "@/components/ui/pill";
 import { relativeTime } from "@/lib/date-utils";
 import { deviceGroupMatchingLabel } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
-import type { NotificationWithRelations, RawEmailPayload } from "../types";
+import type { NotificationWithRelations } from "../types";
 import { NotificationTypeBadge } from "./notification-type-badge";
 
 // ---------------------------------------------------------------------------
@@ -28,12 +28,11 @@ function SourceDisplay({
   source: NotificationWithRelations["sourceLinks"][number]["sourceRecord"];
 }) {
   const isEmail = source.channel === "Email";
-  const raw = isEmail ? (source.raw as unknown as RawEmailPayload) : null;
 
   // An email is known by its sender. Everything else is known by the
   // integration an operator configured, which beats the bare channel name.
   const label = isEmail
-    ? (raw?.data?.from ?? "Email")
+    ? (source.emailFrom ?? "Email")
     : (source.mapping?.integration.name ?? source.channel);
 
   return (
@@ -184,30 +183,24 @@ export const notificationColumns: ColumnDef<NotificationWithRelations>[] = [
                   <p className="text-xs font-medium text-muted-foreground">
                     Additional sources
                   </p>
-                  {rest.map((source) => {
-                    const raw =
-                      source.channel === "Email"
-                        ? (source.raw as unknown as RawEmailPayload)
-                        : null;
-                    return (
-                      <div
-                        key={source.id}
-                        className="flex items-center justify-between gap-3"
-                      >
-                        <span className="flex items-center gap-1 text-sm min-w-0">
-                          {source.channel === "Email" && (
-                            <MailIcon className="size-3 shrink-0 text-muted-foreground" />
-                          )}
-                          <span className="truncate">
-                            {raw?.data?.from ?? source.channel}
-                          </span>
+                  {rest.map((source) => (
+                    <div
+                      key={source.id}
+                      className="flex items-center justify-between gap-3"
+                    >
+                      <span className="flex items-center gap-1 text-sm min-w-0">
+                        {source.channel === "Email" && (
+                          <MailIcon className="size-3 shrink-0 text-muted-foreground" />
+                        )}
+                        <span className="truncate">
+                          {source.emailFrom ?? source.channel}
                         </span>
-                        <span className="text-xs text-muted-foreground shrink-0">
-                          {relativeTime(source.observedAt)}
-                        </span>
-                      </div>
-                    );
-                  })}
+                      </span>
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        {relativeTime(source.observedAt)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </HoverCardContent>
             </HoverCard>

@@ -4,12 +4,19 @@ import { assetNameSelect, getAssetDisplayName } from "@/features/assets/utils";
 import {
   type Prisma,
   RescheduleStatus,
+  type TicketCategory,
   TicketStatus,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { readHistory } from "@/lib/provenance/read";
 import { plural } from "@/lib/utils";
-import { type Availability, ticketDetailInclude } from "../types";
+import {
+  type Availability,
+  byScheduledAtNullsLast,
+  DEFAULT_TICKET_CATEGORY,
+  effectiveTicketField,
+  ticketDetailInclude,
+} from "../types";
 
 // What a clinician sees is decided here, from the signed-in user alone: their
 // department → the assets it manages → those assets' device tickets. Drafts and
@@ -18,6 +25,15 @@ const open = {
   isDraft: false,
   status: { not: TicketStatus.DONE },
 } satisfies Prisma.WorkOrderTicketWhereInput;
+
+const categoryOf = (
+  ticket: { category: TicketCategory | null },
+  owner: { category: TicketCategory | null },
+) =>
+  effectiveTicketField(
+    { category: ticket.category, parentValues: owner },
+    "category",
+  ).value ?? DEFAULT_TICKET_CATEGORY;
 
 const departmentOf = async (userId: string) =>
   (
@@ -107,6 +123,7 @@ const itemSelect = (userId: string) =>
       select: {
         id: true,
         summary: true,
+        category: true,
         scheduledAt: true,
         scheduledEndTime: true,
         seenBy: { where: { userId }, select: { userId: true } },
@@ -134,7 +151,7 @@ const toItem = ({ parentTicketId, parentTicket, asset, ticket }: ItemRow) => ({
   id: ticket.id,
   summary: ticket.summary,
   status: ticket.status,
-  category: ticket.category,
+  category: categoryOf(ticket, parentTicket),
   // A device ticket with no time of its own is on its owner's schedule.
   scheduledAt: ticket.scheduledAt ?? parentTicket.scheduledAt,
   unread: parentTicket.seenBy.length === 0,
@@ -195,6 +212,7 @@ export const getInterruptionCalendar = async (
           select: {
             id: true,
             summary: true,
+            category: true,
             scheduledAt: true,
             scheduledEndTime: true,
             rescheduleRequests: pendingReschedule,
@@ -226,7 +244,7 @@ export const getInterruptionCalendar = async (
       return {
         id: owner.id,
         workOrderId: owner.id,
-        category: owner.category,
+        category: owner.category ?? DEFAULT_TICKET_CATEGORY,
         summary: owner.summary,
         status: owner.status,
         scheduledAt: owner.scheduledAt as Date,
@@ -249,7 +267,7 @@ export const getInterruptionCalendar = async (
       .map(({ parentTicketId, parentTicket, asset, ticket }) => ({
         id: ticket.id,
         workOrderId: parentTicketId,
-        category: ticket.category,
+        category: categoryOf(ticket, parentTicket),
         summary: parentTicket.summary,
         status: ticket.status,
         scheduledAt: ticket.scheduledAt as Date,
@@ -270,11 +288,13 @@ export const getInterruptionList = async (userId: string) => {
 
   const rows = await prisma.assetTicket.findMany({
     where: inScope(departmentId),
-    orderBy: { ticket: { scheduledAt: { sort: "asc", nulls: "last" } } },
+    // Most device tickets have no time of their own, so the owner's time picks
+    // the 500. The sort below then puts a device with its own time in place.
+    orderBy: { parentTicket: { scheduledAt: { sort: "asc", nulls: "last" } } },
     take: 500,
     select: itemSelect(userId),
   });
-  return rows.map(toItem);
+  return rows.map(toItem).sort(byScheduledAtNullsLast);
 };
 
 // A work order's own details, and the devices it lists: only this
@@ -283,6 +303,7 @@ const workOrderFields = (departmentId: string, id: string) =>
   ({
     id: true,
     body: true,
+    category: true,
     scheduledAt: true,
     departments: { select: { id: true, name: true } },
     // Only this department's readers; other departments' users stay hidden.
@@ -349,7 +370,6 @@ export const getInterruptionDetail = async (userId: string, id: string) => {
         where: openable(departmentId, id),
         select: {
           ...workOrderFields(departmentId, id),
-          category: true,
           assignee: { select: contactSelect },
           creator: { select: contactSelect },
           ticket: {
@@ -408,7 +428,7 @@ export const getInterruptionDetail = async (userId: string, id: string) => {
       readAt: seenAt,
       user,
     })),
-    category: ticket.category,
+    category: categoryOf(ticket, workOrder),
     workOrderId: workOrder.id,
     isDeviceTicket: Boolean(ticket.ticket),
     departments: workOrder.departments,

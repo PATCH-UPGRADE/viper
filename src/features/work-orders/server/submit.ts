@@ -5,6 +5,7 @@ import { requirePlatform } from "@/features/integrations/core/registry";
 import { openSession } from "@/features/integrations/core/session";
 import type { WorkOrderDraftInput } from "@/features/integrations/core/types";
 import { attachExternalMapping } from "@/features/tracking/server/asset-tickets";
+import { DEFAULT_TICKET_CATEGORY } from "@/features/tracking/types";
 import { SubmissionState } from "@/generated/prisma";
 import { inngest } from "@/inngest/client";
 import prisma from "@/lib/db";
@@ -253,7 +254,7 @@ export async function fileClaimedTicket(
       const input: WorkOrderDraftInput = {
         summary: ticket.summary,
         description: ticket.body ?? "",
-        category: ticket.category,
+        category: ticket.category ?? DEFAULT_TICKET_CATEGORY,
         scheduledAt: ticket.scheduledAt?.toISOString() ?? null,
         scheduledEndTime: ticket.scheduledEndTime?.toISOString() ?? null,
         asset: {

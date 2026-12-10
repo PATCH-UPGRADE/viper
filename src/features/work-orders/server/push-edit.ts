@@ -9,7 +9,12 @@ import type {
   PulledWorkOrder,
   WorkOrderPatch,
 } from "@/features/integrations/core/types";
-import type { PlatformEnum, Prisma } from "@/generated/prisma";
+import type {
+  PlatformEnum,
+  Priority,
+  Prisma,
+  TicketCategory,
+} from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
 import type { IntegrationOrigin } from "@/lib/provenance/types";
 import { applyObservation } from "@/lib/provenance/write";
@@ -46,6 +51,15 @@ type TicketFields = Prisma.WorkOrderTicketGetPayload<{
   select: typeof editableTicketSelect;
 }>;
 
+// A stored category or priority can be null, on an asset sub-ticket. An edit
+// always states one.
+type TicketEdit = Partial<
+  Omit<TicketFields, "category" | "priority"> & {
+    category: TicketCategory;
+    priority: Priority;
+  }
+>;
+
 const sameTime = (a: Date | null, b: Date | null) =>
   (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
@@ -55,7 +69,7 @@ const sameTime = (a: Date | null, b: Date | null) =>
  */
 export function patchFor(
   current: TicketFields,
-  edit: Partial<TicketFields>,
+  edit: TicketEdit,
 ): WorkOrderPatch {
   const patch: WorkOrderPatch = {};
   if (edit.summary !== undefined && edit.summary !== current.summary) {
@@ -118,7 +132,7 @@ const pick = (
 export async function pushEditToPlatforms(
   ticketId: string,
   current: TicketFields,
-  edit: Partial<TicketFields>,
+  edit: TicketEdit,
 ): Promise<PushedEdit | null> {
   const patch = patchFor(current, edit);
   if (Object.keys(patch).length === 0) return null;

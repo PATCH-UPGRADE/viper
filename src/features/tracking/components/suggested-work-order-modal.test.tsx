@@ -34,6 +34,7 @@ const makeTicket = (overrides: Partial<Ticket> = {}): Ticket => ({
   scheduledAt: new Date(),
   departments: [{ id: "d1", name: "Biomed", color: "green" }],
   commentCount: 0,
+  parentValues: null,
   ...overrides,
 });
 

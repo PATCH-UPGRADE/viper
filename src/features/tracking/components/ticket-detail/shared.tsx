@@ -87,7 +87,7 @@ export const UnreadDot = () => (
   </span>
 );
 
-export const CategoryChip = ({ category }: { category: TicketCategory }) => {
+const CategoryBadge = ({ category }: { category: TicketCategory }) => {
   const color = useCategoryColor(category);
   return (
     <Badge variant="outline" className={getChipClass(color)}>
@@ -95,6 +95,22 @@ export const CategoryChip = ({ category }: { category: TicketCategory }) => {
     </Badge>
   );
 };
+
+export const CategoryChip = ({
+  category,
+}: {
+  category: TicketCategory | null;
+}) =>
+  category ? (
+    <CategoryBadge category={category} />
+  ) : (
+    <span className="text-muted-foreground">—</span>
+  );
+
+/** Marks a value that an asset sub-ticket shows from its parent ticket. */
+export const FromParentHint = () => (
+  <span className="text-xs text-muted-foreground">from parent ticket</span>
+);
 
 export const StatusChip = ({
   status,

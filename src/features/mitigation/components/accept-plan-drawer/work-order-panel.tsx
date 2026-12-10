@@ -21,6 +21,10 @@ import {
   useAssignableUsers,
   useDepartments,
 } from "@/features/tracking/hooks/use-tracking";
+import {
+  DEFAULT_TICKET_CATEGORY,
+  DEFAULT_TICKET_PRIORITY,
+} from "@/features/tracking/types";
 import { Priority, type TicketCategory } from "@/generated/prisma";
 import type { PlanWorkOrder } from "../../types";
 
@@ -40,8 +44,8 @@ export const buildEdit = (workOrder: PlanWorkOrder): WorkOrderEdit => ({
   id: workOrder.id,
   summary: workOrder.summary,
   body: workOrder.body ?? "",
-  category: workOrder.category,
-  priority: workOrder.priority,
+  category: workOrder.category ?? DEFAULT_TICKET_CATEGORY,
+  priority: workOrder.priority ?? DEFAULT_TICKET_PRIORITY,
   departmentIds: workOrder.departments.map((d) => d.id),
   assigneeId: workOrder.assignee?.id ?? UNASSIGNED,
 });

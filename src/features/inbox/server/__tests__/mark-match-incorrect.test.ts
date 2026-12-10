@@ -13,6 +13,10 @@ const { mockPrisma, mockGetSession, mockRequestNoteAction } = vi.hoisted(() => {
       findFirstOrThrow: vi.fn(),
       updateMany: vi.fn(),
     },
+    sourceRecordAssetMapping: {
+      findFirstOrThrow: vi.fn(),
+      updateMany: vi.fn(),
+    },
     matchFeedback: { create: vi.fn() },
     // biome-ignore lint/suspicious/noExplicitAny: callback shape varies
     $transaction: vi.fn(async (cb: (tx: any) => Promise<unknown>) =>
@@ -63,6 +67,9 @@ beforeEach(() => {
   mockPrisma.sourceRecordDeviceGroupMapping.findFirstOrThrow.mockResolvedValue({
     deviceGroupMatchingId: "dgm-1",
   });
+  mockPrisma.sourceRecordAssetMapping.findFirstOrThrow.mockResolvedValue({
+    assetId: "asset-1",
+  });
 });
 
 describe("markMatchIncorrect", () => {
@@ -102,6 +109,30 @@ describe("markMatchIncorrect", () => {
       "MATCH_FEEDBACK",
       "fb-1",
     );
+  });
+
+  it("rejects an asset on every source of the notification", async () => {
+    await setup().markMatchIncorrect({
+      targetType: "SourceRecordAssetMapping",
+      targetId: "sam-1",
+      notificationId: "n-1",
+    });
+
+    expect(
+      mockPrisma.sourceRecordAssetMapping.findFirstOrThrow,
+    ).toHaveBeenCalledWith({
+      where: { id: "sam-1", ...inNotification },
+      select: { assetId: true },
+    });
+    expect(mockPrisma.sourceRecordAssetMapping.updateMany).toHaveBeenCalledWith(
+      {
+        where: { assetId: "asset-1", ...inNotification },
+        data: { confidence: "Rejected" },
+      },
+    );
+    expect(
+      mockPrisma.sourceRecordDeviceGroupMapping.updateMany,
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects a device group on every source of the notification", async () => {

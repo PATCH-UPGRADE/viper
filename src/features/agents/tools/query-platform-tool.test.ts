@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 /** Every catalog bullet starts `- <router>.<procedure> — …`. */
-const CATALOG_LINE = /^- ([a-zA-Z]\.[a-zA-Z]) —/gm;
+const CATALOG_LINE = /^- ([a-zA-Z]+\.[a-zA-Z]+) —/gm;
 
 function documentedProcedures(catalog = PLATFORM_CATALOG): string[] {
   return [...catalog.matchAll(CATALOG_LINE)].map((m) => m[1]);

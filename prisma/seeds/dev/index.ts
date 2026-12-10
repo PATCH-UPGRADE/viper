@@ -11,6 +11,7 @@ import {
   seedFleetAdvisoryNotification,
   seedFleetIntegration,
 } from "./fleet-integration";
+import { seedSkippedSourceRecord } from "./inbox";
 import { seedNotes } from "./notes";
 import { seedRemediations } from "./remediations";
 import { createOrGetSeedUser } from "./seed-user";
@@ -46,4 +47,5 @@ export async function seedDemoData() {
   await seedCalendarWorkOrders(seedUser.id);
   // After the vulnerabilities, whose CPEs create the matchings it links to.
   await seedFleetAdvisoryNotification(seedUser.id);
+  await seedSkippedSourceRecord();
 }

@@ -294,6 +294,22 @@ export async function matchAndLinkEntities(
 }
 
 /**
+ * Write a link that a user can reject while the matcher runs. An upsert would
+ * overwrite the rejection. `update` must change only a link that is not
+ * rejected, and `create` must skip a duplicate, so a rejected row makes both
+ * write nothing. Returns false when nothing was written.
+ */
+async function linkUnlessRejected(
+  update: () => Promise<{ count: number }>,
+  create: () => Promise<{ count: number }>,
+): Promise<boolean> {
+  const { count: updated } = await update();
+  if (updated > 0) return true;
+  const { count: created } = await create();
+  return created > 0;
+}
+
+/**
  * Deterministically apply a list of matching decisions to the database.
  * Separated from the LLM call so it can be unit-tested in isolation.
  *
@@ -546,33 +562,24 @@ export async function applyDecisions(
           summary.skipped++;
           continue;
         }
-        // Not an upsert: a user can reject the link while this runs, and an
-        // upsert would overwrite that. Update only a link that is not rejected,
-        // else create one. A rejected row makes both write nothing.
-        const { count: updated } =
-          await tx.sourceRecordVulnerabilityMapping.updateMany({
-            where: {
-              sourceRecordId: owner.sourceRecordId,
-              vulnerabilityId: decision.targetId,
-              ...notRejected,
-            },
-            data: { confidence, reasonWhy: decision.reasonWhy },
-          });
-        const { count: created } =
-          updated > 0
-            ? { count: 0 }
-            : await tx.sourceRecordVulnerabilityMapping.createMany({
-                data: [
-                  {
-                    sourceRecordId: owner.sourceRecordId,
-                    vulnerabilityId: decision.targetId,
-                    confidence,
-                    reasonWhy: decision.reasonWhy,
-                  },
-                ],
-                skipDuplicates: true,
-              });
-        if (updated + created === 0) {
+        const key = {
+          sourceRecordId: owner.sourceRecordId,
+          vulnerabilityId: decision.targetId,
+        };
+        const link = { confidence, reasonWhy: decision.reasonWhy };
+        const linked = await linkUnlessRejected(
+          () =>
+            tx.sourceRecordVulnerabilityMapping.updateMany({
+              where: { ...key, ...notRejected },
+              data: link,
+            }),
+          () =>
+            tx.sourceRecordVulnerabilityMapping.createMany({
+              data: [{ ...key, ...link }],
+              skipDuplicates: true,
+            }),
+        );
+        if (!linked) {
           summary.skipped++;
           continue;
         }
@@ -653,21 +660,27 @@ export async function applyDecisions(
           summary.skipped++;
           continue;
         }
-        await tx.sourceRecordAssetMapping.upsert({
-          where: {
-            sourceRecordId_assetId: {
-              sourceRecordId: owner.sourceRecordId,
-              assetId: decision.targetId,
-            },
-          },
-          create: {
-            sourceRecordId: owner.sourceRecordId,
-            assetId: decision.targetId,
-            confidence,
-            reasonWhy: decision.reasonWhy,
-          },
-          update: { confidence, reasonWhy: decision.reasonWhy },
-        });
+        const key = {
+          sourceRecordId: owner.sourceRecordId,
+          assetId: decision.targetId,
+        };
+        const link = { confidence, reasonWhy: decision.reasonWhy };
+        const linked = await linkUnlessRejected(
+          () =>
+            tx.sourceRecordAssetMapping.updateMany({
+              where: { ...key, ...notRejected },
+              data: link,
+            }),
+          () =>
+            tx.sourceRecordAssetMapping.createMany({
+              data: [{ ...key, ...link }],
+              skipDuplicates: true,
+            }),
+        );
+        if (!linked) {
+          summary.skipped++;
+          continue;
+        }
         if (assetOrigin && statesAssetIdentifiers(decision)) {
           const { macAddress, serialNumber } = cleanFields(decision.fields);
           await enrichAssetIdentifiers(tx, {

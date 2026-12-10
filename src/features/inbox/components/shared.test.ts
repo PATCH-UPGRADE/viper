@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   attachmentDownloadPath,
   emailSenderName,
-  emailSubject,
   notificationActivityRows,
   nvdUrl,
   sourceLabel,
@@ -11,64 +10,32 @@ import {
 
 describe("emailSenderName", () => {
   it("extracts the display name from a From header", () => {
-    const raw = {
-      data: { from: "Nephrotek Product Security <ps@nephrotek.com>" },
-    };
-    expect(emailSenderName(raw)).toBe("Nephrotek Product Security");
+    expect(
+      emailSenderName("Nephrotek Product Security <ps@nephrotek.com>"),
+    ).toBe("Nephrotek Product Security");
   });
 
   it("falls back to the bare address when the display name is empty", () => {
-    expect(emailSenderName({ data: { from: "<ps@nephrotek.com>" } })).toBe(
-      "ps@nephrotek.com",
-    );
+    expect(emailSenderName("<ps@nephrotek.com>")).toBe("ps@nephrotek.com");
   });
 
   it("returns a From header that is only an address", () => {
-    expect(emailSenderName({ data: { from: "ps@nephrotek.com" } })).toBe(
-      "ps@nephrotek.com",
-    );
+    expect(emailSenderName("ps@nephrotek.com")).toBe("ps@nephrotek.com");
   });
 
   it("strips the quotes email headers add around a name with a comma or period", () => {
     expect(
-      emailSenderName({
-        data: { from: '"Nephrotek Product Security, Inc." <ps@nephrotek.com>' },
-      }),
+      emailSenderName('"Nephrotek Product Security, Inc." <ps@nephrotek.com>'),
     ).toBe("Nephrotek Product Security, Inc.");
   });
 
   it("falls back to the address when the quoted name is empty", () => {
-    expect(emailSenderName({ data: { from: '"" <ps@nephrotek.com>' } })).toBe(
-      "ps@nephrotek.com",
-    );
+    expect(emailSenderName('"" <ps@nephrotek.com>')).toBe("ps@nephrotek.com");
   });
 
-  it("returns null for payloads that are not emails", () => {
-    expect(emailSenderName({ remediationId: "rem_1" })).toBeNull();
+  it("returns null when there is no From header", () => {
     expect(emailSenderName(null)).toBeNull();
-    expect(emailSenderName({ data: {} })).toBeNull();
-  });
-});
-
-describe("emailSubject", () => {
-  it("reads the subject from an email payload", () => {
-    expect(
-      emailSubject({ data: { subject: "SSA-016040: Insecure Password" } }),
-    ).toBe("SSA-016040: Insecure Password");
-  });
-
-  it("distinguishes two messages from the same sender", () => {
-    const from = "Nephrotek Product Security <ps@nephrotek.com>";
-    const first = { data: { from, subject: "Advisory NPT-PSA-2026-014" } };
-    const second = { data: { from, subject: "Follow-up: corrected firmware" } };
-    expect(emailSenderName(first)).toBe(emailSenderName(second));
-    expect(emailSubject(first)).not.toBe(emailSubject(second));
-  });
-
-  it("returns null when there is no subject to show", () => {
-    expect(emailSubject({ remediationId: "rem_1" })).toBeNull();
-    expect(emailSubject({ data: {} })).toBeNull();
-    expect(emailSubject(null)).toBeNull();
+    expect(emailSenderName("")).toBeNull();
   });
 });
 
@@ -101,16 +68,14 @@ describe("notificationActivityRows", () => {
         sourceRecord: {
           id: "s1",
           channel: "Email" as const,
-          raw: {
-            data: { from: "Nephrotek Product Security <ps@nephrotek.com>" },
-          },
+          emailFrom: "Nephrotek Product Security <ps@nephrotek.com>",
         },
       },
       {
         sourceType: "Link" as const,
         reasonWhy: "Same advisory, firmware build now available.",
         createdAt: new Date("2026-08-07T09:00:00Z"),
-        sourceRecord: { id: "s2", channel: "TA4" as const, raw: {} },
+        sourceRecord: { id: "s2", channel: "TA4" as const, emailFrom: null },
       },
     ],
     history: [
@@ -196,32 +161,24 @@ describe("sourceLabel", () => {
     expect(
       sourceLabel({
         channel: "Integration",
-        raw: {},
+        emailFrom: null,
         mapping: { integration: { name: "MedISAO" } },
       }),
     ).toBe("MedISAO");
-  });
-
-  it("prefers the integration over anything in the payload", () => {
-    expect(
-      sourceLabel({
-        channel: "Integration",
-        raw: { data: { from: "noreply@cisa.org" } },
-        mapping: { integration: { name: "CISA" } },
-      }),
-    ).toBe("CISA");
   });
 
   it("names an email source by its sender", () => {
     expect(
       sourceLabel({
         channel: "Email",
-        raw: { data: { from: "email sender" } },
+        emailFrom: "email sender",
       }),
     ).toBe("email sender");
   });
 
   it("falls back to the channel when there is neither", () => {
-    expect(sourceLabel({ channel: "TA4", raw: {}, mapping: null })).toBe("TA4");
+    expect(
+      sourceLabel({ channel: "TA4", emailFrom: null, mapping: null }),
+    ).toBe("TA4");
   });
 });

@@ -94,6 +94,11 @@ export const useMarkMatchIncorrect = () => {
             id: variables.notificationId,
           }),
         );
+        queryClient.invalidateQueries(
+          trpc.notifications.getAffectedAssetUtilization.queryFilter({
+            notificationId: variables.notificationId,
+          }),
+        );
       },
       onError: (error) => {
         toast.error(`Failed to unlink match: ${error.message}`);
@@ -126,9 +131,11 @@ export const useVersionForManufacturerProduct = (args: {
   productId: string;
 }) => {
   const trpc = useTRPC();
-  return useQuery(
-    trpc.notifications.getVersionForManufacturerProduct.queryOptions(args),
-  );
+  return useQuery({
+    ...trpc.notifications.getVersionForManufacturerProduct.queryOptions(args),
+    // A version belongs to a product, so no product means no versions.
+    enabled: Boolean(args.manufacturerId && args.productId),
+  });
 };
 
 export const useAnswerAssetVersion = () => {

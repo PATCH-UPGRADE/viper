@@ -37,10 +37,7 @@ export const processInboxEmail = inngest.createFunction(
   { id: "process-inbox-email" },
   { event: "inbox/email.received" },
   async ({ event, step }) => {
-    const { emailId, raw } = event.data as {
-      emailId: string;
-      raw: Record<string, unknown>;
-    };
+    const { emailId } = event.data as { emailId: string };
 
     // 1. Fetch full email content from Resend
     const email = await step.run("fetch-email-content", async () => {
@@ -194,9 +191,9 @@ export const processInboxEmail = inngest.createFunction(
           data: {
             channel: "Email",
             externalId: emailId,
-            raw,
+            raw: email,
             markdown,
-            contentHash: sourceContentHash(raw, markdown),
+            contentHash: sourceContentHash(email, markdown),
             attachments: {
               create: (
                 uploadedAttachments as NonNullable<

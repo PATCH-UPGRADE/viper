@@ -316,19 +316,15 @@ async function seedSyngoPlazaVexScenario(userId: string) {
   });
 
   const ssa016040Raw = {
-    type: "email.received",
+    id: "seed-ssa-016040",
     created_at: "2026-02-10T09:00:00.000Z",
-    data: {
-      email_id: "seed-ssa-016040",
-      created_at: "2026-02-10T09:00:00.000Z",
-      from: "psirt@siemens-healthineers.com",
-      to: ["security@hospital.org"],
-      cc: [],
-      bcc: [],
-      subject:
-        "SSA-016040: Insecure Password Encryption Vulnerability in syngo.plaza VB30E",
-      attachments: [],
-    },
+    from: "psirt@siemens-healthineers.com",
+    to: ["security@hospital.org"],
+    cc: [],
+    bcc: [],
+    subject:
+      "SSA-016040: Insecure Password Encryption Vulnerability in syngo.plaza VB30E",
+    attachments: [],
   };
   const ssa016040Markdown = `# SSA-016040: Insecure Password Encryption Vulnerability in syngo.plaza VB30E
 
@@ -738,19 +734,14 @@ async function seedDeserializationScenario() {
   });
 
   const ssa220609Raw = {
-    type: "email.received",
+    id: "seed-ssa-220609",
     created_at: "2022-06-09T09:00:00.000Z",
-    data: {
-      email_id: "seed-ssa-220609",
-      created_at: "2022-06-09T09:00:00.000Z",
-      from: "Siemens Healthcare psirt@siemens-healthineers.com",
-      to: ["security@hospital.org"],
-      cc: [],
-      bcc: [],
-      subject:
-        "SSA-220609: Deserialization Vulnerability in Healthcare Products",
-      attachments: [],
-    },
+    from: "Siemens Healthcare psirt@siemens-healthineers.com",
+    to: ["security@hospital.org"],
+    cc: [],
+    bcc: [],
+    subject: "SSA-220609: Deserialization Vulnerability in Healthcare Products",
+    attachments: [],
   };
   const ssa220609Markdown = `# SSA-220609: Deserialization Vulnerability in Healthcare Products
 
@@ -1068,18 +1059,14 @@ async function seedMixedTlpSources() {
 
   for (const source of MIXED_TLP_SOURCES) {
     const raw = {
-      type: "email.received",
+      id: source.externalId,
       created_at: source.receivedAt,
-      data: {
-        email_id: source.externalId,
-        created_at: source.receivedAt,
-        from: source.from,
-        to: ["security@hospital.org"],
-        cc: [],
-        bcc: [],
-        subject: source.subject,
-        attachments: [],
-      },
+      from: source.from,
+      to: ["security@hospital.org"],
+      cc: [],
+      bcc: [],
+      subject: source.subject,
+      attachments: [],
     };
     await prisma.sourceRecord.create({
       data: {

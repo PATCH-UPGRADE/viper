@@ -292,7 +292,7 @@ describe("addNavigationLinks — notifications", () => {
 });
 
 describe("addNavigationLinks — source payload stripping", () => {
-  // A source record's `raw` is the whole inbound email event, tens of KB per row.
+  // A source record's `raw` is the whole inbound email, tens of KB per row.
   // The notification's own title and summary carry what the model reads, and on
   // the detail call the source keeps its markdown.
   const source = () => ({

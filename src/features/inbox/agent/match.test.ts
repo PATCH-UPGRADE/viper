@@ -25,7 +25,10 @@ const { mockPrisma, recordInboxCvss, mockEnrich } = vi.hoisted(() => {
     },
     sourceRecordRemediationMapping: { upsert: vi.fn() },
     remediation: { findUnique: vi.fn(), update: vi.fn() },
-    sourceRecordAssetMapping: { upsert: vi.fn() },
+    sourceRecordAssetMapping: {
+      updateMany: vi.fn(),
+      createMany: vi.fn(),
+    },
     $queryRaw: vi.fn(async (_sql: TemplateStringsArray, _id: string) => []),
     // applyDecisions runs inside prisma.$transaction(async (tx) => …) — invoke
     // the callback with the same mock so call assertions still work.
@@ -668,6 +671,15 @@ describe("applyDecisions — asset locks", () => {
   } as unknown as Candidates;
   const lockedIds = () => mockPrisma.$queryRaw.mock.calls.map(([, id]) => id);
 
+  beforeEach(() => {
+    mockPrisma.sourceRecordAssetMapping.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    mockPrisma.sourceRecordAssetMapping.createMany.mockResolvedValue({
+      count: 1,
+    });
+  });
+
   it("locks in one order, before any write, whatever order the LLM used", async () => {
     await applyDecisions(
       { sourceRecordId: "src-1" },
@@ -677,13 +689,31 @@ describe("applyDecisions — asset locks", () => {
 
     expect(lockedIds()).toEqual(["a-1", "a-2"]);
     expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
-      mockPrisma.sourceRecordAssetMapping.upsert.mock.invocationCallOrder[0],
+      mockPrisma.sourceRecordAssetMapping.updateMany.mock
+        .invocationCallOrder[0],
     );
     expect(mockEnrich.mock.calls.map(([, { assetId }]) => assetId)).toEqual([
       "a-2",
       "a-1",
       "a-2",
     ]);
+  });
+
+  it("skips an asset that a user rejected on this source record", async () => {
+    // A rejected row matches neither write: the update filters it out, and the
+    // create sees a duplicate.
+    mockPrisma.sourceRecordAssetMapping.createMany.mockResolvedValue({
+      count: 0,
+    });
+
+    const summary = await applyDecisions(
+      { sourceRecordId: "src-1" },
+      [assetDecision("a-1")],
+      assetCandidates,
+    );
+
+    expect(summary).toMatchObject({ linked: 0, skipped: 1 });
+    expect(mockEnrich).not.toHaveBeenCalled();
   });
 
   it("locks nothing for a record that doesn't edit assets", async () => {

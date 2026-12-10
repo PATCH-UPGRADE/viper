@@ -9,7 +9,7 @@ import {
   linked,
   notificationWhereForAsset,
   notificationWhereForVulnerability,
-  stripMappings,
+  payloadLinks,
 } from "../source-links";
 
 type Row = {
@@ -84,23 +84,62 @@ describe("linked", () => {
   });
 });
 
-describe("stripMappings", () => {
+describe("payloadLinks", () => {
+  const link = (sourceRecord: Record<string, unknown>) => ({
+    sourceType: "Source",
+    sourceRecord: { channel: "Email" as const, raw: {}, ...sourceRecord },
+  });
+
   it("drops the mapping rows and keeps the rest of the record", () => {
     const sourceLinks = [
+      link({
+        id: "src-1",
+        vulnerabilities: [row("a", "v1", "Matched")],
+        deviceGroupMatchings: [],
+      }),
+    ];
+
+    expect(payloadLinks(sourceLinks)).toEqual([
       {
         sourceType: "Source",
         sourceRecord: {
           id: "src-1",
           channel: "Email",
-          vulnerabilities: [row("a", "v1", "Matched")],
-          deviceGroupMatchings: [],
+          emailFrom: null,
+          emailSubject: null,
         },
       },
-    ];
-
-    expect(stripMappings(sourceLinks)).toEqual([
-      { sourceType: "Source", sourceRecord: { id: "src-1", channel: "Email" } },
     ]);
+  });
+
+  it("sends the sender and the subject of an email in place of raw", () => {
+    const raw = {
+      from: "Nephrotek Product Security <ps@nephrotek.com>",
+      subject: "Advisory NPT-PSA-2026-014",
+      html: "<p>The whole body</p>",
+    };
+
+    const [{ sourceRecord }] = payloadLinks([link({ raw })]);
+
+    expect(sourceRecord).toEqual({
+      channel: "Email",
+      emailFrom: raw.from,
+      emailSubject: raw.subject,
+    });
+  });
+
+  it("reads no email headers from another channel", () => {
+    const raw = { from: "a field of the platform", subject: "another" };
+
+    const [{ sourceRecord }] = payloadLinks([
+      link({ channel: "Integration", raw }),
+    ]);
+
+    expect(sourceRecord).toEqual({
+      channel: "Integration",
+      emailFrom: null,
+      emailSubject: null,
+    });
   });
 });
 

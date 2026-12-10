@@ -3,6 +3,7 @@ import {
   NotificationType,
   PlatformEnum,
   Priority,
+  type Prisma,
   ResourceType,
   SourceChannel,
   Tlp,
@@ -14,6 +15,7 @@ import {
   deleteWithObservation,
 } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
+import { seedEmailRaw } from "./email-raw";
 
 // teamplay Fleet equipment ↔ VIPER asset, keyed by serial number — exactly what
 // the Fleet /equipment sync (syncFleetEquipmentMappings) produces at runtime.
@@ -137,6 +139,7 @@ const FLEET_ADVISORY_MARKDOWN = `# Siemens Healthineers Security Advisory SHSA-0
 
 **Affected products:** MAGNETOM Sola (MRI), SOMATOM go.Top (CT)
 **CVE:** CVE-2023-00001
+**Serial numbers on record for your site:** SH-MAG-2021-001, SH-PLZ-2023-001
 **Severity:** High (CVSS 7.8)
 
 ## Summary
@@ -158,12 +161,42 @@ Until the update is applied, restrict console logins to named technologist
 accounts and review the local account list on each system.
 `;
 
-const FLEET_ADVISORY_RAW = { advisoryId: "SHSA-0000-000 (hypothetical)" };
+// The marker a re-seed finds its own advisory by. A real email record holds
+// the Resend id here.
+const FLEET_ADVISORY_SEED_EXTERNALID = "seed-fleet-advisory-shsa-0000-000";
+
+// The assets the advisory names by serial number. A device group of the
+// advisory lists the first one. No device group lists the second one, so only
+// its own link puts it on the notification.
+const FLEET_ADVISORY_SERIAL_NUMBERS = ["SH-MAG-2021-001", "SH-PLZ-2023-001"];
+
+const FLEET_ADVISORY_RAW = seedEmailRaw({
+  id: FLEET_ADVISORY_SEED_EXTERNALID,
+  from: "Siemens Healthineers ProductCERT <productcert@siemens-healthineers.example>",
+  subject: "Security Advisory SHSA-0000-000 (hypothetical)",
+  text: FLEET_ADVISORY_MARKDOWN,
+});
+
+const fleetAdvisorySourceRecord = {
+  channel: SourceChannel.Email,
+  externalId: FLEET_ADVISORY_SEED_EXTERNALID,
+};
+
+// A database can hold an advisory record that has no `externalId` and carries
+// this marker in `raw`. The seed must find that record too, or it loads the
+// demo data a second time.
+const seededFleetAdvisoryRecords = {
+  OR: [
+    fleetAdvisorySourceRecord,
+    {
+      externalId: null,
+      raw: { equals: { advisoryId: "SHSA-0000-000 (hypothetical)" } },
+    },
+  ],
+} satisfies Prisma.SourceRecordWhereInput;
 
 const fleetAdvisoryNotifications = {
-  sourceLinks: {
-    some: { sourceRecord: { raw: { equals: FLEET_ADVISORY_RAW } } },
-  },
+  sourceLinks: { some: { sourceRecord: seededFleetAdvisoryRecords } },
 };
 
 export async function isFleetAdvisoryNotificationSeeded() {
@@ -185,6 +218,11 @@ export async function seedFleetAdvisoryNotification(userId: string) {
     return;
   }
 
+  const namedAssets = await prisma.asset.findMany({
+    where: { serialNumber: { in: FLEET_ADVISORY_SERIAL_NUMBERS } },
+    select: { id: true },
+  });
+
   const origin = { source: "MANUAL", actorUserId: userId } as const;
 
   // Rebuilt rather than upserted, as seedVendors does: a Notification has no
@@ -204,14 +242,12 @@ export async function seedFleetAdvisoryNotification(userId: string) {
       ),
     );
   }
-  await prisma.sourceRecord.deleteMany({
-    where: { raw: { equals: FLEET_ADVISORY_RAW } },
-  });
+  await prisma.sourceRecord.deleteMany({ where: seededFleetAdvisoryRecords });
 
   // Created first, so the notification's CREATE can point at it.
   const sourceRecord = await prisma.sourceRecord.create({
     data: {
-      channel: SourceChannel.Email,
+      ...fleetAdvisorySourceRecord,
       tlp: Tlp.AMBER,
       raw: FLEET_ADVISORY_RAW,
       markdown: FLEET_ADVISORY_MARKDOWN,
@@ -231,6 +267,13 @@ export async function seedFleetAdvisoryNotification(userId: string) {
           deviceGroupMatchingId: matching.id,
           confidence: ConfidenceLevel.Matched,
           reasonWhy: "The advisory names this make and model.",
+        })),
+      },
+      assets: {
+        create: namedAssets.map((asset) => ({
+          assetId: asset.id,
+          confidence: ConfidenceLevel.Matched,
+          reasonWhy: "The advisory lists this serial number.",
         })),
       },
     },

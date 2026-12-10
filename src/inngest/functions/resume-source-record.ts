@@ -1,14 +1,14 @@
 import "server-only";
 import { NonRetriableError } from "inngest";
+import type { RawEmailPayload } from "@/features/inbox/types";
 import { runNotificationPipeline } from "@/features/inbox/pipeline";
 import { SOURCE_RECORD_RESUME } from "@/features/inbox/server/inventory-match";
-import type { EmailReceivedEvent } from "resend";
 import { sourceAdapterFor } from "@/features/integrations/core/registry";
 import { SourceChannel } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { inngest } from "../client";
 
-export type RawEmailPayload = EmailReceivedEvent;
+
 
 // run the pipeline again for one record that was skipped and now touches the inventory
 export const resumeSourceRecord = inngest.createFunction(
@@ -76,7 +76,7 @@ export const resumeSourceRecord = inngest.createFunction(
     }
 
     if (record.channel === SourceChannel.Email) {
-      const email = (record.raw as unknown as RawEmailPayload | null)?.data;
+      const email = record.raw as unknown as RawEmailPayload | null;
       const doc = {
         from: email?.from ?? "",
         subject: email?.subject ?? "",

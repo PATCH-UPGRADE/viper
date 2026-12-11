@@ -1,6 +1,11 @@
 import "server-only";
 import { TRPCError } from "@trpc/server";
-import { ResourceType } from "@/generated/prisma";
+import {
+  type InheritedTicketValues,
+  inheritedTicketFieldsSelect,
+  parentValuesSelect,
+} from "@/features/tracking/types";
+import { type Prisma, ResourceType } from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
 import type { IntegrationOrigin } from "@/lib/provenance/types";
 import { deleteWithObservation } from "@/lib/provenance/write";
@@ -28,6 +33,39 @@ export const pulledWorkOrderFields = (item: PulledWorkOrder) => ({
     : null,
 });
 
+type InheritedField = keyof InheritedTicketValues;
+
+const INHERITED_FIELDS = Object.keys(
+  inheritedTicketFieldsSelect,
+) as InheritedField[];
+
+/**
+ * The `applyAs` that leaves an inherited field null on an asset sub-ticket. A
+ * null field of such a ticket means "the same as the parent ticket", and a
+ * platform states its own copy of the value. A stated value that is equal to
+ * the parent's stays null, or the ticket stops following its parent.
+ */
+export async function inheritedApplyAs(
+  client: TransactionClient,
+  where: Prisma.WorkOrderTicketWhereInput,
+  stated: Partial<InheritedTicketValues>,
+): Promise<Partial<Record<InheritedField, null>>> {
+  const ticket = await client.workOrderTicket.findFirst({
+    where: { ...where, ticket: { isNot: null } },
+    select: { ...inheritedTicketFieldsSelect, ...parentValuesSelect },
+  });
+  const parent = ticket?.ticket?.parentTicket;
+  if (!ticket || !parent) return {};
+
+  const kept = INHERITED_FIELDS.filter(
+    (field) =>
+      ticket[field] === null &&
+      stated[field] !== undefined &&
+      stated[field]?.valueOf() === parent[field]?.valueOf(),
+  );
+  return Object.fromEntries(kept.map((field) => [field, null]));
+}
+
 /**
  * Upsert pulled work orders as tickets.
  *
@@ -48,10 +86,26 @@ export function ingestPulledWorkOrders(
       // double-counts consecutiveFailures.
       shouldRecordSyncOutcome: false,
       transformInputItem: async (item: PulledWorkOrder) => {
-        const fields = { ...pulledWorkOrderFields(item), sourceLabel };
+        const stated = pulledWorkOrderFields(item);
+        const fields = { ...stated, sourceLabel };
+        const applyAs = await inheritedApplyAs(
+          prisma,
+          {
+            externalMapping: {
+              integrationId: run.integrationId,
+              externalId: item.externalId,
+            },
+          },
+          fields,
+        );
         return {
           create: { fields },
-          update: { fields },
+          update: {
+            // `sourceLabel` has no history and is written as stated, so
+            // `applyAs` cannot keep it. Do not state it.
+            fields: "sourceLabel" in applyAs ? stated : fields,
+            applyAs,
+          },
           raw: item.raw,
           // A work order has no natural business key, so with no external
           // mapping there is nothing to match on and the ticket is new.

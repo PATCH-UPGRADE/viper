@@ -3,7 +3,10 @@ import { TRPCError } from "@trpc/server";
 import { loadIntegrationContext } from "@/features/integrations/core/context";
 import { registry } from "@/features/integrations/core/registry";
 import { openSession } from "@/features/integrations/core/session";
-import { pulledWorkOrderFields } from "@/features/integrations/core/sync/work-order-sources";
+import {
+  inheritedApplyAs,
+  pulledWorkOrderFields,
+} from "@/features/integrations/core/sync/work-order-sources";
 import type {
   EditableWorkOrderField,
   PulledWorkOrder,
@@ -237,12 +240,15 @@ export async function recordPushedEdit(
   { origin, item, fields }: PushedEdit,
 ): Promise<void> {
   const stated = pulledWorkOrderFields(item);
+  // The same rule as a pull, or the next pull finds an override and keeps it.
+  const applyAs = await inheritedApplyAs(tx, { id: ticketId }, stated);
   await applyObservation(tx, {
     entityType: "WORK_ORDER",
     entityId: ticketId,
     kind: "SNAPSHOT",
     origin,
     fields: stated,
+    applyAs,
     raw: item.raw,
   });
 

@@ -586,6 +586,31 @@ describe("the schedule field group", () => {
   });
 });
 
+describe("a SNAPSHOT with a null `applyAs`", () => {
+  const START = "2026-12-01T10:00:00.000Z";
+
+  it("records the stated value and leaves the field null", async () => {
+    db.tickets.set("ticket_1", { category: null, scheduledAt: null });
+
+    const changed = await applyObservation(db.tx, {
+      entityType: "WORK_ORDER",
+      entityId: "ticket_1",
+      kind: "SNAPSHOT",
+      origin: fleet,
+      fields: { category: "PATCH", scheduledAt: new Date(START) },
+      applyAs: { category: null, scheduledAt: null },
+    });
+
+    expect(changed).toBe(false);
+    expect(db.tickets.get("ticket_1")).toMatchObject({
+      category: null,
+      scheduledAt: null,
+    });
+    expect(last().fields).toEqual({ category: "PATCH", scheduledAt: START });
+    expect(lastChanges()).toEqual([]);
+  });
+});
+
 describe("a set-valued field", () => {
   it("gets one FieldChange per member, and is stored whole", async () => {
     Object.assign(db.names, { d1: "Radiology", d2: "ICU" });

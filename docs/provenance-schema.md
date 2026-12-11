@@ -144,6 +144,10 @@ field on every sync.
 * **The value that is applied can differ from the stated one,** with `applyAs`. A CSV row fills only the missing parts
   of a matched device's `location`, so the observation holds the row's `location`, and the golden record gets the
   merged one.
+* **A pull leaves an inherited field of an asset sub-ticket null,** also with `applyAs`. A platform states its own copy
+  of the category and the scheduled time of each per-asset record. If the stated value is equal to the parent ticket's
+  and the field is null, `ingestPulledWorkOrders` applies null, so the ticket keeps following its parent. The
+  observation still holds the stated value. A stated value that differs from the parent's is applied as an override.
 * **A CSV row that matches a device also states its device,** if it has a manufacturer and a model. The names are
   resolved like those of an added device, so a name that the uploader confirmed as new is created. The device is never
   applied to a matched asset.

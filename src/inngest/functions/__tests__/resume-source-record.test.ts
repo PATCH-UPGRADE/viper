@@ -122,7 +122,7 @@ describe("resumeSourceRecord", () => {
       mockPrisma.sourceRecord.findUnique.mockResolvedValue(
         record({
           channel: "Email",
-          raw: { data: { from: "vendor@example.com", subject: "Advisory 7" } },
+          raw: { from: "vendor@example.com", subject: "Advisory 7" },
           markdown: "# Advisory 7",
         }),
       );

@@ -51,6 +51,7 @@ beforeEach(() => {
   mockPrisma.sourceRecord.findUnique.mockResolvedValue({
     raw: { anything: "the platform understands" },
     links: [],
+    notificationSkippedAt: null,
     mapping: { integration: { platform: "MEDISAO" } },
   });
   mockSourceAdapterFor.mockReturnValue({
@@ -104,6 +105,7 @@ describe("processSourceRecord", () => {
     mockPrisma.sourceRecord.findUnique.mockResolvedValue({
       raw: {},
       links: [],
+      notificationSkippedAt: null,
       mapping: { integration: { platform: "SOME_FUTURE_PLATFORM" } },
     });
 
@@ -132,6 +134,24 @@ describe("processSourceRecord", () => {
     expect(result).toEqual({
       sourceRecordId: "src-1",
       skipped: "already-processed",
+    });
+    expect(mockRunPipeline).not.toHaveBeenCalled();
+    expect(mockSourceAdapterFor).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for a snapshot skipped because nothing it names is owned", async () => {
+    mockPrisma.sourceRecord.findUnique.mockResolvedValue({
+      raw: {},
+      links: [],
+      notificationSkippedAt: new Date("2026-12-01T00:00:00Z"),
+      mapping: { integration: { platform: "MEDISAO" } },
+    });
+
+    const result = await run();
+
+    expect(result).toEqual({
+      sourceRecordId: "src-1",
+      skipped: "no-inventory-match",
     });
     expect(mockRunPipeline).not.toHaveBeenCalled();
     expect(mockSourceAdapterFor).not.toHaveBeenCalled();

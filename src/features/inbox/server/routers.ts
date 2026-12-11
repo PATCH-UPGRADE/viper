@@ -51,6 +51,7 @@ import {
   type MatchingBucketResult,
   notesForBucket,
 } from "./affected-assets";
+import { visibleToUser } from "./inventory-match";
 import {
   linked,
   linkedAssetSourcesSelect,
@@ -402,6 +403,7 @@ export const notificationsRouter = createTRPCRouter({
           type.length > 0 ? { type: { in: type } } : {},
           buildUpdatedAtFilter(input),
           ...(await linkedEntityFilters(input)),
+          visibleToUser(ctx.auth.user.id),
         ],
       };
 

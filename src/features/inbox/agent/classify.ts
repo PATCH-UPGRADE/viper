@@ -7,6 +7,7 @@ import { buildUserMessage, type PdfAttachment } from "@/lib/agent-messages";
 import prisma from "@/lib/db";
 import { createChatModel } from "@/lib/llm/chat-model";
 import { deviceGroupMatchingLabel } from "@/lib/markdown";
+import { notificationInInventory } from "../server/inventory-match";
 import {
   matchingLabelsInclude,
   notificationPayloadSchema,
@@ -107,6 +108,7 @@ export async function classifyContext(
   });
 
   const existingNotifications = await prisma.notification.findMany({
+    where: notificationInInventory,
     select: { id: true, type: true, title: true, summary: true },
     orderBy: { createdAt: "desc" },
   });

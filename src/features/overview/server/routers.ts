@@ -1,6 +1,10 @@
 import "server-only";
 import { RECENT_UPDATES_WINDOW_MS } from "@/config/constants";
 import {
+  notificationInInventory,
+  visibleToUser,
+} from "@/features/inbox/server/inventory-match";
+import {
   linked,
   linkedMatchingIdentitySelect,
 } from "@/features/inbox/server/source-links";
@@ -176,7 +180,10 @@ export const overviewRouter = createTRPCRouter({
   /** Highest-priority notifications the current user has not read yet. */
   suggestedNotifications: protectedProcedure.query(async ({ ctx }) => {
     const notifications = await prisma.notification.findMany({
-      where: { reads: { none: { userId: ctx.auth.user.id } } },
+      where: {
+        reads: { none: { userId: ctx.auth.user.id } },
+        AND: [notificationInInventory],
+      },
       select: {
         id: true,
         title: true,
@@ -231,7 +238,7 @@ export const overviewRouter = createTRPCRouter({
    * Everything that changed in the trailing 24 hours, grouped into the chips
    * on the "Updates in the Last Day" card.
    */
-  recentUpdates: protectedProcedure.query(async () => {
+  recentUpdates: protectedProcedure.query(async ({ ctx }) => {
     const since = new Date(Date.now() - RECENT_UPDATES_WINDOW_MS);
 
     const [inventory, notifications, statusChanges, newAssets] =
@@ -242,6 +249,7 @@ export const overviewRouter = createTRPCRouter({
           where: {
             createdAt: { gte: since },
             type: { in: [NotificationType.Advisory, NotificationType.Recall] },
+            AND: [visibleToUser(ctx.auth.user.id)],
           },
           select: {
             id: true,
@@ -278,8 +286,8 @@ export const overviewRouter = createTRPCRouter({
         }),
       ]);
 
-    const withAssets = notifications
-      .map(({ sourceLinks, ...notification }) => ({
+    const withAssets = notifications.map(
+      ({ sourceLinks, ...notification }) => ({
         ...notification,
         assetCount: inventoryAssetCount(
           linked(sourceLinks, "deviceGroupMatchings").map(
@@ -287,8 +295,8 @@ export const overviewRouter = createTRPCRouter({
           ),
           inventory,
         ),
-      }))
-      .filter((notification) => notification.assetCount > 0);
+      }),
+    );
 
     const byType = (type: NotificationType) =>
       changeGroup(withAssets.filter((n) => n.type === type));

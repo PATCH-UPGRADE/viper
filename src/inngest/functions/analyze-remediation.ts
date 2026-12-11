@@ -4,16 +4,21 @@ import { generateQuestionForNotification } from "@/features/inbox/agent/question
 import { triageNotification } from "@/features/inbox/agent/triage";
 import { persistTriageResult } from "@/features/inbox/agent/triage/persist";
 import { sortNotificationVulnerabilities } from "@/features/inbox/agent/vex";
+import { markInventoryMatch } from "@/features/inbox/server/inventory-match";
 import { Prisma, SourceChannel, SourceLinkType } from "@/generated/prisma";
 import { getAutomationUser } from "@/lib/automation-user";
 import prisma from "@/lib/db";
 import { isEnabled } from "@/lib/features/server";
+import type {
+  ObservationOrigin,
+  ProvenanceTransaction,
+} from "@/lib/provenance/types";
 import { createWithObservation } from "@/lib/provenance/write";
 import { sourceContentHash } from "@/lib/source-hash";
 import { inngest } from "../client";
 
 type PreparedRemediation =
-  | { skipped: "no-vulnerability" }
+  | { skipped: "no-vulnerability" | "no-inventory-match" }
   | { notificationId: string; sourceId: string };
 
 const REMEDIATION_SOURCE_CHANNEL = SourceChannel.TA4;
@@ -35,6 +40,33 @@ async function findExistingSource(remediationId: string) {
       },
     },
   });
+}
+
+async function createIfInInventory(
+  tx: ProvenanceTransaction,
+  sourceId: string,
+  fields: { type: "UpdateAvailable"; title: string; summary: string | null },
+  origin: ObservationOrigin,
+): Promise<string | null> {
+  if (!(await markInventoryMatch(sourceId, tx))) return null;
+  const notification = await createWithObservation(
+    tx,
+    { entityType: "NOTIFICATION", fields, origin, sourceRecordId: sourceId },
+    (raw) =>
+      raw.notification.create({
+        data: {
+          ...fields,
+          sourceLinks: {
+            create: {
+              sourceRecordId: sourceId,
+              sourceType: SourceLinkType.Source,
+            },
+          },
+        },
+        select: { id: true },
+      }),
+  );
+  return notification.id;
 }
 
 async function prepareRemediationNotification(
@@ -71,6 +103,17 @@ async function prepareRemediationNotification(
   const automation = await getAutomationUser();
   const origin = { source: "AUTOMATION", actorUserId: automation.id } as const;
 
+  const fields = { type: "UpdateAvailable", title, summary } as const;
+
+  if (existing) {
+    const notificationId = await prisma.$transaction((tx) =>
+      createIfInInventory(tx, existing.id, fields, origin),
+    );
+    return notificationId
+      ? { notificationId, sourceId: existing.id }
+      : { skipped: "no-inventory-match" };
+  }
+
   try {
     return await prisma.$transaction(async (tx) => {
       // The record and what it names come first. A TA4 submission states its
@@ -89,30 +132,15 @@ async function prepareRemediationNotification(
           remediations: { create: { remediationId } },
         },
       });
-      const fields = { type: "UpdateAvailable", title, summary } as const;
-      const notification = await createWithObservation(
+      const notificationId = await createIfInInventory(
         tx,
-        {
-          entityType: "NOTIFICATION",
-          fields,
-          origin,
-          sourceRecordId: source.id,
-        },
-        (raw) =>
-          raw.notification.create({
-            data: {
-              ...fields,
-              sourceLinks: {
-                create: {
-                  sourceRecordId: source.id,
-                  sourceType: SourceLinkType.Source,
-                },
-              },
-            },
-            select: { id: true },
-          }),
+        source.id,
+        fields,
+        origin,
       );
-      return { notificationId: notification.id, sourceId: source.id };
+      return notificationId
+        ? { notificationId, sourceId: source.id }
+        : { skipped: "no-inventory-match" as const };
     });
   } catch (e) {
     // A concurrent attempt already created the source — reuse its notification.
@@ -131,7 +159,11 @@ async function prepareRemediationNotification(
 }
 
 export const analyzeRemediation = inngest.createFunction(
-  { id: "analyze-remediation" },
+  {
+    id: "analyze-remediation",
+    concurrency: { key: "event.data.remediationId", limit: 1 },
+  },
+
   { event: "remediation/analysis.requested" },
   async ({ event, step }) => {
     const { remediationId } = event.data as { remediationId: string };

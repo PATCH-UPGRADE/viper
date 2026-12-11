@@ -1835,6 +1835,7 @@ model SourceRecord {
   externalId  String? // TODO VW-448: Consider removing this; used only for email
 
   observedAt DateTime @default(now())
+  notificationSkippedAt DateTime?
 
   links        SourceLink[] // what notifications / work orders this source feeds
   attachments  SourceRecordAttachment[]

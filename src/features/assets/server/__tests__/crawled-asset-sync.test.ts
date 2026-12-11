@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   findMapping: vi.fn(),
   findAsset: vi.fn(),
   processIntegrationSync: vi.fn(),
+  emitInventoryChanged: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({
   default: {
@@ -18,6 +19,9 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/features/integrations/core/sync/upsert", () => ({
   processIntegrationSync: mocks.processIntegrationSync,
+}));
+vi.mock("../inventory-events", () => ({
+  emitInventoryChanged: mocks.emitInventoryChanged,
 }));
 
 const { processAssetIntegrationSync, processCrawledAssetIntegrationSync } =
@@ -41,6 +45,8 @@ beforeEach(() => {
   mocks.findMapping.mockReset().mockResolvedValue(null);
   mocks.findAsset.mockReset().mockResolvedValue(null);
   mocks.processIntegrationSync.mockReset().mockResolvedValue({ message: "ok" });
+  mocks.emitInventoryChanged.mockReset().mockResolvedValue(undefined);
+
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -63,6 +69,25 @@ describe("processCrawledAssetIntegrationSync", () => {
 });
 
 describe("processAssetIntegrationSync", () => {
+  it("reports an inventory change once the assets are saved", async () => {
+    const order: string[] = [];
+    mocks.processIntegrationSync.mockImplementation(async () => {
+      order.push("sync");
+      return { message: "ok" };
+    });
+    mocks.emitInventoryChanged.mockImplementation(async () => {
+      order.push("emit");
+    });
+
+    await processAssetIntegrationSync(
+      { items: [item("infusion-pump")] },
+      RUN,
+      async () => {},
+    );
+
+    expect(order).toEqual(["sync", "emit"]);
+    expect(mocks.emitInventoryChanged).toHaveBeenCalledTimes(1);
+  });
   it("leaves out a missing device, and clears it on an explicit null", async () => {
     const transform = async (device?: null) => {
       await processAssetIntegrationSync({ items: [] }, RUN, async () => {});

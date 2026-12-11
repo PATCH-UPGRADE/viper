@@ -1,4 +1,5 @@
 import "server-only";
+import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { fillProductDeviceType } from "@/features/device-types/server/apply-device-type";
 import { resolveDeviceType } from "@/features/device-types/server/resolve-device-type";
 import type { TrackedWrite } from "@/features/integrations/core/sync/stores";
@@ -304,6 +305,6 @@ export async function applyChunk(input: ApplyChunkInput): Promise<ChunkResult> {
       await input.onProgress?.({ added: result.added, linked: result.linked });
     }
   }
-
+  await emitInventoryChanged();
   return result;
 }

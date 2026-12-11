@@ -15,6 +15,10 @@ const { mockPrisma } = vi.hoisted(() => ({
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
+import {
+  notificationInInventory,
+  visibleToUser,
+} from "@/features/inbox/server/inventory-match";
 import { createCallerFactory } from "@/trpc/init";
 import { overviewRouter } from "./routers";
 
@@ -72,6 +76,25 @@ const notification = (
   sourceLinks: [{ sourceRecord: { deviceGroupMatchings: matchings } }],
 });
 
+describe("overview.suggestedNotifications", () => {
+  beforeEach(() => {
+    mockPrisma.notification.findMany.mockResolvedValue([]);
+  });
+
+  it("lists the user's unread notifications that touch the inventory", async () => {
+    await caller.suggestedNotifications();
+
+    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          reads: { none: { userId: "user-test" } },
+          AND: [notificationInInventory],
+        },
+      }),
+    );
+  });
+});
+
 describe("overview.recentUpdates", () => {
   beforeEach(() => {
     mockPrisma.asset.groupBy.mockResolvedValue([]);
@@ -82,20 +105,34 @@ describe("overview.recentUpdates", () => {
     mockPrisma.asset.findMany.mockResolvedValue([]);
   });
 
-  it("keeps notifications whose matchings resolve to owned assets and drops the rest", async () => {
+  it("shows only what this user may see in the inbox", async () => {
+    await caller.recentUpdates();
+
+    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: [visibleToUser("user-test")],
+        }),
+      }),
+    );
+  });
+
+  it("lists every notification the query returns, each with its owned-asset count", async () => {
     mockPrisma.asset.groupBy.mockResolvedValue([OWNED]);
     mockPrisma.notification.findMany.mockResolvedValue([
-      notification("kept", "Advisory", [ownedMatching]),
-      notification("dropped", "Advisory", [unownedMatching]),
+      notification("owned", "Advisory", [ownedMatching]),
+      notification("unowned-group", "Advisory", [unownedMatching]),
       notification("no-matchings", "Advisory", []),
       notification("recall", "Recall", [ownedMatching]),
     ]);
 
     const result = await caller.recentUpdates();
 
-    expect(result.advisories.count).toBe(1);
-    expect(result.advisories.items[0].id).toBe("kept");
-    expect(result.advisories.items[0].assetCount).toBe(4);
+    expect(result.advisories.count).toBe(3);
+    const counts = Object.fromEntries(
+      result.advisories.items.map((n) => [n.id, n.assetCount]),
+    );
+    expect(counts).toEqual({ owned: 4, "unowned-group": 0, "no-matchings": 0 });
     expect(result.recalls.count).toBe(1);
   });
 
@@ -141,7 +178,7 @@ describe("overview.recentUpdates", () => {
     );
   });
 
-  it("ignores a matching the user rejected", async () => {
+  it("does not count assets through a matching the user rejected", async () => {
     mockPrisma.asset.groupBy.mockResolvedValue([OWNED]);
     mockPrisma.notification.findMany.mockResolvedValue([
       notification("rejected", "Advisory", [
@@ -151,7 +188,7 @@ describe("overview.recentUpdates", () => {
 
     const result = await caller.recentUpdates();
 
-    expect(result.advisories.count).toBe(0);
+    expect(result.advisories.items[0].assetCount).toBe(0);
   });
 
   it("collapses repeated status changes to the latest per ticket, and skips deleted tickets", async () => {

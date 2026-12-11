@@ -89,6 +89,16 @@ describe("PLATFORM_CATALOG stays in sync with PLATFORM_QUERY_PROCEDURES", () => 
     expect(missing).toEqual([]);
   });
 
+  it("says the inbox holds only notifications for owned devices, plus ones the user has read", () => {
+    const flat = PLATFORM_CATALOG.replace(/\s/g, " ");
+    expect(flat).toContain(
+      "for devices the hospital owns (matched on manufacturer and product, not version), plus any this user has already read",
+    );
+    expect(flat).toContain(
+      '"no notification found" does not mean no such advisory exists',
+    );
+  });
+
   // A matching id sent as an asset id finds nothing, so the model reports "no
   // assets affected" against a real count. The catalog is the only thing
   // standing between the agent and that answer today.

@@ -237,6 +237,17 @@ describe("syncAdvisories", () => {
     expect(strandedQuery.where.mapping).toEqual({ integrationId: "int-1" });
   });
 
+  it("leaves out snapshots the pipeline skipped because nothing they name is owned", async () => {
+    serve(["chan-1"], {});
+
+    await syncAdvisories(ctx());
+
+    const strandedQuery = prismaMock.sourceRecord.findMany.mock.calls
+      .map(([args]) => args)
+      .find((args) => "links" in args.where);
+    expect(strandedQuery.where.notificationSkippedAt).toBeNull();
+  });
+
   // A key derived from the snapshot is suppressed by the queue for the life of
   // its dedup window, which is the same window this sync needs to retry in. A
   // snapshot needing reprocessing later would be dropped and stranded again.

@@ -159,7 +159,11 @@ async function prepareRemediationNotification(
 }
 
 export const analyzeRemediation = inngest.createFunction(
-  { id: "analyze-remediation" },
+  {
+    id: "analyze-remediation",
+    concurrency: { key: "event.data.remediation", limit: 1 },
+  },
+
   { event: "remediation/analysis.requested" },
   async ({ event, step }) => {
     const { remediationId } = event.data as { remediationId: string };

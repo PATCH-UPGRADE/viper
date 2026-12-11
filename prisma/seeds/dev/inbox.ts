@@ -35,9 +35,14 @@ export async function seedSkippedSourceRecord() {
     );
     return;
   }
-  await prisma.sourceRecord.deleteMany({
+  const existing = await prisma.sourceRecord.findFirst({
     where: { raw: { equals: SKIPPED_RAW } },
+    select: { id: true },
   });
+  if (existing) {
+    console.log(" Already seeded - skipping");
+    return;
+  }
   await prisma.sourceRecord.create({
     data: {
       channel: SourceChannel.Email,

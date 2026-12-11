@@ -1,14 +1,12 @@
 import "server-only";
 import { NonRetriableError } from "inngest";
-import type { RawEmailPayload } from "@/features/inbox/types";
 import { runNotificationPipeline } from "@/features/inbox/pipeline";
 import { SOURCE_RECORD_RESUME } from "@/features/inbox/server/inventory-match";
+import type { RawEmailPayload } from "@/features/inbox/types";
 import { sourceAdapterFor } from "@/features/integrations/core/registry";
 import { SourceChannel } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { inngest } from "../client";
-
-
 
 // run the pipeline again for one record that was skipped and now touches the inventory
 export const resumeSourceRecord = inngest.createFunction(

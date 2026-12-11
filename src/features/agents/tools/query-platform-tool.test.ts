@@ -630,7 +630,7 @@ describe("PLATFORM_CATALOG teaches ranking", () => {
     const capped = PLATFORM_QUERY_PROCEDURES.flatMap((procedure) => {
       const pageSize = capPageSize(procedure, { pageSize: 10_000 })?.pageSize;
       const name = procedure.replace(".", "\\.");
-      return pageSize === 10_000 ? [] : [`${name} \\(at\\s${pageSize}\\)`];
+      return pageSize === 10_000 ? [] : [`${name} \\(at\\s+${pageSize}\\)`];
     });
     expect(capped).toHaveLength(2);
     expect(PLATFORM_CATALOG).toMatch(
@@ -643,13 +643,13 @@ describe("PLATFORM_CATALOG teaches ranking", () => {
       "Page 1 of a sorted query is the answer",
     );
     expect(PLATFORM_CATALOG).toMatch(
-      /larger pageSize: one call returns them, where reading the next pages takes\sseveral/,
+      /larger pageSize: one call returns them, where reading the next pages takes\s+several/,
     );
   });
 
   it("pages on with the same sort past the largest pageSize", () => {
     expect(PLATFORM_CATALOG).toMatch(
-      /runs past the largest pageSize a procedure allows, read the next pages\swith the same sort/,
+      /runs past the largest pageSize a procedure allows, read the next pages\s+with the same sort/,
     );
   });
 

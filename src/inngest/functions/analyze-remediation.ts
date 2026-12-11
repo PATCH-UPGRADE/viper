@@ -19,7 +19,7 @@ import { inngest } from "../client";
 
 type PreparedRemediation =
   | { skipped: "no-vulnerability" | "no-inventory-match" }
-  | { sourceId: string; notificationId: string };
+  | { notificationId: string; sourceId: string };
 
 const REMEDIATION_SOURCE_CHANNEL = SourceChannel.TA4;
 
@@ -161,7 +161,7 @@ async function prepareRemediationNotification(
 export const analyzeRemediation = inngest.createFunction(
   {
     id: "analyze-remediation",
-    concurrency: { key: "event.data.remediation", limit: 1 },
+    concurrency: { key: "event.data.remediationId", limit: 1 },
   },
 
   { event: "remediation/analysis.requested" },

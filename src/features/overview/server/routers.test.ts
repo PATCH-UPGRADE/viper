@@ -29,7 +29,7 @@ const caller = createCaller({
   // biome-ignore lint/suspicious/noExplicitAny: test fixture
 } as any);
 
-/** Four assets of one manufacturer  product, version unknown. */
+/** Four assets of one manufacturer + product, version unknown. */
 const OWNED = {
   manufacturerId: "mfr-1",
   productId: "prod-1",
@@ -37,7 +37,7 @@ const OWNED = {
   _count: { _all: 4 },
 };
 
-/** Matching that resolves to OWNED: same manufacturer  product, no version pin. */
+/** Matching that resolves to OWNED: same manufacturer + product, no version pin. */
 const ownedMatching = {
   deviceGroupMatchingId: "dgm-owned",
   confidence: "Matched",

@@ -79,6 +79,7 @@ import {
   isAffectedIssueSortKey,
 } from "./effective-issue-sort";
 import { processAssetIntegrationSync } from "./integration-sync";
+import { emitInventoryChanged } from "./inventory-events";
 import { fetchUtilizationGrids } from "./utilization";
 
 const createSearchFilter = (search: string) => {
@@ -630,9 +631,11 @@ export const assetsRouter = createTRPCRouter({
       const device = await deviceInputToAsset(input.device);
       await applyDeviceType(device.productId, deviceType);
 
-      return prisma.$transaction((tx) =>
+      const asset = await prisma.$transaction((tx) =>
         createAsset(tx, ctx.auth, input, device),
       );
+      await emitInventoryChanged();
+      return asset;
     }),
 
   // POST /api/assets/bulk - Create one or more assets
@@ -661,7 +664,7 @@ export const assetsRouter = createTRPCRouter({
       }
 
       // create all assets in a transaction
-      return prisma.$transaction(
+      const assets = await prisma.$transaction(
         async (tx) => {
           const created: Awaited<ReturnType<typeof createAsset>>[] = [];
           for (const [index, asset] of input.assets.entries()) {
@@ -677,6 +680,8 @@ export const assetsRouter = createTRPCRouter({
             input.assets.length * CREATE_TIMEOUT_PER_ASSET_MS,
         },
       );
+      await emitInventoryChanged();
+      return assets;
     }),
 
   processIntegrationCreate: baseProcedure
@@ -821,7 +826,7 @@ export const assetsRouter = createTRPCRouter({
           ? undefined
           : await deviceInputToAsset(deviceInput);
       await applyDeviceType(device?.productId ?? current.productId, deviceType);
-      return prisma.$transaction(async (tx) => {
+      const asset = await prisma.$transaction(async (tx) => {
         await applyObservation(tx, {
           entityType: "ASSET",
           entityId: id,
@@ -834,5 +839,7 @@ export const assetsRouter = createTRPCRouter({
           include: assetInclude,
         });
       });
+      await emitInventoryChanged();
+      return asset;
     }),
 });

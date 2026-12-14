@@ -71,6 +71,14 @@ vi.mock("@/features/inbox/agent/question", () => ({
   generateQuestionForNotification: mockQuestion,
 }));
 
+const { mockMarkInventoryMatch } = vi.hoisted(() => ({
+  mockMarkInventoryMatch:
+    vi.fn<(sourceRecordId: string, client?: unknown) => Promise<boolean>>(),
+}));
+vi.mock("@/features/inbox/server/inventory-match", () => ({
+  markInventoryMatch: mockMarkInventoryMatch,
+}));
+
 const { analyzeRemediation } = await import("../analyze-remediation");
 
 const stepResults = new Map<string, unknown>();
@@ -113,6 +121,10 @@ beforeEach(() => {
     writes.push("notification");
     return { id: "notif-1" };
   });
+  mockMarkInventoryMatch.mockImplementation(async () => {
+    writes.push("inventory-check");
+    return true;
+  });
   mockVex.mockResolvedValue({ sorted: 2 });
   mockTriage.mockResolvedValue({ priority: "High" });
   mockMitigation.mockResolvedValue(null);
@@ -120,10 +132,14 @@ beforeEach(() => {
 });
 
 describe("a new TA4 submission", () => {
-  it("creates the record and what it names before the notification", async () => {
+  it("creates the record and what it names, checks the inventory, then creates the notification", async () => {
     await run();
 
-    expect(writes).toEqual(["sourceRecord", "notification"]);
+    expect(writes).toEqual(["sourceRecord", "inventory-check", "notification"]);
+  });
+  it("checks the inventory inside the transaction that created the record", async () => {
+    await run();
+    expect(mockMarkInventoryMatch).toHaveBeenCalledWith("src-1", mockPrisma);
   });
 
   it("links the vulnerabilities and the remediation with no confidence, as stated facts", async () => {
@@ -172,6 +188,72 @@ describe("a submission seen before", () => {
       notificationId: "notif-old",
       sourceId: "src-old",
     });
+  });
+});
+
+describe("a submission whose vulnerabilities touch nothing the hospital owns", () => {
+  beforeEach(() => {
+    mockMarkInventoryMatch.mockResolvedValue(false);
+  });
+
+  it("keeps the record, so an inventory change can resume it", async () => {
+    await run();
+
+    expect(mockPrisma.sourceRecord.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates no notification and runs no agent", async () => {
+    const result = await run();
+
+    expect(result).toEqual({
+      skipped: "no-inventory-match",
+      remediationId: "rem-1",
+    });
+    expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+    expect(mockVex).not.toHaveBeenCalled();
+    expect(mockTriage).not.toHaveBeenCalled();
+    expect(mockMitigation).not.toHaveBeenCalled();
+    expect(mockQuestion).not.toHaveBeenCalled();
+  });
+});
+
+// resume-source-record re-sends the event for a TA4 record that was skipped.
+describe("a submission seen before and skipped, resumed", () => {
+  beforeEach(() => {
+    mockPrisma.sourceRecord.findUnique.mockResolvedValue({
+      id: "src-old",
+      links: [],
+    });
+  });
+
+  it("creates the notification on the existing record when it now matches", async () => {
+    const result = await run();
+
+    expect(mockPrisma.sourceRecord.create).not.toHaveBeenCalled();
+    expect(mockMarkInventoryMatch).toHaveBeenCalledWith("src-old", mockPrisma);
+    expect(
+      mockPrisma.notification.create.mock.calls[0][0].data.sourceLinks,
+    ).toEqual({
+      create: { sourceRecordId: "src-old", sourceType: "Source" },
+    });
+    expect(result).toMatchObject({
+      notificationId: "notif-1",
+      sourceId: "src-old",
+    });
+    expect(mockTriage).toHaveBeenCalledWith("src-old", "notif-1");
+  });
+
+  it("is skipped again when it still matches nothing", async () => {
+    mockMarkInventoryMatch.mockResolvedValue(false);
+
+    const result = await run();
+
+    expect(result).toEqual({
+      skipped: "no-inventory-match",
+      remediationId: "rem-1",
+    });
+    expect(mockPrisma.sourceRecord.create).not.toHaveBeenCalled();
+    expect(mockPrisma.notification.create).not.toHaveBeenCalled();
   });
 });
 

@@ -12,6 +12,7 @@ import { type Prisma, ResourceType } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { deviceInputToAsset } from "@/lib/router-utils";
 import type { integrationAssetInputSchema } from "../types";
+import { emitInventoryChanged } from "./inventory-events";
 
 type IntegrationAssetItem = z.infer<
   typeof integrationAssetInputSchema
@@ -37,63 +38,68 @@ async function currentProductId(
   return asset?.productId ?? null;
 }
 
-export function processAssetIntegrationSync(
+export async function processAssetIntegrationSync(
   input: { items: IntegrationAssetItem[] },
   run: SyncRun,
   applyDeviceType: ApplyDeviceType,
   options: { shouldRecordSyncOutcome?: boolean } = {},
 ) {
-  return processIntegrationSync(
-    {
-      entityType: "ASSET",
-      shouldRecordSyncOutcome: options.shouldRecordSyncOutcome,
-      transformInputItem: async (item: IntegrationAssetItem) => {
-        const {
-          device: deviceInput,
-          externalId,
-          upstreamApi: _upstreamApi,
-          webUrl: _webUrl,
-          deviceType,
-          ...itemData
-        } = item;
-        // A missing device keeps the one that the asset has, and null clears it.
-        const device =
-          deviceInput === undefined
-            ? undefined
-            : await deviceInputToAsset(deviceInput);
+  try {
+    const response = await processIntegrationSync(
+      {
+        entityType: "ASSET",
+        shouldRecordSyncOutcome: options.shouldRecordSyncOutcome,
+        transformInputItem: async (item: IntegrationAssetItem) => {
+          const {
+            device: deviceInput,
+            externalId,
+            upstreamApi: _upstreamApi,
+            webUrl: _webUrl,
+            deviceType,
+            ...itemData
+          } = item;
+          // A missing device keeps the one that the asset has, and null clears it.
+          const device =
+            deviceInput === undefined
+              ? undefined
+              : await deviceInputToAsset(deviceInput);
 
-        const uniqueFields = [
-          "hostname",
-          "macAddress",
-          "serialNumber",
-        ] as const;
-        const uniqueFieldConditions = uniqueFields
-          .filter((field) => itemData[field])
-          .map((field) => ({ [field]: itemData[field] }));
+          const uniqueFields = [
+            "hostname",
+            "macAddress",
+            "serialNumber",
+          ] as const;
+          const uniqueFieldConditions = uniqueFields
+            .filter((field) => itemData[field])
+            .map((field) => ({ [field]: itemData[field] }));
 
-        if (deviceType) {
-          const productId = device
-            ? device.productId
-            : await currentProductId(
-                run.integrationId,
-                externalId,
-                uniqueFieldConditions,
-              );
-          await applyDeviceType(productId, deviceType);
-        }
+          if (deviceType) {
+            const productId = device
+              ? device.productId
+              : await currentProductId(
+                  run.integrationId,
+                  externalId,
+                  uniqueFieldConditions,
+                );
+            await applyDeviceType(productId, deviceType);
+          }
 
-        const fields = { ...itemData, ...device };
-        return {
-          create: { fields },
-          update: { fields },
-          uniqueFieldConditions,
-        };
+          const fields = { ...itemData, ...device };
+          return {
+            create: { fields },
+            update: { fields },
+            uniqueFieldConditions,
+          };
+        },
       },
-    },
-    input,
-    run,
-    ResourceType.Asset,
-  );
+      input,
+      run,
+      ResourceType.Asset,
+    );
+    return response;
+  } finally {
+    await emitInventoryChanged();
+  }
 }
 
 /**

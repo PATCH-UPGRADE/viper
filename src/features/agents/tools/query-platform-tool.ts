@@ -151,8 +151,9 @@ ${features.workflows ? WORKFLOW_PROCEDURE_LINE : ""}
 
 ${features.workflows ? WORKFLOWS_DEFINITION : ""}
 'Notifications' are the hospital's inbox: vendor advisories, recalls, and update
-announcements that arrive from vendors and feeds. Each carries a triaged priority and
-the matching rules it was matched to.
+announcements for devices the hospital owns (matched on manufacturer and product, not version), plus any this user has already read.
+An advisory about a device the hospital does not own is not in the inbox, so "no notification found" does not mean no such advisory exists.
+Each carries a triaged priority and the matching rules it was matched to.
 
 A notification's "deviceGroupsMatchings" and "affectedAssets" entries are matching RULES
 (manufacturer/product/version), not assets. They give asset COUNTS per triage bucket,

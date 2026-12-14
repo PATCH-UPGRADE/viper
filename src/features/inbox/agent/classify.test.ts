@@ -13,6 +13,7 @@ vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
 const { buildTextPrompt, classifyContext } = await import("./classify");
 const { notRejected } = await import("../types");
+const { notificationInInventory } = await import("../server/inventory-match");
 
 const linkedRecord = {
   vulnerabilities: [
@@ -41,12 +42,13 @@ beforeEach(() => {
 });
 
 describe("classifyContext", () => {
-  it("offers every notification, newest first", async () => {
+  it("offers every notification that touches the inventory, newest first", async () => {
     mockPrisma.sourceRecord.findUniqueOrThrow.mockResolvedValue(linkedRecord);
 
     await classifyContext("src-1");
 
     expect(mockPrisma.notification.findMany).toHaveBeenCalledWith({
+      where: notificationInInventory,
       select: { id: true, type: true, title: true, summary: true },
       orderBy: { createdAt: "desc" },
     });

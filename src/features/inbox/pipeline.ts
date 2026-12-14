@@ -16,6 +16,7 @@ import { generateQuestionForNotification } from "./agent/question";
 import { triageNotification } from "./agent/triage";
 import { persistTriageResult } from "./agent/triage/persist";
 import { sortNotificationVulnerabilities } from "./agent/vex";
+import { markInventoryMatch } from "./server/inventory-match";
 import { notificationVulnerabilityIds } from "./server/source-links";
 import type { KnownNotificationFields } from "./source-adapter";
 
@@ -49,7 +50,7 @@ export interface NotificationPipelineInput {
   /** Sender, subject and body, whatever the source called them. */
   doc: InboundEmail;
   attachments?: PdfAttachment[];
-  linkEntities: LinkEntities;
+  linkEntities?: LinkEntities;
   /** What the source stated for itself. Overrides the classifier. */
   known?: KnownNotificationFields;
 }
@@ -73,7 +74,22 @@ export async function runNotificationPipeline({
   // Links land on the source record, so they need no notification. They run
   // first so the classifier sees what the record names when it writes the
   // title and picks the notification to update.
-  const linkSummary = await linkEntities(step, { sourceId, attachments });
+  const linkSummary = linkEntities
+    ? await linkEntities(step, { sourceId, attachments })
+    : null;
+
+  const inInventory = await step.run("check-inventory", () =>
+    markInventoryMatch(sourceId),
+  );
+  if (!inInventory) {
+    return {
+      notificationId: null,
+      linkSummary,
+      vexSummary: null,
+      mitigationSummary: null,
+      questionSummary: null,
+    };
+  }
 
   const notificationId = await step.run("classify-notification", async () => {
     const result = await classifyNotification(sourceId, doc, attachments);

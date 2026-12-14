@@ -20,6 +20,8 @@ import {
   resolveAllEntityFilters,
   resolveEntityFilterFn,
 } from "@/inngest/functions/resolve-entity-filters";
+import { resumeSkippedSourceRecords } from "@/inngest/functions/resume-skipped-source-records";
+import { resumeSourceRecord } from "@/inngest/functions/resume-source-record";
 import { sendEscalationEmailFn } from "@/inngest/functions/send-escalation-email";
 import { submitWorkOrder } from "@/inngest/functions/submit-work-order";
 import {
@@ -48,5 +50,7 @@ export const { GET, POST, PUT } = serve({
     generateDepartmentDebrief,
     submitWorkOrder,
     applyCsvImportFn,
+    resumeSkippedSourceRecords,
+    resumeSourceRecord,
   ],
 });

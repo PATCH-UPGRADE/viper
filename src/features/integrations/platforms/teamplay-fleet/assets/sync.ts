@@ -1,4 +1,5 @@
 import "server-only";
+import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { fillProductDeviceType } from "@/features/device-types/server/apply-device-type";
 import { resolveDeviceType } from "@/features/device-types/server/resolve-device-type";
 import { computeWeakSerials } from "@/features/integrations/core/sync/serials";
@@ -97,46 +98,50 @@ async function ingestFleetAssets(
     }
   }
 
-  return processIntegrationSync(
-    {
-      entityType: "ASSET",
-      // finalize-sync already records this attempt; a second write double-counts consecutiveFailures.
-      shouldRecordSyncOutcome: false,
-      transformInputItem: async (item: FleetAssetItem) => {
-        const device = await resolveDevice({
-          manufacturer: SIEMENS_HEALTHINEERS.canonicalDisplayName,
-          product: item.productName,
-          version: item.softwareVersion,
-        });
-        const { productId } = device;
-        if (productId && item.modality && !checkedProductIds.has(productId)) {
-          checkedProductIds.add(productId);
-          await typeProductFromModality(productId, item);
-        }
-        const fields = {
-          serialNumber: item.serialNumber,
-          location: item.location,
-          ...device,
-        };
-        return {
-          create: { fields },
-          update: {
-            fields,
-            apply: fleetCreatedKeys.has(item.externalId)
-              ? undefined
-              : ["serialNumber", "location"],
-          },
-          uniqueFieldConditions:
-            item.serialNumber && !weakSerials.has(item.serialNumber)
-              ? [{ serialNumber: item.serialNumber }]
-              : [],
-        };
+  try {
+    return await processIntegrationSync(
+      {
+        entityType: "ASSET",
+        // finalize-sync already records this attempt; a second write double-counts consecutiveFailures.
+        shouldRecordSyncOutcome: false,
+        transformInputItem: async (item: FleetAssetItem) => {
+          const device = await resolveDevice({
+            manufacturer: SIEMENS_HEALTHINEERS.canonicalDisplayName,
+            product: item.productName,
+            version: item.softwareVersion,
+          });
+          const { productId } = device;
+          if (productId && item.modality && !checkedProductIds.has(productId)) {
+            checkedProductIds.add(productId);
+            await typeProductFromModality(productId, item);
+          }
+          const fields = {
+            serialNumber: item.serialNumber,
+            location: item.location,
+            ...device,
+          };
+          return {
+            create: { fields },
+            update: {
+              fields,
+              apply: fleetCreatedKeys.has(item.externalId)
+                ? undefined
+                : ["serialNumber", "location"],
+            },
+            uniqueFieldConditions:
+              item.serialNumber && !weakSerials.has(item.serialNumber)
+                ? [{ serialNumber: item.serialNumber }]
+                : [],
+          };
+        },
       },
-    },
-    { items },
-    { integrationId, observedAt },
-    ResourceType.Asset,
-  );
+      { items },
+      { integrationId, observedAt },
+      ResourceType.Asset,
+    );
+  } finally {
+    await emitInventoryChanged();
+  }
 }
 
 export async function syncAssets(

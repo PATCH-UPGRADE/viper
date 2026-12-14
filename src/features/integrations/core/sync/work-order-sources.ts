@@ -7,8 +7,11 @@ import {
 } from "@/features/tracking/types";
 import { type Prisma, ResourceType } from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
-import type { IntegrationOrigin } from "@/lib/provenance/types";
-import { deleteWithObservation } from "@/lib/provenance/write";
+import type {
+  IntegrationOrigin,
+  ProvenanceTransaction,
+} from "@/lib/provenance/types";
+import { deleteWithObservation, lockEntity } from "@/lib/provenance/write";
 import type { IntegrationResponse } from "@/lib/schemas";
 import type { PulledWorkOrder } from "../types";
 import {
@@ -44,14 +47,26 @@ const INHERITED_FIELDS = Object.keys(
  * null field of such a ticket means "the same as the parent ticket", and a
  * platform states its own copy of the value. A stated value that is equal to
  * the parent's stays null, or the ticket stops following its parent.
+ *
+ * It locks the parent and then the ticket before it reads them, so neither can
+ * change before the write. Call it before the ticket is locked, or after the
+ * parent is.
  */
 export async function inheritedApplyAs(
-  client: TransactionClient,
+  tx: ProvenanceTransaction,
   where: Prisma.WorkOrderTicketWhereInput,
   stated: Partial<InheritedTicketValues>,
 ): Promise<Partial<Record<InheritedField, null>>> {
-  const ticket = await client.workOrderTicket.findFirst({
+  const link = await tx.workOrderTicket.findFirst({
     where: { ...where, ticket: { isNot: null } },
+    select: { id: true, ticket: { select: { parentTicketId: true } } },
+  });
+  if (!link?.ticket) return {};
+  await lockEntity(tx, "WORK_ORDER", link.ticket.parentTicketId);
+  await lockEntity(tx, "WORK_ORDER", link.id);
+
+  const ticket = await tx.workOrderTicket.findUnique({
+    where: { id: link.id },
     select: { ...inheritedTicketFieldsSelect, ...parentValuesSelect },
   });
   const parent = ticket?.ticket?.parentTicket;
@@ -86,25 +101,18 @@ export function ingestPulledWorkOrders(
       // double-counts consecutiveFailures.
       shouldRecordSyncOutcome: false,
       transformInputItem: async (item: PulledWorkOrder) => {
-        const stated = pulledWorkOrderFields(item);
-        const fields = { ...stated, sourceLabel };
-        const applyAs = await inheritedApplyAs(
-          prisma,
-          {
-            externalMapping: {
-              integrationId: run.integrationId,
-              externalId: item.externalId,
-            },
+        const fields = { ...pulledWorkOrderFields(item), sourceLabel };
+        const mapped = {
+          externalMapping: {
+            integrationId: run.integrationId,
+            externalId: item.externalId,
           },
-          fields,
-        );
+        };
         return {
           create: { fields },
           update: {
-            // `sourceLabel` has no history and is written as stated, so
-            // `applyAs` cannot keep it. Do not state it.
-            fields: "sourceLabel" in applyAs ? stated : fields,
-            applyAs,
+            fields,
+            applyAs: (tx) => inheritedApplyAs(tx, mapped, fields),
           },
           raw: item.raw,
           // A work order has no natural business key, so with no external

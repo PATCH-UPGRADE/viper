@@ -60,7 +60,8 @@ export type ApplyObservationParams<E extends TrackedEntityType> = {
   apply?: readonly ApplyUnit<E>[];
   /**
    * The value to write for an applied field, where it isn't the stated one: a
-   * location whose stated parts are merged into the one the asset has.
+   * location whose stated parts are merged into the one the asset has. It also
+   * replaces the value of a stated ignored field.
    */
   applyAs?: EntityInputs[E];
   /** The document this came from, when a SourceRecord holds it. */
@@ -98,7 +99,16 @@ export async function applyObservation<E extends TrackedEntityType>(
 ): Promise<boolean> {
   const write = startWrite(tx, params);
   const { def } = write;
-  const { stated, ignored } = splitInput(def, { ...params.fields });
+  const { stated, ignored: statedIgnored } = splitInput(def, {
+    ...params.fields,
+  });
+  const applyAs = splitInput(def, { ...params.applyAs });
+  const ignored = Object.fromEntries(
+    Object.entries(statedIgnored).map(([field, value]) => [
+      field,
+      field in applyAs.ignored ? applyAs.ignored[field] : value,
+    ]),
+  );
   const set = Object.keys(stated).find((field) => isSet(def, field));
   if (set) throw new Error(`"${set}" is changed through \`sets\``);
   const setNames = params.sets?.names ?? [];
@@ -121,9 +131,8 @@ export async function applyObservation<E extends TrackedEntityType>(
 
   let delta: Values = {};
   if (!isDuplicate) {
-    const applyAs = splitInput(def, { ...params.applyAs }).stated;
     const applied = pick(
-      { ...stated, ...applyAs },
+      { ...stated, ...applyAs.stated },
       fieldsToApply(def, stated, changed, params.apply),
     );
     for (const field of def.cleared?.(golden, applied) ?? []) {

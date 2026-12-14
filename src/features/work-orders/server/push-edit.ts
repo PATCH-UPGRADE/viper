@@ -241,6 +241,7 @@ export async function recordPushedEdit(
 ): Promise<void> {
   const stated = pulledWorkOrderFields(item);
   // The same rule as a pull, or the next pull finds an override and keeps it.
+  // The caller must lock the ancestors before the ticket: this locks the parent.
   const applyAs = await inheritedApplyAs(tx, { id: ticketId }, stated);
   await applyObservation(tx, {
     entityType: "WORK_ORDER",

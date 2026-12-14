@@ -3,26 +3,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { mockPrisma, mockProcessIntegrationSync, mockDelete } = vi.hoisted(
-  () => ({
+const { mockPrisma, mockProcessIntegrationSync, mockDelete, mockLock } =
+  vi.hoisted(() => ({
     mockPrisma: {
       $transaction: vi.fn(),
       assetTicket: { count: vi.fn() },
       externalWorkOrderMapping: { findMany: vi.fn() },
       workOrderTicket: {
         findFirst: vi.fn(),
+        findUnique: vi.fn(),
         findMany: vi.fn(),
         delete: vi.fn(),
       },
     },
     mockProcessIntegrationSync: vi.fn(),
     mockDelete: vi.fn(),
-  }),
-);
+    mockLock: vi.fn(),
+  }));
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 vi.mock("@/lib/provenance/write", () => ({
   deleteWithObservation: mockDelete,
+  lockEntity: mockLock,
 }));
 vi.mock("../upsert", () => ({
   processIntegrationSync: mockProcessIntegrationSync,
@@ -82,7 +84,7 @@ describe("ingestPulledWorkOrders", () => {
     };
     expect(await config.transformInputItem(pulled)).toEqual({
       create: { fields },
-      update: { fields, applyAs: {} },
+      update: { fields, applyAs: expect.any(Function) },
       raw: pulled.raw,
       uniqueFieldConditions: [],
     });
@@ -124,17 +126,20 @@ describe("ingestPulledWorkOrders for an asset sub-ticket", () => {
     scheduledAt: new Date(scheduledAt),
   };
 
-  const writeFor = async (
+  /** The `applyAs` of the item, as the store runs it in its transaction. */
+  const applyAsFor = async (
     ticket: object | null,
     item: PulledWorkOrder = pulled,
   ) => {
-    mockPrisma.workOrderTicket.findFirst.mockResolvedValue(ticket);
+    mockPrisma.workOrderTicket.findFirst.mockResolvedValue(
+      ticket && { id: "sub-1", ticket: { parentTicketId: "ticket-1" } },
+    );
+    mockPrisma.workOrderTicket.findUnique.mockResolvedValue(ticket);
     await ingestPulledWorkOrders([item], { ...run, sourceLabel: "Fleet" });
     const [config] = mockProcessIntegrationSync.mock.calls[0];
-    return config.transformInputItem(item);
+    const write = await config.transformInputItem(item);
+    return write.update.applyAs(mockPrisma);
   };
-  const applyAsFor = async (...args: Parameters<typeof writeFor>) =>
-    (await writeFor(...args)).update.applyAs;
 
   it("keeps a null field null when the pulled value equals the parent's", async () => {
     const applyAs = await applyAsFor({
@@ -150,6 +155,20 @@ describe("ingestPulledWorkOrders for an asset sub-ticket", () => {
           ticket: { isNot: null },
         },
       }),
+    );
+  });
+
+  // A change of the parent locks it before its sub-tickets, and a parent that
+  // changes after the read makes the decision wrong.
+  it("locks the parent and then the ticket before it reads their values", async () => {
+    await applyAsFor({ ...inherited, ticket: { parentTicket } });
+
+    expect(mockLock.mock.calls.map(([, , id]) => id)).toEqual([
+      "ticket-1",
+      "sub-1",
+    ]);
+    expect(mockLock.mock.invocationCallOrder[1]).toBeLessThan(
+      mockPrisma.workOrderTicket.findUnique.mock.invocationCallOrder[0],
     );
   });
 
@@ -191,18 +210,18 @@ describe("ingestPulledWorkOrders for an asset sub-ticket", () => {
     expect(applyAs).toEqual({ scheduledAt: null });
   });
 
-  it("does not state a source label that equals the parent's", async () => {
-    const write = await writeFor({
+  it("keeps a null source label that equals the parent's", async () => {
+    const applyAs = await applyAsFor({
       ...inherited,
       ticket: { parentTicket: { ...parentTicket, sourceLabel: "Fleet" } },
     });
 
-    expect(write.update.fields).not.toHaveProperty("sourceLabel");
-    expect(write.create.fields.sourceLabel).toBe("Fleet");
+    expect(applyAs).toMatchObject({ sourceLabel: null });
   });
 
   it("applies every pulled value to an item with no asset sub-ticket", async () => {
     expect(await applyAsFor(null)).toEqual({});
+    expect(mockLock).not.toHaveBeenCalled();
   });
 });
 

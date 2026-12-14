@@ -240,6 +240,31 @@ describe("processIntegrationSync — tracked models", () => {
     });
   });
 
+  it("runs a function `applyAs` in the transaction of the write", async () => {
+    mockPrisma.externalAssetMapping.findFirst.mockResolvedValue({
+      id: "map-1",
+      itemId: "item-9",
+    });
+    const applyAs = vi.fn(async () => ({ hostname: "kept" }));
+
+    await run(
+      {
+        ...config,
+        transformInputItem: async () => ({
+          ...(await config.transformInputItem()),
+          update: { ...update, applyAs },
+        }),
+      },
+      items(1),
+    );
+
+    expect(applyAs).toHaveBeenCalledWith(mockPrisma);
+    expect(provenance.applyObservation).toHaveBeenCalledWith(
+      mockPrisma,
+      expect.objectContaining({ applyAs: { hostname: "kept" } }),
+    );
+  });
+
   it.each([
     { name: "updates", mapped: true, write: "update" },
     { name: "maps", mapped: false, write: "create" },

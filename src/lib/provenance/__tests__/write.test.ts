@@ -609,6 +609,39 @@ describe("a SNAPSHOT with a null `applyAs`", () => {
     expect(last().fields).toEqual({ category: "PATCH", scheduledAt: START });
     expect(lastChanges()).toEqual([]);
   });
+
+  it("replaces the value of a stated ignored field", async () => {
+    db.tickets.set("ticket_1", { category: null, sourceLabel: null });
+
+    await applyObservation(db.tx, {
+      entityType: "WORK_ORDER",
+      entityId: "ticket_1",
+      kind: "SNAPSHOT",
+      origin: fleet,
+      fields: { category: "PATCH", sourceLabel: "Fleet" },
+      applyAs: { sourceLabel: null },
+    });
+
+    expect(db.tickets.get("ticket_1")).toMatchObject({
+      category: "PATCH",
+      sourceLabel: null,
+    });
+  });
+
+  it("does not write an ignored field that is not stated", async () => {
+    db.tickets.set("ticket_1", { category: null, sourceLabel: "Fleet" });
+
+    await applyObservation(db.tx, {
+      entityType: "WORK_ORDER",
+      entityId: "ticket_1",
+      kind: "SNAPSHOT",
+      origin: fleet,
+      fields: { category: "PATCH" },
+      applyAs: { sourceLabel: null },
+    });
+
+    expect(db.tickets.get("ticket_1")?.sourceLabel).toBe("Fleet");
+  });
 });
 
 describe("a set-valued field", () => {

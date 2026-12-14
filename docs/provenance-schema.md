@@ -143,11 +143,13 @@ field on every sync.
   changed. Its input can have more, like all four `device` fields, and the unchanged ones aren't stored.
 * **The value that is applied can differ from the stated one,** with `applyAs`. A CSV row fills only the missing parts
   of a matched device's `location`, so the observation holds the row's `location`, and the golden record gets the
-  merged one.
+  merged one. `applyAs` also replaces the value of a stated `ignored` field, which has no history.
 * **A pull leaves an inherited field of an asset sub-ticket null,** also with `applyAs`. A platform states its own copy
   of the category and the scheduled time of each per-asset record. If the stated value is equal to the parent ticket's
   and the field is null, `ingestPulledWorkOrders` applies null, so the ticket keeps following its parent. The
   observation still holds the stated value. A stated value that differs from the parent's is applied as an override.
+  The response to a pushed edit follows the same rule. `inheritedApplyAs` makes the decision in the transaction of the
+  write: it locks the parent and then the sub-ticket before it reads them, so a parent that changes first is seen.
 * **A CSV row that matches a device also states its device,** if it has a manufacturer and a model. The names are
   resolved like those of an added device, so a name that the uploader confirmed as new is created. The device is never
   applied to a matched asset.
@@ -173,7 +175,8 @@ field on every sync.
   `PATCH`, like an edit of a ticket's summary and departments. A change to several tickets, like a link, runs its one
   write inside a `PATCH` of each (`patchTicketSets`).
 * **Tickets are locked parent first, and the tickets of one change in id order.** Attaching or detaching an asset locks
-  the parent before the sub-ticket, as approval does.
+  the parent before the sub-ticket, as approval does, and as a pull of a sub-ticket does. An edit that was pushed to a
+  platform locks the ancestors first, like Done.
   A link locks both tickets, and moving a child both parents, in id order. Setting a ticket to Done can cascade
   to its ancestors, so it locks them first, the root first, and the ticket last (`lockWithAncestors`). A ticket
   without a parent can be moved under one before its own lock, so the chain is read again under that lock, and a new

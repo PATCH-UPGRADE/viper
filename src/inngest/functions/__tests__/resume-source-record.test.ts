@@ -18,15 +18,22 @@ vi.mock("../../client", () => ({
   },
 }));
 
-const { mockSourceAdapterFor, mockRunPipeline } = vi.hoisted(() => ({
-  mockSourceAdapterFor: vi.fn(),
-  mockRunPipeline: vi.fn(),
-}));
+const { mockSourceAdapterFor, mockRunPipeline, mockFetchPdfs, mockFitsBudge } =
+  vi.hoisted(() => ({
+    mockSourceAdapterFor: vi.fn(),
+    mockRunPipeline: vi.fn(),
+    mockFetchPdfs: vi.fn(),
+    mockFitsBudge: vi.fn(),
+  }));
 vi.mock("@/features/integrations/core/registry", () => ({
   sourceAdapterFor: mockSourceAdapterFor,
 }));
 vi.mock("@/features/inbox/pipeline", () => ({
   runNotificationPipeline: mockRunPipeline,
+}));
+vi.mock("@/features/inbox/utils", () => ({
+  fetchPdfAttachments: mockFetchPdfs,
+  pdfsFitInlineBudget: mockFitsBudge,
 }));
 
 const { resumeSourceRecord } = await import("../resume-source-record");
@@ -55,10 +62,12 @@ const record = (overrides: Record<string, unknown>) => ({
 });
 
 const doc = { from: "MedISAO", subject: "An advisory", markdown: "# body" };
-
+const pdfs = [{ filename: "advisory.pdf", base64: "AAAA" }];
 beforeEach(() => {
   vi.clearAllMocks();
   mockRunPipeline.mockResolvedValue({ notificationId: "notif-1" });
+  mockFetchPdfs.mockResolvedValue(pdfs);
+  mockFitsBudge.mockReturnValue(true);
 });
 
 describe("resumeSourceRecord", () => {
@@ -135,9 +144,25 @@ describe("resumeSourceRecord", () => {
         subject: "Advisory 7",
         markdown: "# Advisory 7",
       });
-
-      expect(input).not.toHaveProperty("attachments");
       expect(input).not.toHaveProperty("linkEntities");
+    });
+
+    it("loads the record's PDFs from S3 and passes them to the pipeline", async () => {
+      mockPrisma.sourceRecord.findUnique.mockResolvedValue(
+        record({ channel: "Email", raw: {}, markdown: "# body" }),
+      );
+      await run();
+      expect(mockFetchPdfs).toHaveBeenCalledWith("src-1");
+      expect(mockRunPipeline.mock.calls[0][0].attachments).toEqual(pdfs);
+    });
+
+    it("leaves the PDFs to the agents when they are over the inlne budget", async () => {
+      mockFitsBudge.mockReturnValue(false);
+      mockPrisma.sourceRecord.findUnique.mockResolvedValue(
+        record({ channel: "Email", raw: {}, markdown: "# body" }),
+      );
+      await run();
+      expect(mockRunPipeline.mock.calls[0][0].attachments).toBeUndefined();
     });
 
     it("still runs when the stored event has no sender or subject", async () => {

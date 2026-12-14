@@ -22,6 +22,8 @@ type PreparedRemediation =
   | { notificationId: string; sourceId: string };
 
 const REMEDIATION_SOURCE_CHANNEL = SourceChannel.TA4;
+export const REMEDIATION_ANALYSIS_REQUESTED =
+  "remediation/analysis.requested" as const;
 
 async function findExistingSource(remediationId: string) {
   return prisma.sourceRecord.findUnique({
@@ -164,7 +166,7 @@ export const analyzeRemediation = inngest.createFunction(
     concurrency: { key: "event.data.remediationId", limit: 1 },
   },
 
-  { event: "remediation/analysis.requested" },
+  { event: REMEDIATION_ANALYSIS_REQUESTED },
   async ({ event, step }) => {
     const { remediationId } = event.data as { remediationId: string };
 

@@ -3,10 +3,15 @@ import { NonRetriableError } from "inngest";
 import { runNotificationPipeline } from "@/features/inbox/pipeline";
 import { SOURCE_RECORD_RESUME } from "@/features/inbox/server/inventory-match";
 import type { RawEmailPayload } from "@/features/inbox/types";
-import { sourceAdapterFor } from "@/features/integrations/core/registry";
+import {
+  fetchPdfAttachments,
+  pdfsFitInlineBudget,
+} from "@/features/inbox/utils";
 import { SourceChannel } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { inngest } from "../client";
+import { REMEDIATION_ANALYSIS_REQUESTED } from "./analyze-remediation";
+import { requireSourceAdapter } from "./process-source-record";
 
 // run the pipeline again for one record that was skipped and now touches the inventory
 export const resumeSourceRecord = inngest.createFunction(
@@ -50,19 +55,14 @@ export const resumeSourceRecord = inngest.createFunction(
     if (record.channel === SourceChannel.TA4) {
       const { remediationId } = record.raw as { remediationId: string };
       await step.sendEvent("resume-remediation", {
-        name: "remediation/analysis.requested",
+        name: REMEDIATION_ANALYSIS_REQUESTED,
         data: { remediationId },
       });
       return { sourceRecordId, resumedVia: "analyze-remediation" as const };
     }
 
     if (record.platform) {
-      const adapter = sourceAdapterFor(record.platform);
-      if (!adapter) {
-        throw new NonRetriableError(
-          `Platform ${record.platform} declares no SourceRecordAdapter`,
-        );
-      }
+      const adapter = requireSourceAdapter(record.platform);
       const { doc, known } = adapter.prepare(record.raw);
       const result = await runNotificationPipeline({
         step,
@@ -80,10 +80,16 @@ export const resumeSourceRecord = inngest.createFunction(
         subject: email?.subject ?? "",
         markdown: record.markdown ?? "",
       };
+      const attachments = await step.run("load-attachments", async () => {
+        const pdfs = await fetchPdfAttachments(sourceRecordId);
+        return pdfsFitInlineBudget(pdfs) ? pdfs : null;
+      });
+
       const result = await runNotificationPipeline({
         step,
         sourceId: sourceRecordId,
         doc,
+        attachments: attachments ?? undefined,
       });
       return { sourceRecordId, ...result };
     }

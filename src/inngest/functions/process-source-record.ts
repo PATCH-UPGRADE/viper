@@ -2,10 +2,25 @@
 // Turns one stored snapshot into a linked, triaged Notification.
 
 import "server-only";
+import { NonRetriableError } from "inngest";
 import { runNotificationPipeline } from "@/features/inbox/pipeline";
+import type { SourceRecordAdapter } from "@/features/inbox/source-adapter";
 import { sourceAdapterFor } from "@/features/integrations/core/registry";
+import type { PlatformEnum } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { inngest } from "../client";
+
+export function requireSourceAdapter(
+  platform: PlatformEnum,
+): SourceRecordAdapter {
+  const adapter = sourceAdapterFor(platform);
+  if (!adapter) {
+    throw new NonRetriableError(
+      `Platform ${platform} declares no SourceRecordAdapter`,
+    );
+  }
+  return adapter;
+}
 
 /**
  * Platform-agnostic on purpose, the same way `sync-integrations` is.
@@ -72,14 +87,7 @@ export const processSourceRecord = inngest.createFunction(
       return { sourceRecordId, skipped: "no-inventory-match" as const };
     }
 
-    const adapter = sourceAdapterFor(snapshot.platform);
-    if (!adapter) {
-      // Saying so beats a snapshot that sits unprocessed forever: a platform
-      // that records snapshots but declares no adapter is a registration bug.
-      throw new Error(
-        `Platform ${snapshot.platform} records source snapshots but declares no SourceRecordAdapter`,
-      );
-    }
+    const adapter = requireSourceAdapter(snapshot.platform);
 
     const { doc, linkEntities, known } = adapter.prepare(snapshot.raw);
 

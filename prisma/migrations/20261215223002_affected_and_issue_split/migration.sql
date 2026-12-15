@@ -71,7 +71,11 @@ DROP COLUMN "vulnerabilityId",
 ADD COLUMN     "affectedId" TEXT NOT NULL,
 ADD COLUMN     "justification" "IssueJustification",
 ADD COLUMN     "priority" "Priority" NOT NULL DEFAULT 'Unsorted',
+ALTER COLUMN "status" DROP NOT NULL,
 ALTER COLUMN "status" DROP DEFAULT;
+
+-- AlterTable
+ALTER TABLE "metric" ADD COLUMN     "affectedId" TEXT;
 
 -- AlterTable
 ALTER TABLE "vulnerability" DROP COLUMN "priority";
@@ -86,7 +90,7 @@ DROP TYPE "NotAffectedJustification";
 CREATE TABLE "affected" (
     "id" TEXT NOT NULL,
     "vulnerabilityId" TEXT NOT NULL,
-    "deviceGroupMatchingId" TEXT,
+    "deviceGroupMatchingId" TEXT NOT NULL,
     "status" "AffectedStatus" NOT NULL DEFAULT 'AFFECTED',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -139,6 +143,9 @@ CREATE UNIQUE INDEX "issue_affectedId_key" ON "issue"("affectedId");
 
 -- CreateIndex
 CREATE INDEX "issue_priority_idx" ON "issue"("priority");
+
+-- AddForeignKey
+ALTER TABLE "metric" ADD CONSTRAINT "metric_affectedId_fkey" FOREIGN KEY ("affectedId") REFERENCES "affected"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "issue" ADD CONSTRAINT "issue_affectedId_fkey" FOREIGN KEY ("affectedId") REFERENCES "affected"("id") ON DELETE CASCADE ON UPDATE CASCADE;

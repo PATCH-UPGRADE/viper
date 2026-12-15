@@ -467,7 +467,7 @@ model Asset {
   product      Product?      @relation(fields: [manufacturerId, productId], references: [manufacturerId, id], onDelete: Restrict)
   version      Version?      @relation(fields: [productId, versionId], references: [productId, id], onDelete: Restrict)
 
-  issues               Issue[]
+  issueAssets          IssueAsset[]
   externalMappings     ExternalAssetMapping[]
   assetTickets         AssetTicket[]
   sourceRecordMappings SourceRecordAssetMapping[]
@@ -475,9 +475,9 @@ model Asset {
   // who in the hospital, or outside of it, is responsible for managing this asset
   managedBy            ManagesRelationship[]      @relation("ManagedAssets")
 
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  issueAssets IssueAsset[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  issues    Issue[]
 
   @@index([versionId])
   @@index([manufacturerId, productId])
@@ -843,7 +843,8 @@ model Metric {
   recordId String
   record   VulnerabilityRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
 
-  // TODO VW-541: affectedId String? — scopes the metric to one Affected row's products.
+  affectedId String?
+  affected   Affected? @relation(fields: [affectedId], references: [id], onDelete: Cascade)
 
   type       MetricType
   vector     String? // "CVSS:3.1/AV:N/AC:L/..."
@@ -908,7 +909,7 @@ model Issue {
   affectedId String   @unique
   affected   Affected @relation(fields: [affectedId], references: [id], onDelete: Cascade)
 
-  status            IssueStatus
+  status            IssueStatus?
   justification     IssueJustification?
   statusConfidence  ConfidenceLevel?
   statusNotes       String?             @db.Text
@@ -2226,10 +2227,9 @@ model Affected {
   vulnerabilityId String
   vulnerability   Vulnerability @relation(fields: [vulnerabilityId], references: [id], onDelete: Cascade)
 
-  deviceGroupMatchingId String?
+  deviceGroupMatchingId String
   deviceGroupMatching   DeviceGroupMatching? @relation(fields: [deviceGroupMatchingId], references: [id], onDelete: Cascade)
 
-  /// Whether or not VIPER thinks the vulnerability affects a product or not, sourced from AffectedReports
   status AffectedStatus @default(AFFECTED)
 
   reports AffectedReport[]
@@ -2237,6 +2237,7 @@ model Affected {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  metrics   Metric[]
 
   @@index([vulnerabilityId])
   @@index([deviceGroupMatchingId])
@@ -2252,7 +2253,7 @@ model AffectedReport {
   status           AffectedStatus
   justification    VexJustification?
   impactStatement  String?           @db.Text
-  statusConfidence ConfidenceLevel? // for statuses an LLM read out of an advisory
+  statusConfidence ConfidenceLevel?
   fixedVersions    String[]          @default([])
 
   createdAt DateTime @default(now())
@@ -2270,7 +2271,7 @@ model IssueAsset {
   asset   Asset  @relation(fields: [assetId], references: [id], onDelete: Cascade)
 
   status        IssueStatus?
-  justification IssueJustification? 
+  justification IssueJustification?
   statusNotes   String?             @db.Text
 
   createdAt DateTime @default(now())

@@ -421,12 +421,12 @@ model DeviceGroupMatching {
   // versionRange, and matches like a product-level rule.
   versionStatus VersionStatus @default(KNOWN)
 
-  vulnerabilities      Vulnerability[]                  @relation("VulnerabilityMatchings")
-  remediations         Remediation[]                    @relation("RemediationMatchings")
-  deviceArtifacts      DeviceArtifact[]                 @relation("DeviceArtifactMatchings")
-  issues               Issue[]
+  remediations    Remediation[]    @relation("RemediationMatchings")
+  deviceArtifacts DeviceArtifact[] @relation("DeviceArtifactMatchings")
+
   sourceRecordMappings SourceRecordDeviceGroupMapping[]
   workOrderMappings    WorkOrderDeviceGroupMapping[]
+  affected             Affected[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -475,8 +475,9 @@ model Asset {
   // who in the hospital, or outside of it, is responsible for managing this asset
   managedBy            ManagesRelationship[]      @relation("ManagedAssets")
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  issueAssets IssueAsset[]
 
   @@index([versionId])
   @@index([manufacturerId, productId])
@@ -719,12 +720,9 @@ model Vulnerability {
   /// changes. Null when no record rates it.
   severity    Severity?
 
-  deviceGroupMatchings DeviceGroupMatching[] @relation("VulnerabilityMatchings")
+  affected     Affected[]
+  remediations Remediation[] @relation("RemediationVulnerabilities")
 
-  priority Priority @default(Unsorted) // TODO VW-541: Move to Issue
-
-  remediations         Remediation[]                      @relation("RemediationVulnerabilities")
-  issues               Issue[]
   workOrderTickets     WorkOrderTicket[]                  @relation("WorkOrderTicketVulns")
   sourceRecordMappings SourceRecordVulnerabilityMapping[]
 
@@ -736,7 +734,6 @@ model Vulnerability {
 
   @@index([displayId])
   @@index([severity])
-  @@index([priority])
   @@map("vulnerability")
 }
 
@@ -826,6 +823,7 @@ model VulnerabilityRecord {
   ta3Submission   TA3Submission?
   metrics         Metric[]
   externalMapping ExternalVulnerabilityRecordMapping?
+  affectedReports AffectedReport[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -896,17 +894,10 @@ model TA3Submission {
 
 enum IssueStatus {
   NOT_AFFECTED
-  AFFECTED
   FIXED
-  UNDER_INVESTIGATION
 }
 
-enum NotAffectedJustification {
-  COMPONENT_NOT_PRESENT
-  VULNERABLE_CODE_NOT_PRESENT
-  VULNERABLE_CODE_NOT_IN_EXECUTE_PATH
-  VULNERABLE_CODE_CANNOT_BE_CONTROLLED_BY_ADVERSARY
-  INLINE_MITIGATIONS_ALREADY_EXIST
+enum IssueJustification {
   HOSPITAL_COMPENSATING_CONTROL
   HOSPITAL_ACCEPTS_RISK
 }
@@ -914,33 +905,26 @@ enum NotAffectedJustification {
 model Issue {
   id String @id @default(cuid())
 
-  deviceGroupMatchingId String?
-  deviceGroupMatching   DeviceGroupMatching? @relation(fields: [deviceGroupMatchingId], references: [id], onDelete: Cascade)
+  affectedId String   @unique
+  affected   Affected @relation(fields: [affectedId], references: [id], onDelete: Cascade)
 
-  assetId String? // now optional; when set, overrides the deviceGroupMatching-level Issue for this vuln
-  asset   Asset?  @relation(fields: [assetId], references: [id], onDelete: Cascade)
-
-  vulnerabilityId String
-  vulnerability   Vulnerability @relation(fields: [vulnerabilityId], references: [id], onDelete: Cascade)
-
-  status                   IssueStatus               @default(AFFECTED)
-  notAffectedJustification NotAffectedJustification?
-  statusConfidence         ConfidenceLevel?
-  statusNotes              String?                   @db.Text
-
+  status            IssueStatus
+  justification     IssueJustification?
+  statusConfidence  ConfidenceLevel?
+  statusNotes       String?             @db.Text
+  priority          Priority            @default(Unsorted)
+  assets            IssueAsset[]
   issueRemediations IssueRemediation[]
-  workOrderTickets  WorkOrderTicket[]  @relation("WorkOrderTicketIssues")
+  workOrderTickets  WorkOrderTicket[]   @relation("WorkOrderTicketIssues")
   filters           EntityFilter[]
   questions         Question[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  asset     Asset?   @relation(fields: [assetId], references: [id])
+  assetId   String?
 
-  @@unique([assetId, vulnerabilityId])
-  @@unique([deviceGroupMatchingId, vulnerabilityId])
-  @@index([assetId])
-  @@index([deviceGroupMatchingId])
-  @@index([vulnerabilityId])
+  @@index([priority])
   @@map("issue")
 }
 
@@ -1834,7 +1818,7 @@ model SourceRecord {
   markdown    String? @db.Text
   externalId  String? // TODO VW-448: Consider removing this; used only for email
 
-  observedAt DateTime @default(now())
+  observedAt            DateTime  @default(now())
   notificationSkippedAt DateTime?
 
   links        SourceLink[] // what notifications / work orders this source feeds
@@ -2216,4 +2200,83 @@ model FieldChange {
   @@index([entityType, field, changedAt]) // recent changes, e.g. the overview page's status changes
   @@index([observationId])
   @@map("field_change")
+}
+
+// ─── Affected ────────────────────────────────────────────────────────────
+// Product-level status (CSAF product_status / VEX status).
+enum AffectedStatus {
+  AFFECTED
+  NOT_AFFECTED
+  FIXED
+  UNDER_INVESTIGATION
+}
+
+// The five standard VEX not_affected justifications. Product-level only.
+enum VexJustification {
+  COMPONENT_NOT_PRESENT
+  VULNERABLE_CODE_NOT_PRESENT
+  VULNERABLE_CODE_NOT_IN_EXECUTE_PATH
+  VULNERABLE_CODE_CANNOT_BE_CONTROLLED_BY_ADVERSARY
+  INLINE_MITIGATIONS_ALREADY_EXIST
+}
+
+model Affected {
+  id String @id @default(cuid())
+
+  vulnerabilityId String
+  vulnerability   Vulnerability @relation(fields: [vulnerabilityId], references: [id], onDelete: Cascade)
+
+  deviceGroupMatchingId String?
+  deviceGroupMatching   DeviceGroupMatching? @relation(fields: [deviceGroupMatchingId], references: [id], onDelete: Cascade)
+
+  /// Whether or not VIPER thinks the vulnerability affects a product or not, sourced from AffectedReports
+  status AffectedStatus @default(AFFECTED)
+
+  reports AffectedReport[]
+  issue   Issue?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([vulnerabilityId])
+  @@index([deviceGroupMatchingId])
+  @@map("affected")
+}
+
+model AffectedReport {
+  affectedId String
+  affected   Affected            @relation(fields: [affectedId], references: [id], onDelete: Cascade)
+  recordId   String
+  record     VulnerabilityRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  status           AffectedStatus
+  justification    VexJustification?
+  impactStatement  String?           @db.Text
+  statusConfidence ConfidenceLevel? // for statuses an LLM read out of an advisory
+  fixedVersions    String[]          @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([affectedId, recordId])
+  @@index([recordId])
+  @@map("affected_report")
+}
+
+model IssueAsset {
+  issueId String
+  issue   Issue  @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  assetId String
+  asset   Asset  @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  status        IssueStatus?
+  justification IssueJustification? 
+  statusNotes   String?             @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([issueId, assetId])
+  @@index([assetId])
+  @@map("issue_asset")
 }

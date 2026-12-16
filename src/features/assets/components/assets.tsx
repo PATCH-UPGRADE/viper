@@ -46,7 +46,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImportCsvButton } from "@/features/integrations/platforms/csv-upload/components/csv-import-buttons";
 import { IssuesSidebarList } from "@/features/issues/components/issue";
-import { IssueStatus, Severity } from "@/generated/prisma";
+import { AffectedStatus, Severity } from "@/generated/prisma";
 import { useEntitySearch } from "@/hooks/use-entity-search";
 import { formatDateWithAgo, relativeTime } from "@/lib/date-utils";
 import { deviceLabel } from "@/lib/markdown";
@@ -451,8 +451,9 @@ export function AssetDrawer({
 }: PropsWithChildren<AssetDrawerProps>) {
   const hasIssues = isAssetWithIssues(asset);
   const activeIssueCount = hasIssues
-    ? asset.issues.filter((issue) => issue.status === IssueStatus.AFFECTED)
-        .length
+    ? asset.issues.filter(
+        (issue) => issue.effectiveStatus === AffectedStatus.AFFECTED,
+      ).length
     : 0;
 
   return (

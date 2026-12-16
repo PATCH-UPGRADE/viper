@@ -9,22 +9,22 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus, IssueStatus } from "@/generated/prisma";
 
 export const statusDetails = {
   [IssueStatus.NOT_AFFECTED]: {
     name: "Not Affected",
     color: "bg-gray-500",
   },
-  [IssueStatus.AFFECTED]: { name: "Active", color: "bg-red-500" },
-  [IssueStatus.FIXED]: { name: "Remediated", color: "bg-green-500" },
-  [IssueStatus.UNDER_INVESTIGATION]: {
+  [AffectedStatus.AFFECTED]: { name: "Active", color: "bg-red-500" },
+  [AffectedStatus.FIXED]: { name: "Remediated", color: "bg-green-500" },
+  [AffectedStatus.UNDER_INVESTIGATION]: {
     name: "Under Investigation",
     color: "bg-yellow-500",
   },
 };
 
-export const IssueStatusBadge = ({ status }: { status: IssueStatus }) => {
+export const IssueStatusBadge = ({ status }: { status: AffectedStatus }) => {
   const statusDetail = statusDetails[status];
   return <Badge className={statusDetail.color}>{statusDetail.name}</Badge>;
 };
@@ -36,30 +36,33 @@ export const StatusFormBase = ({
   className,
 }: {
   id: string;
-  initialStatus: IssueStatus;
-  onUpdate: (input: { id: string; status: IssueStatus }) => Promise<unknown>;
+  initialStatus: AffectedStatus;
+  onUpdate: (input: { id: string; status: AffectedStatus }) => Promise<unknown>;
   className?: string;
 }) => {
-  const [status, setStatus] = useState<IssueStatus>(initialStatus);
-  const lastSubmittedStatusRef = useRef<IssueStatus>(initialStatus);
+  const [status, setStatus] = useState<AffectedStatus>(initialStatus);
+  const lastSubmittedStatusRef = useRef<AffectedStatus>(initialStatus);
   const requestIdRef = useRef(0);
 
   useEffect(() => {
     setStatus(initialStatus);
-    lastSubmittedStatusRef.current = initialStatus;
+    lastSubmittedStatusRef.current = status;
   }, [initialStatus]);
 
   useEffect(() => {
-    // Don't submit if status hasn't changed or if we already submitted this status
     if (status === initialStatus || status === lastSubmittedStatusRef.current) {
       return;
     }
-
     const requestId = ++requestIdRef.current;
     const updateStatus = async () => {
       lastSubmittedStatusRef.current = status;
       try {
-        await onUpdate({ id, status });
+        const decision =
+          status === AffectedStatus.NOT_AFFECTED ||
+          status === AffectedStatus.FIXED
+            ? status
+            : null;
+        await onUpdate({ id, status: decision });
       } catch {
         if (requestId !== requestIdRef.current) {
           return;
@@ -68,7 +71,6 @@ export const StatusFormBase = ({
         lastSubmittedStatusRef.current = initialStatus;
       }
     };
-
     updateStatus();
   }, [status, id, initialStatus, onUpdate]);
 
@@ -89,7 +91,7 @@ export const StatusFormBase = ({
         </Badge>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {Object.values(IssueStatus)
+        {Object.values(AffectedStatus)
           .filter((s) => s !== status)
           .map((s) => (
             <DropdownMenuItem

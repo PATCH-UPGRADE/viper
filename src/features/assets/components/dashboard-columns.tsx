@@ -15,7 +15,7 @@ import {
   getAssetTitle,
 } from "@/features/assets/utils";
 import { IssueStatusForm } from "@/features/issues/components/issue";
-import { IssueStatus, Severity } from "@/generated/prisma";
+import { AffectedStatus, Severity } from "@/generated/prisma";
 import { relativeTime } from "@/lib/date-utils";
 import type { AssetDashboardRow } from "../types";
 
@@ -27,13 +27,14 @@ function countActiveBySeverity(
 ): number {
   return issues.filter(
     (i) =>
-      i.status === IssueStatus.AFFECTED &&
-      i.vulnerability.severity === severity,
+      i.effectiveStatus === AffectedStatus.AFFECTED &&
+      i.affected.vulnerability.severity === severity,
   ).length;
 }
 
 function totalActiveIssues(issues: AssetIssue[]): number {
-  return issues.filter((i) => i.status === IssueStatus.AFFECTED).length;
+  return issues.filter((i) => i.effectiveStatus === AffectedStatus.AFFECTED)
+    .length;
 }
 
 const SEVERITY_COL_COUNT = 4;
@@ -183,15 +184,15 @@ export const assetIssueColumns: ColumnDef<AssetIssue>[] = [
     ),
   },
   {
-    accessorKey: "vulnerability.displayId",
+    accessorKey: "affected.vulnerability.displayId",
     header: "ID",
-    cell: ({ row }) => row.original.vulnerability.displayId,
+    cell: ({ row }) => row.original.affected.vulnerability.displayId,
   },
   {
     accessorKey: "vulnerability.severity",
     header: "Severity",
     cell: ({ row }) => (
-      <SeverityBadge severity={row.original.vulnerability.severity} />
+      <SeverityBadge severity={row.original.affected.vulnerability.severity} />
     ),
   },
   {
@@ -214,7 +215,7 @@ export const assetIssueColumns: ColumnDef<AssetIssue>[] = [
         items={[
           {
             label: "Go to Vulnerability",
-            href: `/vulnerabilities/${row.original.vulnerabilityId}`,
+            href: `/vulnerabilities/${row.original.affected.vulnerabilityId}`,
           },
           { label: "Go to Issue Details", href: `/issues/${row.original.id}` },
         ]}

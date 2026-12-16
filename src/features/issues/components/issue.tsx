@@ -12,15 +12,8 @@ import {
 import { StatusFormBase, statusDetails } from "@/components/status-form";
 import { MoreVerticalDropdownMenu } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AssetItem } from "@/features/assets/components/assets";
-import {
-  type DeviceTypeSource,
-  getAssetIdentifier,
-  getAssetTitle,
-} from "@/features/assets/utils";
 import { VulnerabilityItem } from "@/features/vulnerabilities/components/vulnerabilities";
-import { type Issue, IssueStatus } from "@/generated/prisma";
-import { parseLocation } from "@/lib/markdown";
+import { AffectedStatus, type Issue } from "@/generated/prisma";
 import { cn } from "@/lib/utils";
 import {
   useSuspenseIssue,
@@ -47,14 +40,14 @@ export const IssueStatusForm = ({
   issue,
   className,
 }: {
-  issue: Issue | IssueWithRelations;
+  issue: { id: string; effectiveStatus: AffectedStatus };
   className?: string;
 }) => {
   const updateIssueStatus = useUpdateIssueStatus();
   return (
     <StatusFormBase
       id={issue.id}
-      initialStatus={issue.status}
+      initialStatus={issue.effectiveStatus}
       onUpdate={(input) => updateIssueStatus.mutateAsync(input)}
       className={className}
     />
@@ -70,18 +63,16 @@ export const IssueDetailPage = ({ id }: { id: string }) => {
         <div className="flex flex-col">
           <h1 className="text-lg md:text-xl font-semibold">Issue</h1>
         </div>
-        <IssueStatusForm issue={issue.data} />
+        <IssueStatusForm
+          issue={{
+            id: issue.data.id,
+            effectiveStatus: issue.data.status ?? issue.data.affected.status,
+          }}
+        />
       </div>
-      {issue.data.asset ? (
-        <>
-          <h2 className="text-lg font-semibold">Asset</h2>
-          <AssetItem data={issue.data.asset} />
-        </>
-      ) : (
-        <p className="text-muted-foreground text-sm">
-          This issue applies to a device group, not a single asset.
-        </p>
-      )}
+      <p className="text-muted-foreground text-sm">
+        This issue applies to a device group, not a single asset.
+      </p>
       <h2 className="text-lg font-semibold">Vulnerability</h2>
       <VulnerabilityItem data={issue.data.vulnerability} />
     </>
@@ -93,9 +84,9 @@ const ACTIVE_ISSUES_SHOWN_MAX = 5;
 export const IssuesSidebarList = ({
   issues,
   type,
-  assetId: knownAssetId,
+  assetId,
 }: {
-  issues: Issue[];
+  issues: (Issue & { effectiveStatus: AffectedStatus })[];
   type: "assets" | "vulnerabilities";
   assetId?: string;
 }) => {
@@ -112,18 +103,17 @@ export const IssuesSidebarList = ({
 
   if (issues.length === 0) return null;
 
-  const assetId = knownAssetId ?? issues[0].assetId;
   const isIssuesOverflow = issues.length > ACTIVE_ISSUES_SHOWN_MAX;
   const visibleIssues = issues.slice(
     0,
     isIssuesOverflow ? ACTIVE_ISSUES_SHOWN_MAX : issues.length,
   );
 
-  const nonActiveIssuesCount = Object.values(IssueStatus)
-    .filter((status) => status !== IssueStatus.AFFECTED)
+  const nonActiveIssuesCount = Object.values(AffectedStatus)
+    .filter((status) => status !== AffectedStatus.AFFECTED)
     .map((issueStatus) => ({
       issueStatus,
-      count: issues.filter((i) => i.status === issueStatus).length,
+      count: issues.filter((i) => i.effectiveStatus === issueStatus).length,
     }))
     .filter(({ count }) => count > 0);
 
@@ -138,13 +128,6 @@ export const IssuesSidebarList = ({
         {visibleIssues.map((issue) => {
           const issueData = issuesMap[issue.id];
           if (!issueData) return null;
-          // issues.getManyByIds loads the asset's product for type "assets",
-          // but its conditional include drops it from the type.
-          const asset = issueData.asset as
-            | (NonNullable<typeof issueData.asset> & DeviceTypeSource)
-            | null;
-          const location = parseLocation(asset?.location);
-
           return (
             <li key={issue.id}>
               <Link
@@ -162,14 +145,14 @@ export const IssuesSidebarList = ({
                 {type === "vulnerabilities" ? (
                   <div className="text-xs flex-1 min-w-0">
                     <p className="text-sm font-semibold">
-                      {issueData.vulnerability?.displayId}
+                      {issueData.affected?.vulnerability?.displayId}
                     </p>
-                    {issueData.vulnerability?.description && (
+                    {issueData.affected?.vulnerability?.description && (
                       <p
                         className="text-muted-foreground truncate mb-2"
-                        title={issueData.vulnerability.description}
+                        title={issueData.affected?.vulnerability.description}
                       >
-                        {issueData.vulnerability.description}
+                        {issueData.affected?.vulnerability.description}
                       </p>
                     )}
                     <IssueStatusForm issue={issue} />
@@ -177,16 +160,7 @@ export const IssuesSidebarList = ({
                 ) : (
                   <>
                     <div className="flex flex-col gap-1">
-                      <p className="font-semibold">
-                        {asset
-                          ? `${getAssetTitle(asset)} · ${getAssetIdentifier(asset)}`
-                          : "Device Group"}
-                      </p>
-                      {location && (
-                        <p className="text-xs text-muted-foreground">
-                          {location}
-                        </p>
-                      )}
+                      <p className="font-semibold">Device Group</p>
                     </div>
                     <IssueStatusForm className="ml-auto" issue={issue} />
                   </>
@@ -202,13 +176,13 @@ export const IssuesSidebarList = ({
                     },
                     type === "vulnerabilities" && {
                       label: "Go to Vulnerability Details",
-                      href: `/vulnerabilities/${issue.vulnerabilityId}`,
+                      href: `/vulnerabilities/${issueData.affected?.vulnerabilityId}`,
                       className: "cursor-pointer",
                     },
-                    type === "assets" && issue.assetId
+                    type === "assets" && assetId
                       ? {
                           label: "Go to Asset Details",
-                          href: `/assets/${issue.assetId}`,
+                          href: `/assets/${assetId}`,
                           className: "cursor-pointer",
                         }
                       : false,
@@ -263,7 +237,7 @@ export const DrawerIssuesList = ({
   type,
   assetId,
 }: {
-  issues: Issue[];
+  issues: (Issue & { effectiveStatus: AffectedStatus })[];
   type: "assets" | "vulnerabilities";
   assetId?: string;
 }) => {

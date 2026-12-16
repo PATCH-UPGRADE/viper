@@ -1,5 +1,5 @@
 import "server-only";
-import type { Prisma } from "@/generated/prisma";
+import type { AffectedStatus, IssueStatus, Prisma } from "@/generated/prisma";
 import prisma, { type ExtendedPrismaClient } from "@/lib/db";
 import {
   type DeviceIdentity,
@@ -8,8 +8,8 @@ import {
   matchingWhereForDevice,
 } from "@/lib/device-matching";
 import {
-  type MergeableIssue,
-  mergeEffectiveIssues,
+  effectiveStatus,
+  pickAffectedPerVulnerability,
 } from "@/lib/issue-resolution";
 
 const matchingIdentitySelect = {
@@ -26,16 +26,35 @@ type IssueRows<I extends Prisma.IssueInclude> = Prisma.Result<
   "findMany"
 >;
 
-type IssueRow<I extends Prisma.IssueInclude> = IssueRows<I>[number] &
-  MergeableIssue & {
-    assetId: string | null;
-    deviceGroupMatchingId: string | null;
+type AffectedWithIssue<I extends Prisma.IssueInclude> = {
+  id: string;
+  vulnerabilityId: string;
+  status: AffectedStatus;
+  deviceGroupMatching: {
+    id: string;
+    manufacturerId: string;
+    productId: string | null;
+    versionId: string | null;
+    versionRange: string | null;
   };
+  issue:
+    | (IssueRows<I>[number] & {
+        assets: { assetId: string; status: IssueStatus | null }[];
+      })
+    | null;
+};
+
+/** One asset's Issue for one vulnerability, with the status the asset ends up with. */
+export type EffectiveIssue<I extends Prisma.IssueInclude> =
+  IssueRows<I>[number] & { effectiveStatus: AffectedStatus };
 
 export async function resolveEffectiveIssuesByAsset<
   I extends Prisma.IssueInclude,
->(assets: DeviceIdentity[], include: I): Promise<Map<string, IssueRows<I>>> {
-  const effectiveIssuesByAssetId = new Map<string, IssueRows<I>>();
+>(
+  assets: DeviceIdentity[],
+  include: I,
+): Promise<Map<string, EffectiveIssue<I>[]>> {
+  const effectiveIssuesByAssetId = new Map<string, EffectiveIssue<I>[]>();
   if (assets.length === 0) return effectiveIssuesByAssetId;
 
   const assetIds = [...new Set(assets.map((a) => a.id))];
@@ -84,42 +103,52 @@ export async function resolveEffectiveIssuesByAsset<
   // 1 unique array of DGM ids related to these assets
   const allMatchingIds = [...new Set([...matchingIdsByDevice.values()].flat())];
 
-  const issues = (await prisma.issue.findMany({
-    where: {
-      OR: [
-        { deviceGroupMatchingId: { in: allMatchingIds } },
-        { assetId: { in: assetIds } },
-      ],
+  const rows = (await prisma.affected.findMany({
+    where: { deviceGroupMatchingId: { in: allMatchingIds } },
+    select: {
+      id: true,
+      vulnerabilityId: true,
+      status: true,
+      deviceGroupMatching: { select: matchingIdentitySelect },
+      issue: {
+        include: {
+          ...(include as object),
+          assets: {
+            where: { assetId: { in: assetIds } },
+            select: { assetId: true, status: true },
+          },
+        } as never,
+      },
     },
-    include: include as never,
-  })) as IssueRow<I>[];
+  })) as AffectedWithIssue<I>[];
 
-  const fleetIssuesByMatchingId = new Map<string, typeof issues>();
-  const overrideIssuesByAssetId = new Map<string, typeof issues>();
-  for (const issue of issues) {
-    if (issue.assetId !== null) {
-      const overrides = overrideIssuesByAssetId.get(issue.assetId) ?? [];
-      overrides.push(issue);
-      overrideIssuesByAssetId.set(issue.assetId, overrides);
-    } else if (issue.deviceGroupMatchingId !== null) {
-      const fleetIssues =
-        fleetIssuesByMatchingId.get(issue.deviceGroupMatchingId) ?? [];
-      fleetIssues.push(issue);
-      fleetIssuesByMatchingId.set(issue.deviceGroupMatchingId, fleetIssues);
-    }
+  const rowsByMatchingId = new Map<string, AffectedWithIssue<I>[]>();
+  for (const row of rows) {
+    const list = rowsByMatchingId.get(row.deviceGroupMatching.id) ?? [];
+    list.push(row);
+    rowsByMatchingId.set(row.deviceGroupMatching.id, list);
   }
 
   for (const asset of assets) {
-    const applicableMatchingIds =
-      matchingIdsByDevice.get(deviceKey(asset)) ?? [];
-    const fleetIssues = applicableMatchingIds.flatMap(
-      (matchingId) => fleetIssuesByMatchingId.get(matchingId) ?? [],
-    );
-    const overrideIssues = overrideIssuesByAssetId.get(asset.id) ?? [];
-    effectiveIssuesByAssetId.set(
-      asset.id,
-      mergeEffectiveIssues(fleetIssues, overrideIssues),
-    );
+    const applicable = (
+      matchingIdsByDevice.get(deviceKey(asset)) ?? []
+    ).flatMap((matchingId) => rowsByMatchingId.get(matchingId) ?? []);
+
+    const effective: EffectiveIssue<I>[] = [];
+
+    for (const row of pickAffectedPerVulnerability(applicable)) {
+      if (row.issue === null) continue; // NOT_AFFECTED row: nothing to show for this asset
+      const exception = row.issue.assets.find((a) => a.assetId === asset.id);
+      effective.push({
+        ...row.issue,
+        effectiveStatus: effectiveStatus(
+          row.status,
+          row.issue.status,
+          exception,
+        ),
+      });
+    }
+    effectiveIssuesByAssetId.set(asset.id, effective);
   }
 
   return effectiveIssuesByAssetId;

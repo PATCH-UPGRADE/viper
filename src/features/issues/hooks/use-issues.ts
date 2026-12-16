@@ -5,7 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAssetDetailParams } from "@/features/assets/hooks/use-asset-params";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus } from "@/generated/prisma";
 import { useTRPC } from "@/trpc/client";
 
 /**
@@ -63,13 +63,13 @@ export const useSuspenseIssuesByAssetId = ({
   issueStatus,
 }: {
   assetId: string;
-  issueStatus: IssueStatus;
+  issueStatus: AffectedStatus;
 }) => {
   const trpc = useTRPC();
   const [params] = useAssetDetailParams();
 
   let page = 1;
-  for (const status of Object.values(IssueStatus)) {
+  for (const status of Object.values(AffectedStatus)) {
     if (params.issueStatus === status) {
       const key = `${status.toLowerCase()}Page`;
       if (key in params) {

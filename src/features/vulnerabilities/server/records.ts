@@ -1,4 +1,3 @@
-// Helpers to create, update, or remove VulnerabilityRecords, creating Vulnerability as needed
 import "server-only";
 import { TRPCError } from "@trpc/server";
 import {
@@ -15,10 +14,10 @@ import {
 } from "@/generated/prisma";
 import { inngest } from "@/inngest/client";
 import prisma from "@/lib/db";
-import { baselineIssueStatus } from "@/lib/device-matching";
 import { sendWebhooks } from "@/lib/prisma-client-extensions";
 import { isUniqueViolation } from "@/lib/router-utils";
 import { requireExistence } from "@/trpc/middleware";
+import { type ReportInput, replaceRecordReports } from "./affected";
 import {
   computeDisplayId,
   findVulnerabilityByIdentifiers,
@@ -61,8 +60,7 @@ export interface VulnerabilityRecordData {
   details?: string | null;
   publishedAt?: Date | null;
   metrics?: MetricInput[];
-  /** Device rules the vulnerability affects. Added to the vulnerability, never removed. */
-  deviceGroupMatchingIds?: string[];
+  reports?: ReportInput[];
   /** Only on a TA3 record. */
   ta3Submission?: Ta3SubmissionInput | null;
   /** The record's owner. When null, see `requireEditableRecord` for who may change it. */
@@ -142,7 +140,7 @@ export async function createVulnerabilityRecord(data: VulnerabilityRecordData) {
   const record = await prisma
     .$transaction(async (tx) => {
       if (!created) await upsertIdentifiers(tx, vulnerabilityId, identifiers);
-      return tx.vulnerabilityRecord.create({
+      const record = await tx.vulnerabilityRecord.create({
         include: { ta3Submission: { select: { createdAt: true } } },
         data: {
           vulnerabilityId,
@@ -165,6 +163,13 @@ export async function createVulnerabilityRecord(data: VulnerabilityRecordData) {
             : {}),
         },
       });
+      await replaceRecordReports(
+        tx,
+        record.id,
+        vulnerabilityId,
+        data.reports ?? [],
+      );
+      return record;
     })
     .catch(async (error) => {
       // Don't leave behind a vulnerability with no records. A concurrent sync of the same item can
@@ -183,7 +188,10 @@ export async function createVulnerabilityRecord(data: VulnerabilityRecordData) {
       record.ta3Submission.createdAt,
     );
   }
-  await refreshVulnerability(vulnerabilityId, data.deviceGroupMatchingIds);
+  await prisma.$transaction((tx) =>
+    replaceRecordReports(tx, record.id, vulnerabilityId, data.reports ?? []),
+  );
+  await refreshVulnerability(vulnerabilityId);
   // Sent here, after the record and its metrics commit, because enrichment reads the CVSS metric.
   if (created) {
     inngest
@@ -258,15 +266,22 @@ export async function updateVulnerabilityRecord(
           : {}),
       },
     });
+    if (patch.reports) {
+      await replaceRecordReports(tx, recordId, vulnerabilityId, patch.reports);
+    }
     return { record: updated, submissionChange };
   });
 
   if (submissionChange) {
     announceSubmission(submissionChange.trigger, submissionChange.at);
   }
-  // TODO: VW-541 devices are only ever added: they sit on the vulnerability, not the record,
-  // so one record can't remove a device another record added. Affected fixes this.
-  await refreshVulnerability(vulnerabilityId, patch.deviceGroupMatchingIds);
+  const { reports } = patch;
+  if (reports) {
+    await prisma.$transaction((tx) =>
+      replaceRecordReports(tx, recordId, vulnerabilityId, reports),
+    );
+  }
+  await refreshVulnerability(vulnerabilityId);
   return { record, vulnerabilityId };
 }
 
@@ -381,10 +396,7 @@ async function findOrCreateVulnerability(
  * baseline Issues) and recompute its severity from the newest rated metric. Also bumps
  * updatedAt, which ALOHA polls on.
  */
-async function refreshVulnerability(
-  vulnerabilityId: string,
-  deviceGroupMatchingIds: string[] = [],
-) {
+async function refreshVulnerability(vulnerabilityId: string) {
   const rated = await prisma.metric.findFirst({
     where: {
       record: { vulnerabilityId },
@@ -394,37 +406,14 @@ async function refreshVulnerability(
     orderBy: { updatedAt: "desc" },
     select: { severity: true },
   });
-  const matchings = [...new Set(deviceGroupMatchingIds)].map((id) => ({ id }));
 
-  const { deviceGroupMatchings: attached } = await prisma.vulnerability.update({
+  await prisma.vulnerability.update({
     where: { id: vulnerabilityId },
     data: {
       // Explicit: with no new devices or severity the update is otherwise empty, and ALOHA and
       // the lastUpdated filters rely on the bump.
       updatedAt: new Date(),
-      ...(matchings.length > 0
-        ? { deviceGroupMatchings: { connect: matchings } }
-        : {}),
       severity: rated?.severity ?? null,
     },
-    select: {
-      deviceGroupMatchings: {
-        where: { id: { in: matchings.map(({ id }) => id) } },
-        select: { id: true, versionStatus: true },
-      },
-    },
   });
-
-  // vulnerabilityExtension only opens baseline Issues on create, before any matching is
-  // connected here, so open them for every matching this call attached.
-  if (attached.length > 0) {
-    await prisma.issue.createMany({
-      data: attached.map((matching) => ({
-        vulnerabilityId,
-        deviceGroupMatchingId: matching.id,
-        status: baselineIssueStatus(matching.versionStatus),
-      })),
-      skipDuplicates: true,
-    });
-  }
 }

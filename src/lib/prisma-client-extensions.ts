@@ -12,7 +12,6 @@ import {
 } from "@/generated/prisma";
 import type { PayloadToResult } from "@/generated/prisma/runtime/library";
 import prisma from "./db";
-import { baselineIssueStatus } from "./device-matching";
 import { getBaseUrl } from "./url-utils";
 import { sendWebhook } from "./utils";
 
@@ -108,39 +107,9 @@ export const deviceCatalogExtension = Prisma.defineExtension({
   },
 });
 
-// create issues on vulnerability create
 export const vulnerabilityExtension = Prisma.defineExtension((client) =>
   client.$extends({
     name: "vulnerabilityIssueCreation",
-    query: {
-      vulnerability: {
-        async create({ query, args }) {
-          const vulnerability = await query(args);
-          // cast id to string. we know a string exists since create succeeded
-          const vulnerabilityId = vulnerability.id as string;
-
-          // Open one baseline issue per DeviceGroupMatching linked to this
-          // vulnerability, regardless of whether any assets exist yet.
-          const matchings = await client.deviceGroupMatching.findMany({
-            where: { vulnerabilities: { some: { id: vulnerabilityId } } },
-            select: { id: true, versionStatus: true },
-          });
-
-          if (matchings.length > 0) {
-            await client.issue.createMany({
-              data: matchings.map((matching) => ({
-                vulnerabilityId,
-                deviceGroupMatchingId: matching.id,
-                status: baselineIssueStatus(matching.versionStatus),
-              })),
-              skipDuplicates: true,
-            });
-          }
-
-          return vulnerability;
-        },
-      },
-    },
     result: {
       vulnerability: {
         url: {

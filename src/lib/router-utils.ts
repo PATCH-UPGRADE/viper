@@ -14,6 +14,7 @@ import {
   assetWhereForMatching,
   type DeviceIdentity,
   deviceKey,
+  type MatchingIdentity,
   type MatchingLike,
   matchingAppliesToDevice,
   matchingVersionFields,
@@ -501,16 +502,31 @@ export async function devicesToMatchingConnect(devices: DeviceInput[]) {
   return [...new Set(ids)].map((id) => ({ id }));
 }
 
+export async function resolveMatchingIdentity(
+  device: DeviceInput,
+): Promise<MatchingIdentity> {
+  const { version } = device;
+  const ids = await resolveDeviceInput(device);
+  const versionRow = ids.versionId
+    ? await prisma.version.findUniqueOrThrow({
+        where: { id: ids.versionId },
+        select: { canonicalName: true },
+      })
+    : null;
+  return {
+    ...ids,
+    versionRange: matchingVersionRange(version),
+    versionStatus: "status" in version ? version.status : VersionStatus.KNOWN,
+    versionName: versionRow?.canonicalName ?? null,
+  };
+}
+
 /** Resolve one device input to its shared matching id. */
 export async function resolveMatchingIdForDevice(
   device: DeviceInput,
 ): Promise<string> {
-  const { version } = device;
-  return findOrCreateMatching({
-    ...(await resolveDeviceInput(device)),
-    versionRange: matchingVersionRange(version),
-    versionStatus: "status" in version ? version.status : VersionStatus.KNOWN,
-  });
+  const { versionName: _, ...identity } = await resolveMatchingIdentity(device);
+  return findOrCreateMatching(identity);
 }
 
 /**
@@ -560,16 +576,17 @@ export async function findVulnerabilitiesMatchingDevices(
         }),
       ),
     },
-    include: { vulnerabilities: true },
+    include: { affected: { include: { vulnerability: true } } },
   });
 
   const vulns = new Map<
     string,
-    (typeof matchings)[number]["vulnerabilities"][number]
+    (typeof matchings)[number]["affected"][number]["vulnerability"]
   >();
   for (const matching of matchings) {
     if (known.some((device) => matchingAppliesToDevice(matching, device))) {
-      for (const vuln of matching.vulnerabilities) vulns.set(vuln.id, vuln);
+      for (const { vulnerability: vuln } of matching.affected)
+        vulns.set(vuln.id, vuln);
     }
   }
   return [...vulns.values()];

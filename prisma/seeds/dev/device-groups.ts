@@ -190,7 +190,6 @@ const SAMPLE_DEVICES: {
 
 type SampleDevice = DeviceIds & {
   versionStatus: "UNKNOWN" | "NOT_APPLICABLE" | "KNOWN";
-  versionName: string | null;
 };
 
 /**
@@ -234,7 +233,6 @@ export async function deviceForSampleCpe(
     productId: product.id,
     versionId: version?.id ?? null,
     versionStatus,
-    versionName,
   };
 }
 

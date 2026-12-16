@@ -25,7 +25,6 @@ BEGIN;
 CREATE TYPE "IssueStatus_new" AS ENUM ('NOT_AFFECTED', 'FIXED');
 ALTER TABLE "public"."issue" ALTER COLUMN "status" DROP DEFAULT;
 ALTER TABLE "issue" ALTER COLUMN "status" TYPE "IssueStatus_new" USING ("status"::text::"IssueStatus_new");
-ALTER TABLE "issue_asset" ALTER COLUMN "status" TYPE "IssueStatus_new" USING ("status"::text::"IssueStatus_new");
 ALTER TYPE "IssueStatus" RENAME TO "IssueStatus_old";
 ALTER TYPE "IssueStatus_new" RENAME TO "IssueStatus";
 DROP TYPE "public"."IssueStatus_old";

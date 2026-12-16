@@ -449,13 +449,19 @@ export async function seedVulnerabilities(userId: string) {
     for (const cpe of cpes) {
       const device = await deviceForSampleCpe(cpe);
       if (!device?.manufacturerId) continue;
+      const version = device.versionId
+        ? await prisma.version.findUnique({
+            where: { id: device.versionId },
+            select: { canonicalName: true },
+          })
+        : null;
       products.set(cpe, {
         manufacturerId: device.manufacturerId,
         productId: device.productId,
         versionId: device.versionId,
         versionRange: null,
         versionStatus: device.versionStatus,
-        versionName: device.versionName,
+        versionName: version?.canonicalName ?? null,
       });
     }
     if (products.size === 0) {

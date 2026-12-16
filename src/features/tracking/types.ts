@@ -11,7 +11,7 @@ import {
 import type { LockedField } from "@/features/work-orders/locked-fields";
 import {
   AssetStatus,
-  IssueStatus,
+  AffectedStatus,
   NotificationType,
   ObservationKind,
   PlatformEnum,
@@ -325,7 +325,11 @@ export const ticketDetailInclude = {
     },
   },
   issues: {
-    select: { id: true, status: true, assetId: true, vulnerabilityId: true },
+    select: {
+      id: true,
+      status: true,
+      affected: { select: { vulnerabilityId: true, status: true } },
+    },
   },
   remediations: {
     select: {
@@ -803,7 +807,7 @@ const detailLinkedRemediationSchema = z.object({
 
 const ticketIssueSchema = z.object({
   id: z.string(),
-  status: z.enum(IssueStatus),
+  status: z.enum(AffectedStatus),
   assetId: z.string().nullable(),
   vulnerabilityId: z.string(),
 });

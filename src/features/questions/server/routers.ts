@@ -42,7 +42,7 @@ export const questionsRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const question = await prisma.question.findUniqueOrThrow({
         where: { id: input.questionId },
-        include: { issue: true },
+        include: { issue: { include: { affected: true } } },
       });
       if (question.status !== "PENDING") {
         throw new Error(`Question is already ${question.status}`);
@@ -84,7 +84,7 @@ export const questionsRouter = createTRPCRouter({
       }
 
       const targetModel = "DEVICE_GROUP_MATCHING" as const;
-      const instanceId = question.issue.deviceGroupMatchingId!;
+      const instanceId = question.issue.affected.deviceGroupMatchingId!;
 
       await prisma.$transaction(async (tx) => {
         const note = await createNote(tx, {

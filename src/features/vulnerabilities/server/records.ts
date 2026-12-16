@@ -275,12 +275,7 @@ export async function updateVulnerabilityRecord(
   if (submissionChange) {
     announceSubmission(submissionChange.trigger, submissionChange.at);
   }
-  const { reports } = patch;
-  if (reports) {
-    await prisma.$transaction((tx) =>
-      replaceRecordReports(tx, recordId, vulnerabilityId, reports),
-    );
-  }
+
   await refreshVulnerability(vulnerabilityId);
   return { record, vulnerabilityId };
 }

@@ -22,6 +22,7 @@ import { assetDeviceInclude } from "@/features/assets/types";
 import { USER_ROLES, type UserRole } from "@/features/chat/utils";
 import { deviceGroupMatchingInclude } from "@/features/vulnerabilities/types";
 import { summarizeRecordMetrics } from "@/features/vulnerabilities/utils";
+import { AffectedStatus } from "@/generated/prisma";
 import { getSession } from "@/lib/auth-utils";
 import prisma from "@/lib/db";
 import { getFeatures, isEnabled } from "@/lib/features/server";
@@ -110,6 +111,7 @@ export async function POST(req: Request) {
             where: { id: vulnerabilityId },
             include: {
               affected: {
+                where: { status: { not: AffectedStatus.NOT_AFFECTED } },
                 include: { deviceGroupMatching: deviceGroupMatchingInclude },
               },
               records: { select: { metrics: true } },

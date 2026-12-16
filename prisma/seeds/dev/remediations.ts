@@ -84,10 +84,12 @@ export async function seedRemediations(userId: string) {
 
       const vulnerability = await prisma.vulnerability.findFirst({
         where: {
-          deviceGroupMatchings: {
+          affected: {
             some: {
-              manufacturerId: device.manufacturerId ?? undefined,
-              productId: device.productId,
+              deviceGroupMatching: {
+                manufacturerId: device.manufacturerId ?? undefined,
+                productId: device.productId,
+              },
             },
           },
         },

@@ -109,13 +109,18 @@ export async function POST(req: Request) {
         ? await prisma.vulnerability.findUnique({
             where: { id: vulnerabilityId },
             include: {
-              deviceGroupMatchings: deviceGroupMatchingInclude,
+              affected: {
+                include: { deviceGroupMatching: deviceGroupMatchingInclude },
+              },
               records: { select: { metrics: true } },
             },
           })
         : null;
       const openVulnerability = vulnerabilityRow && {
         ...vulnerabilityRow,
+        deviceGroupMatchings: vulnerabilityRow.affected.map(
+          (a) => a.deviceGroupMatching,
+        ),
         metrics: summarizeRecordMetrics(vulnerabilityRow.records),
       };
 

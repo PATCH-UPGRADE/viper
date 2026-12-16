@@ -211,7 +211,7 @@ export async function seedFleetAdvisoryNotification(userId: string) {
 
   const vulnerability = await prisma.vulnerability.findFirst({
     where: { identifiers: { some: { value: "CVE-2023-00001" } } },
-    select: { id: true, deviceGroupMatchings: { select: { id: true } } },
+    select: { id: true, affected: { select: { deviceGroupMatchingId: true } } },
   });
   if (!vulnerability) {
     console.warn("⚠️  CVE-2023-00001 not seeded — skipping the advisory");
@@ -263,8 +263,8 @@ export async function seedFleetAdvisoryNotification(userId: string) {
         },
       },
       deviceGroupMatchings: {
-        create: vulnerability.deviceGroupMatchings.map((matching) => ({
-          deviceGroupMatchingId: matching.id,
+        create: vulnerability.affected.map(({ deviceGroupMatchingId }) => ({
+          deviceGroupMatchingId,
           confidence: ConfidenceLevel.Matched,
           reasonWhy: "The advisory names this make and model.",
         })),
@@ -319,6 +319,6 @@ export async function seedFleetAdvisoryNotification(userId: string) {
   );
 
   console.log(
-    `✅ Seeded advisory notification covering ${vulnerability.deviceGroupMatchings.length} device group matching(s)`,
+    `✅ Seeded advisory notification covering ${vulnerability.affected.length} device group matching(s)`,
   );
 }

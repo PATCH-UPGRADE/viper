@@ -1,23 +1,25 @@
+import type { ReportInput } from "@/features/vulnerabilities/server/affected";
 import { upsertFeedRecord } from "@/features/vulnerabilities/server/feed-records";
 import {
   createVulnerabilityRecord,
   type VulnerabilityRecordData,
 } from "@/features/vulnerabilities/server/records";
 import {
+  AffectedStatus,
   MetricType,
   Priority,
   Severity,
+  VexJustification,
   VulnerabilitySource,
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
-import { matchingForDevice } from "./canonical-identity";
+import { baselineIssueStatus } from "@/lib/device-matching";
 import { deviceForSampleCpe } from "./device-groups";
 
 interface SampleVulnerability {
   cve: string;
   /** Keys into SAMPLE_DEVICES (device-groups.ts), the device catalog the asset seed also uses. */
   cpes: string[];
-  // TODO: VW-541 drop once priority moves to Issue.
   priority: Priority;
   /** What enrichment would write, without calling FIRST or CISA. */
   feeds: { epss: number; inKev: boolean };
@@ -26,10 +28,16 @@ interface SampleVulnerability {
    * what makes the vulnerability drawer show where the score came from and list each source.
    * TA3 records are the seed user's; other sources have no owner.
    */
-  records: Omit<
+  records: (Omit<
     VulnerabilityRecordData,
-    "identifiers" | "deviceGroupMatchingIds" | "userId"
-  >[];
+    "identifiers" | "reports" | "userId"
+  > & {
+    claims?: {
+      cpe: string;
+      status: AffectedStatus;
+      justification?: VexJustification;
+    }[];
+  })[];
 }
 
 const SAMPLE_VULNERABILITIES: SampleVulnerability[] = [
@@ -221,6 +229,13 @@ const SAMPLE_VULNERABILITIES: SampleVulnerability[] = [
       {
         source: VulnerabilitySource.VENDOR_ADVISORY,
         sourceId: "GE-2020-004",
+        claims: [
+          {
+            cpe: "cpe:2.3:h:gehealthcare:logiq_e:r7:*:*:*:*:*:*:*",
+            status: AffectedStatus.NOT_AFFECTED,
+            justification: VexJustification.COMPONENT_NOT_PRESENT,
+          },
+        ],
         summary:
           "GE Healthcare Security Bulletin GE-2020-004: credential exposure in imaging and ultrasound products",
         details:
@@ -422,7 +437,7 @@ export async function seedVulnerabilities(userId: string) {
   console.log("\n🌱 Seeding vulnerabilities...");
 
   // Sequential so shared DeviceGroupMatching find-or-create is race-free.
-  const vulnerabilities = [];
+  const vulnerabilities: string[] = [];
   for (const {
     cve,
     cpes,
@@ -430,23 +445,39 @@ export async function seedVulnerabilities(userId: string) {
     feeds,
     records,
   } of SAMPLE_VULNERABILITIES) {
-    const matchingIds = [];
+    const products = new Map<string, ReportInput["matching"]>();
     for (const cpe of cpes) {
       const device = await deviceForSampleCpe(cpe);
-      const id = device && (await matchingForDevice(device));
-      if (id) matchingIds.push(id);
+      if (!device?.manufacturerId) continue;
+      products.set(cpe, {
+        manufacturerId: device.manufacturerId,
+        productId: device.productId,
+        versionId: device.versionId,
+        versionRange: null,
+        versionStatus: device.versionStatus,
+        versionName: device.versionName,
+      });
     }
-    if (matchingIds.length === 0) {
+    if (products.size === 0) {
       console.warn(`⚠️  No sample devices found for CPEs: ${cpes.join(", ")}`);
       continue;
     }
 
     let vulnerabilityId: string | null = null;
-    for (const record of records) {
+    for (const { claims, ...record } of records) {
+      const reports: ReportInput[] = claims
+        ? claims.flatMap(({ cpe, status, justification }) => {
+            const matching = products.get(cpe);
+            return matching ? [{ matching, status, justification }] : [];
+          })
+        : [...products.values()].map((matching) => ({
+            matching,
+            status: baselineIssueStatus(matching.versionStatus),
+          }));
       const created = await createVulnerabilityRecord({
         ...record,
         identifiers: [cve],
-        deviceGroupMatchingIds: matchingIds,
+        reports,
         userId: record.source === VulnerabilitySource.TA3 ? userId : null,
       });
       vulnerabilityId ??= created.vulnerabilityId;
@@ -463,13 +494,11 @@ export async function seedVulnerabilities(userId: string) {
       cve,
       metric: { source: "CISA_KEV", inKev: feeds.inKev },
     });
-    // TODO: VW-541 drop this update once priority moves to Issue.
-    vulnerabilities.push(
-      await prisma.vulnerability.update({
-        where: { id: vulnerabilityId },
-        data: { priority },
-      }),
-    );
+    await prisma.issue.updateMany({
+      where: { affected: { vulnerabilityId } },
+      data: { priority },
+    });
+    vulnerabilities.push(vulnerabilityId);
   }
 
   console.log(`✅ Seeded ${vulnerabilities.length} vulnerabilities`);

@@ -5,6 +5,7 @@ import {
 } from "@/features/tracking/server/asset-tickets";
 import { linkTickets, moveChild } from "@/features/tracking/server/ticket-sets";
 import {
+  type Prisma,
   SourceChannel,
   TicketCategory,
   TicketStatus,
@@ -467,13 +468,28 @@ async function createWorkOrderTicket(ticket: SampleTicket, userId: string) {
       })
     : [];
 
+  const linkedProducts = ticket.linkedAssetIds?.length
+    ? await prisma.asset.findMany({
+        where: { id: { in: ticket.linkedAssetIds } },
+        select: { manufacturerId: true, productId: true },
+      })
+    : [];
+  const productFilters: Prisma.DeviceGroupMatchingWhereInput[] = [];
+  for (const { manufacturerId, productId } of linkedProducts) {
+    if (manufacturerId) productFilters.push({ manufacturerId, productId });
+  }
+
   const linkedIssues =
-    ticket.linkedAssetIds?.length && ticket.linkedCveIds?.length
+    productFilters.length && ticket.linkedCveIds?.length
       ? await prisma.issue.findMany({
           where: {
-            assetId: { in: ticket.linkedAssetIds },
-            vulnerability: {
-              identifiers: { some: { value: { in: ticket.linkedCveIds } } },
+            affected: {
+              vulnerability: {
+                identifiers: { some: { value: { in: ticket.linkedCveIds } } },
+              },
+              deviceGroupMatching: {
+                OR: productFilters,
+              },
             },
           },
           select: { id: true },

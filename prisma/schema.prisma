@@ -2228,7 +2228,7 @@ model Affected {
   vulnerability   Vulnerability @relation(fields: [vulnerabilityId], references: [id], onDelete: Cascade)
 
   deviceGroupMatchingId String
-  deviceGroupMatching   DeviceGroupMatching? @relation(fields: [deviceGroupMatchingId], references: [id], onDelete: Cascade)
+  deviceGroupMatching   DeviceGroupMatching @relation(fields: [deviceGroupMatchingId], references: [id], onDelete: Cascade)
 
   status AffectedStatus @default(AFFECTED)
 
@@ -2239,7 +2239,7 @@ model Affected {
   updatedAt DateTime @updatedAt
   metrics   Metric[]
 
-  @@index([vulnerabilityId])
+  @@unique([vulnerabilityId, deviceGroupMatchingId])
   @@index([deviceGroupMatchingId])
   @@map("affected")
 }

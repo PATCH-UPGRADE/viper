@@ -163,9 +163,8 @@ export const enrichVulnerability = inngest.createFunction(
         metric: { source: "CISA_KEV", inKev: inKEV },
       });
 
-      // TODO: VW-541 priority moves to Issue.
-      await prisma.vulnerability.update({
-        where: { id: vulnerability.id },
+      await prisma.issue.updateMany({
+        where: { affected: { vulnerabilityId: vulnerability.id } },
         data: { priority },
       });
     });

@@ -127,10 +127,10 @@ CREATE TABLE "issue_asset" (
 );
 
 -- CreateIndex
-CREATE INDEX "affected_vulnerabilityId_idx" ON "affected"("vulnerabilityId");
+CREATE INDEX "affected_deviceGroupMatchingId_idx" ON "affected"("deviceGroupMatchingId");
 
 -- CreateIndex
-CREATE INDEX "affected_deviceGroupMatchingId_idx" ON "affected"("deviceGroupMatchingId");
+CREATE UNIQUE INDEX "affected_vulnerabilityId_deviceGroupMatchingId_key" ON "affected"("vulnerabilityId", "deviceGroupMatchingId");
 
 -- CreateIndex
 CREATE INDEX "affected_report_recordId_idx" ON "affected_report"("recordId");

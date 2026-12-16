@@ -429,11 +429,12 @@ export type RelatedTicketLink = {
 // server also adds the fields that a platform owns, from the ticket's mappings.
 export type TicketDetail = Omit<
   TicketDetailPayload,
-  "linksAsA" | "linksAsB" | "mitigationPlan" | "ticket"
+  "linksAsA" | "linksAsB" | "mitigationPlan" | "ticket" | "issues"
 > & {
   parentValues: InheritedTicketValues | null;
   relatedTickets: RelatedTicketLink[];
   mitigationPlan: { title: string } | null;
+  issues: z.infer<typeof ticketIssueSchema>[];
   lockedFields: LockedField[];
   history: z.infer<typeof ticketHistoryItemSchema>[];
 };
@@ -808,7 +809,6 @@ const detailLinkedRemediationSchema = z.object({
 const ticketIssueSchema = z.object({
   id: z.string(),
   status: z.enum(AffectedStatus),
-  assetId: z.string().nullable(),
   vulnerabilityId: z.string(),
 });
 

@@ -22,7 +22,7 @@ type IssueDevice = {
 async function resolveIssueDevice(
   issue: QuestionWithIssue["issue"],
 ): Promise<IssueDevice | null> {
-  const matching = issue.deviceGroupMatching;
+  const matching = issue.affected.deviceGroupMatching;
   if (matching) {
     const manufacturerName = matching.manufacturer.canonicalDisplayName;
 
@@ -36,18 +36,6 @@ async function resolveIssueDevice(
         matching.product?.canonicalDisplayName ??
         `All ${manufacturerName} devices`,
       assetIds: matched.map((asset) => asset.id),
-    };
-  }
-
-  const asset = issue.asset;
-  if (asset?.manufacturer) {
-    const manufacturerName = asset.manufacturer.canonicalDisplayName;
-    return {
-      manufacturerName,
-      productName:
-        asset.product?.canonicalDisplayName ??
-        `All ${manufacturerName} devices`,
-      assetIds: [asset.id],
     };
   }
   return null;
@@ -107,7 +95,7 @@ function renderEscalationPrompt({
   question: QuestionWithIssue;
   relationships: EscalationRelationshipCandidate[];
 }): string {
-  const vuln = question.issue.vulnerability;
+  const vuln = question.issue.affected.vulnerability;
   const totalAssets = device.assetIds.length;
   const targetSection =
     audience === "VENDOR"

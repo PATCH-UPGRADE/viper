@@ -14,18 +14,16 @@ export type SuggestedVendorEmail = {
 export const questionInclude = {
   issue: {
     include: {
-      vulnerability: true,
-      deviceGroupMatching: {
+      affected: {
         include: {
-          manufacturer: { select: { canonicalDisplayName: true } },
-          product: { select: { canonicalDisplayName: true } },
-          version: { select: { canonicalDisplayName: true } },
-        },
-      },
-      asset: {
-        include: {
-          manufacturer: { select: { canonicalDisplayName: true } },
-          product: { select: { canonicalDisplayName: true } },
+          vulnerability: true,
+          deviceGroupMatching: {
+            include: {
+              manufacturer: { select: { canonicalDisplayName: true } },
+              product: { select: { canonicalDisplayName: true } },
+              version: { select: { canonicalDisplayName: true } },
+            },
+          },
         },
       },
     },

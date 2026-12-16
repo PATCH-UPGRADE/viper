@@ -29,12 +29,10 @@ export const sourceRecordInInventory: Prisma.SourceRecordWhereInput = {
             notRejected,
             {
               vulnerability: {
-                issues: {
+                affected: {
                   some: {
-                    OR: [
-                      { assetId: { not: null } },
-                      { deviceGroupMatching: groupInInventory },
-                    ],
+                    issue: { isNot: null },
+                    deviceGroupMatching: groupInInventory,
                   },
                 },
               },

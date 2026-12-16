@@ -13,7 +13,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { getAssetTitle } from "@/features/assets/utils";
+
 import { IssueStatusForm } from "@/features/issues/components/issue";
 import { relativeTime } from "@/lib/date-utils";
 import type { VulnerabilityWithRelations } from "../types";
@@ -136,10 +136,9 @@ export const issueColumns: ColumnDef<VulnerabilityIssue>[] = [
     ),
   },
   {
-    accessorKey: "asset",
+    id: "asset",
     header: "Affected Asset",
-    cell: ({ row }) =>
-      row.original.asset ? getAssetTitle(row.original.asset) : "Device Group",
+    cell: () => "Device Group",
     // TODO: Consider a backend change where device group issues still get displayed
     // in the frontend as one issue per asset in that device group
   },
@@ -161,12 +160,6 @@ export const issueColumns: ColumnDef<VulnerabilityIssue>[] = [
     cell: ({ row }) => (
       <MoreVerticalDropdownMenu
         items={[
-          row.original.asset
-            ? {
-                label: "Go to Asset Details",
-                href: `/assets/${row.original.asset.id}`,
-              }
-            : false,
           { label: "Go to Issue Details", href: `/issues/${row.original.id}` },
         ]}
       />

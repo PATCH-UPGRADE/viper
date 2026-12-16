@@ -11,6 +11,8 @@
   - Added the required column `affectedId` to the `issue` table without a default value. This is not possible if the table is not empty.
 
 */
+DELETE FROM "issue";
+
 -- CreateEnum
 CREATE TYPE "IssueJustification" AS ENUM ('HOSPITAL_COMPENSATING_CONTROL', 'HOSPITAL_ACCEPTS_RISK');
 

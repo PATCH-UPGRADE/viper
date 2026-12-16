@@ -50,7 +50,7 @@ const item = (externalId: string) => ({
   externalId,
   upstreamApi: `https://partner.example.com/vulns/${externalId}`,
   identifiers: ["CVE-2024-1234"],
-  devices: [DEVICE],
+  affected: [DEVICE],
 });
 
 beforeEach(() => {
@@ -68,7 +68,7 @@ describe("processVulnerabilityIntegrationSync", () => {
     expect(mocks.recordDataFromInput).toHaveBeenCalledWith(
       {
         identifiers: ["CVE-2024-1234"],
-        devices: [DEVICE],
+        affected: [DEVICE],
       },
       { source: undefined, userId: null },
     );

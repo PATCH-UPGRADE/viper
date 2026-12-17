@@ -11,7 +11,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => ({
       findUnique: vi.fn(),
     },
     deviceGroupMatching: { findMany: vi.fn() },
-    issue: { findMany: vi.fn() },
+   affected: { findMany: vi.fn() },
   },
   mockGetSession: vi.fn(),
 }));
@@ -157,7 +157,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.asset.count.mockResolvedValue(1);
   mockPrisma.deviceGroupMatching.findMany.mockResolvedValue([]);
-  mockPrisma.issue.findMany.mockResolvedValue([]);
+  mockPrisma.affected.findMany.mockResolvedValue([]);
 });
 
 describe("assetsRouter.getMany managedBy", () => {

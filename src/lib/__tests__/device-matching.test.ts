@@ -373,4 +373,10 @@ describe("unionMatching", () => {
       "vers:generic/9.33|12.1",
     );
   });
+
+  it("orders versions that compare equal as numbers the same way every time", () => {
+    expect(unionMatching(exact("1"), exact("01"))?.versionRange).toBe(
+      unionMatching(exact("01"), exact("1"))?.versionRange,
+    );
+  });
 });

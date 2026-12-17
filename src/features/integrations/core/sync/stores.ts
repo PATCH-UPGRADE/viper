@@ -11,7 +11,10 @@ import {
   ENTITIES,
   type EntityInputs,
 } from "@/lib/provenance/entities";
-import type { IntegrationOrigin } from "@/lib/provenance/types";
+import type {
+  IntegrationOrigin,
+  ProvenanceTransaction,
+} from "@/lib/provenance/types";
 import {
   applyObservation,
   createWithObservation,
@@ -129,7 +132,13 @@ export interface TrackedWrite<E extends SyncedEntityType> {
   update: {
     fields: EntityInputs[E];
     apply?: readonly ApplyUnit<E>[];
-    applyAs?: EntityInputs[E];
+    /**
+     * A function runs in the transaction of the write, before the item is
+     * locked, so it can take the locks that its answer depends on.
+     */
+    applyAs?:
+      | EntityInputs[E]
+      | ((tx: ProvenanceTransaction) => Promise<EntityInputs[E]>);
   };
   /** The exact payload. Only for a work order. */
   raw?: Prisma.InputJsonValue;
@@ -210,7 +219,7 @@ export function trackedStore<E extends SyncedEntityType>(
 ): SyncStore<TrackedWrite<E>> {
   const model: TrackedModel<E> = TRACKED_MODELS[entityType];
 
-  const snapshot = (
+  const snapshot = async (
     tx: TransactionClient,
     entityId: string,
     { update, raw }: TrackedWrite<E>,
@@ -222,6 +231,10 @@ export function trackedStore<E extends SyncedEntityType>(
       origin,
       raw,
       ...update,
+      applyAs:
+        typeof update.applyAs === "function"
+          ? await update.applyAs(tx)
+          : update.applyAs,
     });
 
   return {

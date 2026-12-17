@@ -1,9 +1,17 @@
 import "server-only";
 import { TRPCError } from "@trpc/server";
-import { ResourceType } from "@/generated/prisma";
+import {
+  type InheritedTicketValues,
+  inheritedTicketFieldsSelect,
+  parentValuesSelect,
+} from "@/features/tracking/types";
+import { type Prisma, ResourceType } from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
-import type { IntegrationOrigin } from "@/lib/provenance/types";
-import { deleteWithObservation } from "@/lib/provenance/write";
+import type {
+  IntegrationOrigin,
+  ProvenanceTransaction,
+} from "@/lib/provenance/types";
+import { deleteWithObservation, lockEntity } from "@/lib/provenance/write";
 import type { IntegrationResponse } from "@/lib/schemas";
 import type { PulledWorkOrder } from "../types";
 import {
@@ -28,6 +36,51 @@ export const pulledWorkOrderFields = (item: PulledWorkOrder) => ({
     : null,
 });
 
+type InheritedField = keyof InheritedTicketValues;
+
+const INHERITED_FIELDS = Object.keys(
+  inheritedTicketFieldsSelect,
+) as InheritedField[];
+
+/**
+ * The `applyAs` that leaves an inherited field null on an asset sub-ticket. A
+ * null field of such a ticket means "the same as the parent ticket", and a
+ * platform states its own copy of the value. A stated value that is equal to
+ * the parent's stays null, or the ticket stops following its parent.
+ *
+ * It locks the parent and then the ticket before it reads them, so neither can
+ * change before the write. Call it before the ticket is locked, or after the
+ * parent is.
+ */
+export async function inheritedApplyAs(
+  tx: ProvenanceTransaction,
+  where: Prisma.WorkOrderTicketWhereInput,
+  stated: Partial<InheritedTicketValues>,
+): Promise<Partial<Record<InheritedField, null>>> {
+  const link = await tx.workOrderTicket.findFirst({
+    where: { ...where, ticket: { isNot: null } },
+    select: { id: true, ticket: { select: { parentTicketId: true } } },
+  });
+  if (!link?.ticket) return {};
+  await lockEntity(tx, "WORK_ORDER", link.ticket.parentTicketId);
+  await lockEntity(tx, "WORK_ORDER", link.id);
+
+  const ticket = await tx.workOrderTicket.findUnique({
+    where: { id: link.id },
+    select: { ...inheritedTicketFieldsSelect, ...parentValuesSelect },
+  });
+  const parent = ticket?.ticket?.parentTicket;
+  if (!ticket || !parent) return {};
+
+  const kept = INHERITED_FIELDS.filter(
+    (field) =>
+      ticket[field] === null &&
+      stated[field] !== undefined &&
+      stated[field]?.valueOf() === parent[field]?.valueOf(),
+  );
+  return Object.fromEntries(kept.map((field) => [field, null]));
+}
+
 /**
  * Upsert pulled work orders as tickets.
  *
@@ -49,9 +102,18 @@ export function ingestPulledWorkOrders(
       shouldRecordSyncOutcome: false,
       transformInputItem: async (item: PulledWorkOrder) => {
         const fields = { ...pulledWorkOrderFields(item), sourceLabel };
+        const mapped = {
+          externalMapping: {
+            integrationId: run.integrationId,
+            externalId: item.externalId,
+          },
+        };
         return {
           create: { fields },
-          update: { fields },
+          update: {
+            fields,
+            applyAs: (tx) => inheritedApplyAs(tx, mapped, fields),
+          },
           raw: item.raw,
           // A work order has no natural business key, so with no external
           // mapping there is nothing to match on and the ticket is new.

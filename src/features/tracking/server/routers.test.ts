@@ -154,6 +154,7 @@ vi.mock("@/features/work-orders/server/push-edit", async (importOriginal) => ({
     typeof import("@/features/work-orders/server/push-edit")
   >()),
   pushEditToPlatforms: mockPushEdit,
+  recordPushedEdit: vi.fn(),
   lockedFieldsFor: mockLockedFields,
 }));
 
@@ -668,6 +669,26 @@ describe("trackingRouter.update", () => {
         expect.objectContaining({ summary: "New summary" }),
       );
       expect(order).toEqual(["push", "save"]);
+    });
+
+    // The record of a pushed edit reads the parent of an asset sub-ticket.
+    it("locks the parent before the ticket when the edit was pushed", async () => {
+      mockPushEdit.mockResolvedValue({ origin: {}, item: {}, fields: [] });
+      const findUnique = mockPrisma.workOrderTicket.findUnique;
+      const stored = findUnique.getMockImplementation();
+      findUnique.mockImplementation(async (args) =>
+        args.select?.parentId && Object.keys(args.select).length === 1
+          ? { parentId: args.where.id === "t1" ? "parent-1" : null }
+          : stored?.(args),
+      );
+      vi.mocked(lockEntity).mockClear();
+
+      await setup().update({ id: "t1", summary: "New summary" });
+
+      expect(vi.mocked(lockEntity).mock.calls.map(([, , id]) => id)).toEqual([
+        "parent-1",
+        "t1",
+      ]);
     });
 
     it("saves nothing when the platform refuses the edit", async () => {

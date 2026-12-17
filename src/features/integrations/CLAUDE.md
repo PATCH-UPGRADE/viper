@@ -256,6 +256,10 @@ A tracked `transformInputItem` returns a `TrackedWrite`:
   it all.
 - `update.apply`: the fields and field groups that may be applied, if not all of them. Fleet
   applies only `serialNumber` and `location` to an asset it didn't create.
+- `update.applyAs`: the value to write for an applied field, if it is not the stated one. It can
+  be a function of the transaction, which runs before the item is locked.
+  `ingestPulledWorkOrders` uses it to keep a null field of an asset sub-ticket null when the
+  platform states the parent ticket's value.
 - `raw`: the exact payload, only for a work order.
 
 Pass `{ integrationId: ctx.integrationId, observedAt: ctx.observedAt }` as the `SyncRun`. Every

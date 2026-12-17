@@ -9,8 +9,9 @@ import {
 } from "@/features/integrations/core/credentials";
 import {
   defaultSyncEveryFor,
+  isPlatformEnabled,
+  platformsCronSkips,
   requirePlatform,
-  unscheduledPlatforms,
 } from "@/features/integrations/core/registry";
 import { openSession } from "@/features/integrations/core/session";
 import {
@@ -46,7 +47,9 @@ export const syncAllIntegrations = inngest.createFunction(
           enabled: true,
           integration: {
             enabled: true,
-            platform: { notIn: unscheduledPlatforms() },
+            platform: {
+              notIn: platformsCronSkips(),
+            },
           },
           OR: [{ nextSyncAt: null }, { nextSyncAt: { lte: new Date() } }],
         },
@@ -107,6 +110,9 @@ export const syncIntegration = inngest.createFunction(
 
     if (!loaded) {
       throw new NonRetriableError(`Integration ${integrationId} not found`);
+    }
+    if (!isPlatformEnabled(loaded.platform)) {
+      return { skipped: "platform feature is off" };
     }
 
     // ---- 2. Claim the attempt, before doing any work ---------------------

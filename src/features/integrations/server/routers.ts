@@ -11,6 +11,7 @@ import {
   categoriesFor,
   defaultSyncEveryFor,
   displayNameFor,
+  isPlatformEnabled,
   requirePlatform,
 } from "../core/registry";
 import { suggestedPlatforms } from "../core/suggestions";
@@ -309,7 +310,7 @@ export const integrationsRouter = createTRPCRouter({
           },
         },
       });
-      if (!integration) {
+      if (!integration || !isPlatformEnabled(integration.platform)) {
         throw new TRPCError({ code: "NOT_FOUND" });
       }
       const { definition } = requirePlatform(integration.platform);

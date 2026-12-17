@@ -10,6 +10,7 @@ export const FEATURE_KEYS = [
   "debrief",
   "auth.emailPassword",
   "auth.sso",
+  "integrations.ordr",
 ] as const;
 
 export type FeatureKey = (typeof FEATURE_KEYS)[number];

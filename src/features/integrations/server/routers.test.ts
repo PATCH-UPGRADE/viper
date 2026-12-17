@@ -7,9 +7,11 @@ const {
   mockCategoriesFor,
   mockDefaultSyncEveryFor,
   mockInngest,
+  mockIsPlatformEnabled,
   mockPrisma,
   mockSuggestedPlatforms,
 } = vi.hoisted(() => ({
+  mockIsPlatformEnabled: vi.fn(),
   mockCategoriesFor: vi.fn(),
   mockDefaultSyncEveryFor: vi.fn(),
   mockInngest: { send: vi.fn() },
@@ -48,6 +50,7 @@ vi.mock("../core/registry", async (importOriginal) => {
     defaultSyncEveryFor: mockDefaultSyncEveryFor,
     displayNameFor: () => "Partner API",
     categoriesFor: mockCategoriesFor,
+    isPlatformEnabled: mockIsPlatformEnabled,
   };
 });
 
@@ -94,6 +97,7 @@ mockDefaultSyncEveryFor.mockReturnValue(900);
 mockCategoriesFor.mockReturnValue([]);
 beforeEach(() => {
   vi.clearAllMocks();
+  mockIsPlatformEnabled.mockReturnValue(true);
   mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(mockPrisma),
   );
@@ -350,6 +354,15 @@ describe("integrationsRouter.create", () => {
     mockPrisma.integration.create.mockResolvedValue({ id: "integration-2" });
   });
 
+  it("refuses a platform whose feature flag is off", async () => {
+    mockIsPlatformEnabled.mockReturnValue(false);
+
+    await expect(caller.create(partnerInput)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(mockPrisma.integration.create).not.toHaveBeenCalled();
+  });
+
   it("rejects a second integration of a singleton platform", async () => {
     mockPrisma.integration.findFirst.mockResolvedValue({ id: "integration-1" });
 
@@ -598,6 +611,20 @@ describe("integrationsRouter.triggerSync", () => {
         where: { id: "integration-1", enabled: true },
       }),
     );
+    expect(mockInngest.send).not.toHaveBeenCalled();
+  });
+
+  it("does not enqueue work for a platform whose feature flag is off", async () => {
+    mockIsPlatformEnabled.mockReturnValue(false);
+    mockPrisma.integration.findFirst.mockResolvedValue({
+      id: "integration-1",
+      platform: PlatformEnum.PARTNER,
+      resourceSyncs: [{ resource: ResourceType.Asset }],
+    });
+
+    await expect(
+      caller.triggerSync({ id: "integration-1" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(mockInngest.send).not.toHaveBeenCalled();
   });
 

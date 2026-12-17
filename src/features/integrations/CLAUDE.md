@@ -127,6 +127,10 @@ shows the other suggestions.
 Set `definition.singleton: true` if a hospital needs only one Integration of the platform. The
 `create` procedure rejects a second one with `CONFLICT`.
 
+Set `definition.feature` to a key from `src/config/features.ts` to put a platform behind a feature
+flag. While the flag is off, the catalog and the suggestions leave the platform out, `create` and
+"Sync Now" refuse it with `NOT_FOUND`, and the cron skips its integrations. Rows that exist stay.
+
 Set `definition.unscheduled: true` for a platform whose records arrive only when someone imports
 them (CSV Upload). The cron never schedules its resource rows, "Sync Now" refuses it with
 `BAD_REQUEST`, and it needs no `createSession` even though it declares a resource module. Its

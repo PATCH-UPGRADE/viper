@@ -4,7 +4,7 @@ import { AuthType } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import type { AuthCredential } from "../core/credentials";
 import { encryptCredentials, usesGenericAuth } from "../core/credentials";
-import { requirePlatform } from "../core/registry";
+import { isPlatformEnabled, requirePlatform } from "../core/registry";
 import { resourcesFor } from "../core/sync/resources";
 import type { AnyConnectorModule } from "../core/types";
 import type { IntegrationFormValues } from "../types";
@@ -79,6 +79,12 @@ export async function createIntegration(
   input: IntegrationFormValues,
   userId: string,
 ) {
+  if (!isPlatformEnabled(input.platform)) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Platform "${input.platform}" is not enabled`,
+    });
+  }
   const { row, module, config } = asBadRequest(() => toRowShape(input));
   const credentials = asBadRequest(() =>
     toCredentialBlob(module, input.credentials),

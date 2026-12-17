@@ -2,7 +2,7 @@ import "server-only";
 import * as Sentry from "@sentry/nextjs";
 import type { PlatformEnum } from "@/generated/prisma";
 import prisma from "@/lib/db";
-import { registeredModules } from "./registry";
+import { enabledModules } from "./registry";
 
 export interface SuggestedPlatform {
   platform: PlatformEnum;
@@ -18,7 +18,7 @@ export const suggestedPlatforms = async (): Promise<SuggestedPlatform[]> => {
   const integrations = await prisma.integration.findMany({
     select: { platform: true, enabled: true },
   });
-  const hooks = registeredModules().flatMap(({ definition, suggest }) =>
+  const hooks = enabledModules().flatMap(({ definition, suggest }) =>
     suggest ? [{ platform: definition.platform, suggest }] : [],
   );
 

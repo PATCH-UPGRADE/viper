@@ -1,12 +1,17 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ default: {} }));
 
 import { PlatformEnum, ResourceType } from "@/generated/prisma";
+import { resetFeaturesForTest } from "@/lib/features/server";
+import { catalogEntries } from "../catalog";
 import {
   defaultSyncEveryFor,
+  enabledModules,
+  isPlatformEnabled,
+  platformsCronSkips,
   registry,
   requirePlatform,
   sourceAdapterFor,
@@ -155,4 +160,48 @@ describe("generic platform definitions", () => {
       expect(parsed.data?.resource).toBe(ResourceType.Asset);
     },
   );
+});
+
+describe("a platform behind a feature flag", () => {
+  const setFlags = (value: string) => {
+    vi.stubEnv("VIPER_FEATURES", value);
+    resetFeaturesForTest();
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetFeaturesForTest();
+  });
+
+  it("is off, and out of the catalog, while its flag is off", () => {
+    setFlags("none");
+
+    expect(isPlatformEnabled(PlatformEnum.ORDR)).toBe(false);
+    expect(platformsCronSkips()).toEqual([
+      PlatformEnum.CSV_UPLOAD,
+      PlatformEnum.ORDR,
+    ]);
+    expect(enabledModules().map((m) => m.definition.platform)).not.toContain(
+      PlatformEnum.ORDR,
+    );
+    expect(catalogEntries().map((entry) => entry.platform)).not.toContain(
+      PlatformEnum.ORDR,
+    );
+  });
+
+  it("is on while its flag is on", () => {
+    setFlags("integrations.ordr");
+
+    expect(isPlatformEnabled(PlatformEnum.ORDR)).toBe(true);
+    expect(platformsCronSkips()).toEqual([PlatformEnum.CSV_UPLOAD]);
+    expect(catalogEntries().map((entry) => entry.platform)).toContain(
+      PlatformEnum.ORDR,
+    );
+  });
+
+  it("leaves a platform with no flag on", () => {
+    setFlags("none");
+
+    expect(isPlatformEnabled(PlatformEnum.AI)).toBe(true);
+  });
 });

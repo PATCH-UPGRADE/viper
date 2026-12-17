@@ -40,7 +40,8 @@ const { mockStrategy, mockRequirePlatform, mockModuleForResource } = vi.hoisted(
 vi.mock("@/features/integrations/core/registry", () => ({
   requirePlatform: mockRequirePlatform,
   defaultSyncEveryFor: () => null,
-  unscheduledPlatforms: () => ["CSV_UPLOAD"],
+  platformsCronSkips: () => ["CSV_UPLOAD", "FLEET"],
+  isPlatformEnabled: (platform: string) => platform !== "FLEET",
 }));
 
 vi.mock("@/features/integrations/core/sync/resources", () => ({
@@ -253,6 +254,19 @@ describe("syncIntegration — loading", () => {
     mockPrisma.integration.findUnique.mockResolvedValue(null);
 
     await expect(runSync(makeStep())).rejects.toThrow(/not found/);
+  });
+
+  it("does not sync an integration of a platform whose feature flag is off", async () => {
+    mockPrisma.integration.findUnique.mockResolvedValue(
+      loadedRow({ platform: "FLEET" }),
+    );
+    const step = makeStep();
+
+    await expect(runSync(step)).resolves.toEqual({
+      skipped: "platform feature is off",
+    });
+    expect(step.order).toEqual(["load-integration"]);
+    expect(mockStrategy).not.toHaveBeenCalled();
   });
 });
 
@@ -478,7 +492,7 @@ describe("syncAllIntegrations", () => {
     ]);
   });
 
-  it("only considers rows that are enabled at both levels, actually due, and of a scheduled platform", async () => {
+  it("only considers rows that are enabled at both levels, actually due, and of a scheduled platform whose flag is on", async () => {
     mockPrisma.integrationResourceSync.findMany.mockResolvedValue([]);
     // biome-ignore lint/suspicious/noExplicitAny: the handler's Inngest ctx is stubbed
     await (syncAllIntegrations as any)({ step: makeStep() });
@@ -489,7 +503,7 @@ describe("syncAllIntegrations", () => {
       enabled: true,
       integration: {
         enabled: true,
-        platform: { notIn: ["CSV_UPLOAD"] },
+        platform: { notIn: ["CSV_UPLOAD", "FLEET"] },
       },
       OR: [{ nextSyncAt: null }, { nextSyncAt: { lte: expect.any(Date) } }],
     });

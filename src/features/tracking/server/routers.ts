@@ -877,8 +877,9 @@ export const trackingRouter = createTRPCRouter({
         // Two partial updates can each set one end of the range. Without the
         // lock, both validate against the same stale snapshot. Done can
         // cascade to the ancestors, so they are locked first, as other
-        // writes lock a parent before its children.
-        if (rest.status === TicketStatus.DONE) {
+        // writes lock a parent before its children. A pushed edit of an asset
+        // sub-ticket reads its parent, which needs the same order.
+        if (rest.status === TicketStatus.DONE || pushed) {
           await lockWithAncestors(tx, id);
         } else {
           await lockEntity(tx, "WORK_ORDER", id);

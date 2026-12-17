@@ -60,12 +60,10 @@ describe("sourceRecordInInventory", () => {
             notRejected,
             {
               vulnerability: {
-                issues: {
+                affected: {
                   some: {
-                    OR: [
-                      { assetId: { not: null } },
-                      { deviceGroupMatching: ownedGroup },
-                    ],
+                    issue: { isNot: null },
+                    deviceGroupMatching: ownedGroup,
                   },
                 },
               },

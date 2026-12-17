@@ -9,12 +9,7 @@ import {
   externalMappingWithSyncSelect,
 } from "@/features/integrations/core/urls";
 import type { EffectiveIssue } from "@/features/issues/server/effective-issues";
-import {
-  AssetStatus,
-  PlatformEnum,
-  Severity,
-  type Prisma,
-} from "@/generated/prisma";
+import { AssetStatus, PlatformEnum, type Prisma } from "@/generated/prisma";
 import type { ExtendedPrismaClient } from "@/lib/db";
 import { createPaginatedResponseSchema } from "@/lib/pagination";
 import type { EntitySources } from "@/lib/provenance/types";

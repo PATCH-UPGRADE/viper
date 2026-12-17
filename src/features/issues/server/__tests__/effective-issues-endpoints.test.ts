@@ -13,7 +13,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => {
     deviceGroupMatching: {
       findMany: vi.fn(),
     },
-    issue: {
+    affected: {
       findMany: vi.fn(),
     },
   };
@@ -35,7 +35,7 @@ vi.mock("@/lib/provenance/read", () => ({
 }));
 
 import { assetsRouter } from "@/features/assets/server/routers";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus, IssueStatus } from "@/generated/prisma";
 import { attachSources } from "@/lib/provenance/read";
 import { createCallerFactory } from "@/trpc/init";
 import { issuesRouter } from "../routers";
@@ -97,24 +97,18 @@ const vulnerability = {
   remediations: [],
 };
 
-const FLEET_ISSUE = {
+const FLEET_ROW = {
   id: "issue-fleet",
   vulnerabilityId: "vuln-1",
-  assetId: null,
-  deviceGroupMatchingId: "matching-pumps",
-  status: IssueStatus.AFFECTED,
-  createdAt: new Date("2026-01-01"),
-  vulnerability,
-};
-
-const OVERRIDE_ISSUE = {
-  id: "issue-override",
-  vulnerabilityId: "vuln-1",
-  assetId: "bar",
-  deviceGroupMatchingId: null,
-  status: IssueStatus.NOT_AFFECTED,
-  createdAt: new Date("2026-02-01"),
-  vulnerability,
+  status: AffectedStatus.AFFECTED,
+  deviceGroupMatching: PUMP_MATCHING,
+  issue: {
+    id: "issue-fleet",
+    status: null,
+    createdAt: new Date("2026-01-01"),
+    affected: { vulnerabilityId: "vuln-1", vulnerability },
+    assets: [{ assetId: "bar", status: IssueStatus.NOT_AFFECTED }],
+  },
 };
 
 const makeAsset = (id: string) => ({
@@ -133,11 +127,11 @@ beforeEach(() => {
   mockPrisma.asset.count.mockResolvedValue(PUMPS.length);
   mockPrisma.asset.findMany.mockResolvedValue(PUMPS);
   mockPrisma.deviceGroupMatching.findMany.mockResolvedValue([PUMP_MATCHING]);
-  mockPrisma.issue.findMany.mockResolvedValue([FLEET_ISSUE, OVERRIDE_ISSUE]);
+  mockPrisma.affected.findMany.mockResolvedValue([FLEET_ROW]);
 });
 
 describe("assets.getManyDashboardInternal — effective issues per row", () => {
-  it("shows the fleet issue on every pump and lets bar's override win", async () => {
+  it("shows the fleet issue on every pump and lets bar's exception win", async () => {
     const { assets } = setup();
 
     const result = await assets.getManyDashboardInternal({
@@ -149,23 +143,25 @@ describe("assets.getManyDashboardInternal — effective issues per row", () => {
     const issuesByAsset = Object.fromEntries(
       result.items.map((asset) => [
         asset.id,
-        asset.issues.map((issue: { id: string; status: IssueStatus }) => [
-          issue.id,
-          issue.status,
-        ]),
+        asset.issues.map(
+          (issue: { id: string; effectiveStatus: AffectedStatus }) => [
+            issue.id,
+            issue.effectiveStatus,
+          ],
+        ),
       ]),
     );
     expect(issuesByAsset).toEqual({
-      bar: [["issue-override", IssueStatus.NOT_AFFECTED]],
-      p2: [["issue-fleet", IssueStatus.AFFECTED]],
-      p3: [["issue-fleet", IssueStatus.AFFECTED]],
+      bar: [["issue-fleet", AffectedStatus.NOT_AFFECTED]],
+      p2: [["issue-fleet", AffectedStatus.AFFECTED]],
+      p3: [["issue-fleet", AffectedStatus.AFFECTED]],
     });
   });
 
   it("does not apply a version-constrained matching to an unknown-version group", async () => {
     mockPrisma.deviceGroupMatching.findMany.mockResolvedValue([RANGE_MATCHING]);
-    mockPrisma.issue.findMany.mockResolvedValue([
-      { ...FLEET_ISSUE, deviceGroupMatchingId: "matching-versioned" },
+    mockPrisma.affected.findMany.mockResolvedValue([
+      { ...FLEET_ROW, deviceGroupMatching: RANGE_MATCHING },
     ]);
     const { assets } = setup();
 
@@ -195,17 +191,31 @@ describe("assets.getIssueMetricsInternal — effective issue counts", () => {
     );
   };
 
-  const assetLevelIssue = (
-    id: string,
-    assetId: string,
-    overrides: Record<string, unknown>,
-  ) => ({
-    ...FLEET_ISSUE,
-    id,
-    assetId,
-    deviceGroupMatchingId: null,
-    ...overrides,
+  const fleetRowWithA1Fixed = (groupDecision: IssueStatus | null) => ({
+    ...FLEET_ROW,
+    issue: {
+      ...FLEET_ROW.issue,
+      status: groupDecision,
+      assets: [{ assetId: "a1", status: IssueStatus.FIXED }],
+    },
   });
+
+  const VULN_2_ROW = {
+    id: "affected-pumps-vuln-2",
+    vulnerabilityId: "vuln-2",
+    status: AffectedStatus.AFFECTED,
+    deviceGroupMatching: PUMP_MATCHING,
+    issue: {
+      id: "issue-vuln-2",
+      status: IssueStatus.NOT_AFFECTED,
+      createdAt: new Date("2026-01-01"),
+      affected: {
+        vulnerabilityId: "vuln-2",
+        vulnerability: unremediatedVulnerability,
+      },
+      assets: [{ assetId: "a2", status: null }],
+    },
+  };
 
   it("counts one instance per affected asset and honors the override", async () => {
     const { assets } = setup();
@@ -226,13 +236,9 @@ describe("assets.getIssueMetricsInternal — effective issue counts", () => {
 
   it("counts every effective issue instance across the fleet the rule covers", async () => {
     fiveAssetFleet();
-    mockPrisma.issue.findMany.mockResolvedValue([
-      FLEET_ISSUE,
-      assetLevelIssue("issue-a1-fixed", "a1", { status: IssueStatus.FIXED }),
-      assetLevelIssue("issue-a2-extra", "a2", {
-        vulnerabilityId: "vuln-2",
-        vulnerability: unremediatedVulnerability,
-      }),
+    mockPrisma.affected.findMany.mockResolvedValue([
+      fleetRowWithA1Fixed(null),
+      VULN_2_ROW,
     ]);
     const { assets } = setup();
 
@@ -245,13 +251,9 @@ describe("assets.getIssueMetricsInternal — effective issue counts", () => {
 
   it("moves every covered asset to remediated when the fleet issue is fixed", async () => {
     fiveAssetFleet();
-    mockPrisma.issue.findMany.mockResolvedValue([
-      { ...FLEET_ISSUE, status: IssueStatus.FIXED },
-      assetLevelIssue("issue-a1-fixed", "a1", { status: IssueStatus.FIXED }),
-      assetLevelIssue("issue-a2-extra", "a2", {
-        vulnerabilityId: "vuln-2",
-        vulnerability: unremediatedVulnerability,
-      }),
+    mockPrisma.affected.findMany.mockResolvedValue([
+      fleetRowWithA1Fixed(IssueStatus.FIXED),
+      VULN_2_ROW,
     ]);
     const { assets } = setup();
 
@@ -299,22 +301,20 @@ describe("issues.getManyInternalByStatusAndAssetId — per-asset tabs", () => {
 
     const notAffected = await issues.getManyInternalByStatusAndAssetId({
       assetId: "bar",
-      issueStatus: IssueStatus.NOT_AFFECTED,
+      issueStatus: AffectedStatus.NOT_AFFECTED,
       page: 1,
       pageSize: 10,
       search: "",
     });
     const affected = await issues.getManyInternalByStatusAndAssetId({
       assetId: "bar",
-      issueStatus: IssueStatus.AFFECTED,
+      issueStatus: AffectedStatus.AFFECTED,
       page: 1,
       pageSize: 10,
       search: "",
     });
 
-    expect(notAffected.items.map((issue) => issue.id)).toEqual([
-      "issue-override",
-    ]);
+    expect(notAffected.items.map((issue) => issue.id)).toEqual(["issue-fleet"]);
     expect(affected.items).toEqual([]);
   });
 
@@ -324,7 +324,7 @@ describe("issues.getManyInternalByStatusAndAssetId — per-asset tabs", () => {
 
     const affected = await issues.getManyInternalByStatusAndAssetId({
       assetId: "p2",
-      issueStatus: IssueStatus.AFFECTED,
+      issueStatus: AffectedStatus.AFFECTED,
       page: 1,
       pageSize: 10,
       search: "",

@@ -37,7 +37,10 @@ export const StatusFormBase = ({
 }: {
   id: string;
   initialStatus: AffectedStatus;
-  onUpdate: (input: { id: string; status: AffectedStatus }) => Promise<unknown>;
+  onUpdate: (input: {
+    id: string;
+    status: IssueStatus | null;
+  }) => Promise<unknown>;
   className?: string;
 }) => {
   const [status, setStatus] = useState<AffectedStatus>(initialStatus);
@@ -47,7 +50,7 @@ export const StatusFormBase = ({
   useEffect(() => {
     setStatus(initialStatus);
     lastSubmittedStatusRef.current = status;
-  }, [initialStatus]);
+  }, [initialStatus, status]);
 
   useEffect(() => {
     if (status === initialStatus || status === lastSubmittedStatusRef.current) {

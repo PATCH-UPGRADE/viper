@@ -22,9 +22,9 @@ describe("assetOrderBy", () => {
     });
   });
 
-  it("sorts issues by count, other columns by their field, then by update time", () => {
-    expect(assetOrderBy("-issues,ip")).toEqual([
-      { issues: { _count: "desc" } },
+  it("sorts columns by their field, then by update time", () => {
+    expect(assetOrderBy("-hostname,ip")).toEqual([
+      { hostname: "desc" },
       { ip: "asc" },
       { updatedAt: "desc" },
       { id: "asc" },

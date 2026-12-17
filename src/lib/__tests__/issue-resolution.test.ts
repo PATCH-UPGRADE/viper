@@ -1,83 +1,84 @@
 import { describe, expect, it } from "vitest";
-import { IssueStatus } from "@/generated/prisma";
-import { mergeEffectiveIssues } from "../issue-resolution";
+import { AffectedStatus, IssueStatus } from "@/generated/prisma";
+import type { MatchingLike } from "@/lib/device-matching";
+import {
+  effectiveStatus,
+  pickAffectedPerVulnerability,
+} from "../issue-resolution";
 
-const issue = (id: string, vulnerabilityId: string, status: IssueStatus) => ({
-  id,
-  vulnerabilityId,
-  status,
+const WILDCARD: MatchingLike = {
+  manufacturerId: "mf-baxter",
+  productId: null,
+  versionId: null,
+  versionRange: null,
+};
+const PRODUCT: MatchingLike = { ...WILDCARD, productId: "prod-sigma" };
+const RANGE: MatchingLike = {
+  ...PRODUCT,
+  versionRange: "vers:semver/>=1.0|<2.0",
+};
+const EXACT: MatchingLike = { ...PRODUCT, versionId: "ver-1.2" };
+
+const row = (
+  id: string,
+  deviceGroupMatching: MatchingLike,
+  status: AffectedStatus,
+) => ({ id, vulnerabilityId: "vuln-1", status, deviceGroupMatching });
+
+describe("pickAffectedPerVulnerability", () => {
+  it("keeps the most specific row: exact version > range > product > manufacturer", () => {
+    const exact = row("a1", EXACT, AffectedStatus.FIXED);
+    const range = row("a2", RANGE, AffectedStatus.NOT_AFFECTED);
+    const product = row("a3", PRODUCT, AffectedStatus.UNDER_INVESTIGATION);
+    const wildcard = row("a4", WILDCARD, AffectedStatus.AFFECTED);
+
+    expect(
+      pickAffectedPerVulnerability([wildcard, product, range, exact]),
+    ).toEqual([exact]);
+    expect(pickAffectedPerVulnerability([wildcard, product, range])).toEqual([
+      range,
+    ]);
+    expect(pickAffectedPerVulnerability([wildcard, product])).toEqual([
+      product,
+    ]);
+  });
+
+  it("breaks an equal-specificity tie by the most severe status", () => {
+    const fixed = row("a1", PRODUCT, AffectedStatus.FIXED);
+    const affected = row("a2", PRODUCT, AffectedStatus.AFFECTED);
+    expect(pickAffectedPerVulnerability([fixed, affected])).toEqual([affected]);
+  });
 });
-
-describe("mergeEffectiveIssues", () => {
-  it("returns fleet issues unchanged when there are no overrides", () => {
-    const result = mergeEffectiveIssues(
-      [issue("f1", "v1", IssueStatus.AFFECTED)],
-      [],
-    );
-    expect(result).toEqual([issue("f1", "v1", IssueStatus.AFFECTED)]);
+describe("effectiveStatus", () => {
+  it("uses the asset's exception when it has a status", () => {
+    expect(
+      effectiveStatus(AffectedStatus.AFFECTED, null, {
+        status: IssueStatus.FIXED,
+      }),
+    ).toBe(AffectedStatus.FIXED);
   });
 
-  it("lets an asset override replace the fleet issue for the same vulnerability", () => {
-    const result = mergeEffectiveIssues(
-      [issue("f1", "v1", IssueStatus.AFFECTED)],
-      [issue("o1", "v1", IssueStatus.NOT_AFFECTED)],
-    );
-    expect(result).toEqual([issue("o1", "v1", IssueStatus.NOT_AFFECTED)]);
+  it("uses the Affected status when the exception's status is null, even if the Issue has one", () => {
+    expect(
+      effectiveStatus(AffectedStatus.AFFECTED, IssueStatus.NOT_AFFECTED, {
+        status: null,
+      }),
+    ).toBe(AffectedStatus.AFFECTED);
   });
 
-  it("inherits fleet issues for vulnerabilities the override does not mention", () => {
-    const result = mergeEffectiveIssues(
-      [
-        issue("f1", "v1", IssueStatus.AFFECTED),
-        issue("f2", "v2", IssueStatus.AFFECTED),
-      ],
-      [issue("o1", "v1", IssueStatus.NOT_AFFECTED)],
-    );
-    expect(result).toContainEqual(issue("o1", "v1", IssueStatus.NOT_AFFECTED));
-    expect(result).toContainEqual(issue("f2", "v2", IssueStatus.AFFECTED));
-    expect(result).toHaveLength(2);
+  it("uses the Issue status when the asset has no exception", () => {
+    expect(
+      effectiveStatus(
+        AffectedStatus.AFFECTED,
+        IssueStatus.NOT_AFFECTED,
+        undefined,
+      ),
+    ).toBe(AffectedStatus.NOT_AFFECTED);
   });
 
-  it("keeps a FIXED override even though the fleet issue is AFFECTED", () => {
-    const result = mergeEffectiveIssues(
-      [issue("f1", "v1", IssueStatus.AFFECTED)],
-      [issue("o1", "v1", IssueStatus.FIXED)],
-    );
-    expect(result).toEqual([issue("o1", "v1", IssueStatus.FIXED)]);
-  });
-
-  it("keeps an override whose vulnerability has no fleet issue", () => {
-    const result = mergeEffectiveIssues(
-      [],
-      [issue("o1", "v9", IssueStatus.AFFECTED)],
-    );
-    expect(result).toEqual([issue("o1", "v9", IssueStatus.AFFECTED)]);
-  });
-
-  it("collapses duplicate fleet issues for one vulnerability to the most severe status", () => {
-    const result = mergeEffectiveIssues(
-      [
-        issue("f1", "v1", IssueStatus.NOT_AFFECTED),
-        issue("f2", "v1", IssueStatus.AFFECTED),
-        issue("f3", "v1", IssueStatus.UNDER_INVESTIGATION),
-      ],
-      [],
-    );
-    expect(result).toEqual([issue("f2", "v1", IssueStatus.AFFECTED)]);
-  });
-
-  it("breaks a status tie deterministically by lowest id", () => {
-    const result = mergeEffectiveIssues(
-      [
-        issue("f2", "v1", IssueStatus.AFFECTED),
-        issue("f1", "v1", IssueStatus.AFFECTED),
-      ],
-      [],
-    );
-    expect(result).toEqual([issue("f1", "v1", IssueStatus.AFFECTED)]);
-  });
-
-  it("returns empty for empty inputs", () => {
-    expect(mergeEffectiveIssues([], [])).toEqual([]);
+  it("uses the Affected status when nothing else is set", () => {
+    expect(
+      effectiveStatus(AffectedStatus.UNDER_INVESTIGATION, null, undefined),
+    ).toBe(AffectedStatus.UNDER_INVESTIGATION);
   });
 });

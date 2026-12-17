@@ -10,8 +10,8 @@ import {
 } from "@/features/integrations/core/urls";
 import type { LockedField } from "@/features/work-orders/locked-fields";
 import {
-  AssetStatus,
   AffectedStatus,
+  AssetStatus,
   NotificationType,
   ObservationKind,
   PlatformEnum,

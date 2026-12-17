@@ -8,8 +8,8 @@ const { mockPrisma, mockUpsertFeedRecord } = vi.hoisted(() => ({
     vulnerability: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
-      update: vi.fn(),
     },
+    issue: { updateMany: vi.fn() },
     metric: { findFirst: vi.fn() },
   },
   mockUpsertFeedRecord: vi.fn(),
@@ -156,8 +156,8 @@ describe("enrichVulnerability", () => {
       cve: CVE,
       metric: { source: "CISA_KEV", inKev: true },
     });
-    expect(mockPrisma.vulnerability.update).toHaveBeenCalledWith({
-      where: { id: "v-1" },
+    expect(mockPrisma.issue.updateMany).toHaveBeenCalledWith({
+      where: { affected: { vulnerabilityId: "v-1" } },
       data: { priority: "Critical" },
     });
     expect(result).toMatchObject({ enriched: true, priority: "Critical" });
@@ -203,7 +203,7 @@ describe("enrichVulnerability", () => {
       ([input]) => input.metric.source,
     );
     expect(sources).toEqual(["CISA_KEV"]);
-    const { data } = mockPrisma.vulnerability.update.mock.calls[0][0];
+    const { data } = mockPrisma.issue.updateMany.mock.calls[0][0];
     expect(data).toEqual({ priority: "Unsorted" });
   });
 
@@ -213,7 +213,7 @@ describe("enrichVulnerability", () => {
 
     await run({ vulnerabilityId: "v-1", kevIds: [] });
 
-    const { data } = mockPrisma.vulnerability.update.mock.calls[0][0];
+    const { data } = mockPrisma.issue.updateMany.mock.calls[0][0];
     expect(data.priority).toBe("Monitor");
   });
 

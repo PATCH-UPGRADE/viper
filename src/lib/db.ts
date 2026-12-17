@@ -82,13 +82,3 @@ const prisma: ExtendedPrismaClient =
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 
 export default prisma;
-
-// TODO: these should eventually get moved to /types.ts
-// However, I'm not touching them now becuase I think we're retiring everything these are currently
-// being used for (VulnerabilityItem / VulnerabilityDrawer)
-export type VulnerabilityWithIssues = Prisma.VulnerabilityGetPayload<{
-  include: {
-    issues: true;
-    deviceGroupMatchings: true;
-  };
-}>;

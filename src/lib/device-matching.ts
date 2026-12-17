@@ -1,5 +1,5 @@
 import semver from "semver";
-import { IssueStatus, type Prisma, VersionStatus } from "@/generated/prisma";
+import { AffectedStatus, type Prisma, VersionStatus } from "@/generated/prisma";
 
 // ============================================================================
 // VERS version-range support
@@ -171,10 +171,83 @@ export function matchingVersionFields(matching: {
  * means the source gave no version, so its devices are possibly at risk, not
  * known to be at risk: they show under investigation instead of affected.
  */
-export function baselineIssueStatus(versionStatus: VersionStatus): IssueStatus {
+export function baselineIssueStatus(
+  versionStatus: VersionStatus,
+): AffectedStatus {
   return versionStatus === VersionStatus.UNKNOWN
-    ? IssueStatus.UNDER_INVESTIGATION
-    : IssueStatus.AFFECTED;
+    ? AffectedStatus.UNDER_INVESTIGATION
+    : AffectedStatus.AFFECTED;
+}
+
+export type MatchingIdentity = MatchingLike & {
+  versionStatus: VersionStatus;
+  versionName: string | null;
+};
+
+function coversAllVersions(m: MatchingIdentity) {
+  return m.versionId === null && m.versionRange === null;
+}
+
+function listedVersions(m: MatchingIdentity): string[] | null {
+  if (m.versionId !== null)
+    return m.versionName === null ? null : [m.versionName];
+  if (m.versionRange === null) return null;
+  const parsed = parseVers(m.versionRange);
+  if (!parsed || parsed.scheme !== "generic") return null;
+  if (parsed.constraints.some((c) => c.operator !== "=")) return null;
+  return parsed.constraints.map((c) => c.version);
+}
+
+export function unionMatching(
+  current: MatchingIdentity,
+  incoming: MatchingIdentity,
+): Omit<MatchingIdentity, "versionName"> | null {
+  const base = {
+    manufacturerId: current.manufacturerId,
+    productId: current.productId,
+    versionId: null,
+    versionRange: null,
+  };
+
+  if (coversAllVersions(current) || coversAllVersions(incoming)) {
+    const isKnownAll = (m: MatchingIdentity) =>
+      coversAllVersions(m) && m.versionStatus !== VersionStatus.UNKNOWN;
+    const known = isKnownAll(current) || isKnownAll(incoming);
+    if (coversAllVersions(current) && (isKnownAll(current) || !known))
+      return current;
+    return {
+      ...base,
+      versionStatus: known ? VersionStatus.KNOWN : VersionStatus.UNKNOWN,
+    };
+  }
+
+  const currentVersions = listedVersions(current);
+  const incomingVersions = listedVersions(incoming);
+  if (currentVersions === null || incomingVersions === null) {
+    // A real range on either side. Already covered only if the range admits the exact version.
+    if (
+      current.versionRange !== null &&
+      incomingVersions?.length === 1 &&
+      versSatisfies(incomingVersions[0], current.versionRange)
+    ) {
+      return current;
+    }
+    return null;
+  }
+
+  const versions = [...new Set([...currentVersions, ...incomingVersions])];
+  const union = versions.sort(
+    (a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }) ||
+      (a < b ? -1 : a > b ? 1 : 0),
+  );
+
+  if (union.length === currentVersions.length) return current;
+  return {
+    ...base,
+    versionRange: `vers:generic/${union.join("|")}`,
+    versionStatus: VersionStatus.KNOWN,
+  };
 }
 
 /**

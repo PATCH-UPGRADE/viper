@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   baselineIssueStatus,
+  type MatchingIdentity,
   matchingAppliesToDevice,
   matchingVersionFields,
   parseVers,
   resolveMatches,
+  unionMatching,
   versSatisfies,
 } from "../device-matching";
 
@@ -283,5 +285,98 @@ describe("baselineIssueStatus", () => {
     for (const status of ["KNOWN", "NOT_APPLICABLE", "UNSURE"] as const) {
       expect(baselineIssueStatus(status)).toBe("AFFECTED");
     }
+  });
+});
+
+describe("unionMatching", () => {
+  const product = { manufacturerId: "mf-1", productId: "p-1" };
+  const exact = (versionName: string): MatchingIdentity => ({
+    ...product,
+    versionId: `ver-${versionName}`,
+    versionRange: null,
+    versionStatus: "KNOWN",
+    versionName,
+  });
+  const range = (versionRange: string): MatchingIdentity => ({
+    ...product,
+    versionId: null,
+    versionRange,
+    versionStatus: "KNOWN",
+    versionName: null,
+  });
+  const everyVersion: MatchingIdentity = {
+    ...product,
+    versionId: null,
+    versionRange: null,
+    versionStatus: "KNOWN",
+    versionName: null,
+  };
+  const noVersion: MatchingIdentity = {
+    ...everyVersion,
+    versionStatus: "UNKNOWN",
+  };
+
+  it("lists two exact versions in one generic range", () => {
+    expect(unionMatching(exact("9.33"), exact("12.1"))).toEqual({
+      ...product,
+      versionId: null,
+      versionRange: "vers:generic/9.33|12.1",
+      versionStatus: "KNOWN",
+    });
+  });
+
+  it("appends a third version to the list", () => {
+    expect(
+      unionMatching(range("vers:generic/9.33|12.1"), exact("12.3"))
+        ?.versionRange,
+    ).toBe("vers:generic/9.33|12.1|12.3");
+  });
+
+  it("returns the current rule when it already lists the version", () => {
+    const current = range("vers:generic/9.33|12.1");
+    expect(unionMatching(current, exact("12.1"))).toBe(current);
+  });
+
+  it("lets every version absorb anything", () => {
+    expect(unionMatching(everyVersion, exact("9.33"))).toBe(everyVersion);
+    expect(unionMatching(exact("9.33"), everyVersion)).toEqual({
+      ...product,
+      versionId: null,
+      versionRange: null,
+      versionStatus: "KNOWN",
+    });
+  });
+
+  it("widens an exact version and no version to the product, UNKNOWN", () => {
+    expect(unionMatching(noVersion, exact("9.33"))).toBe(noVersion);
+    expect(unionMatching(exact("9.33"), noVersion)).toEqual({
+      ...product,
+      versionId: null,
+      versionRange: null,
+      versionStatus: "UNKNOWN",
+    });
+  });
+
+  it("can't join a semver range and a version outside it", () => {
+    expect(
+      unionMatching(range("vers:semver/>=8.0|<8.2"), exact("9.0")),
+    ).toBeNull();
+  });
+
+  it("returns a semver range that already admits the version", () => {
+    const current = range("vers:semver/>=8.0|<8.2");
+    expect(unionMatching(current, exact("8.1"))).toBe(current);
+  });
+
+  it("gives the same range whichever version came first", () => {
+    expect(unionMatching(exact("12.1"), exact("9.33"))?.versionRange).toBe(
+      "vers:generic/9.33|12.1",
+    );
+  });
+
+  it("orders versions that compare equal as numbers the same way every time", () => {
+    expect(unionMatching(exact("1"), exact("01"))?.versionRange).toBe(
+      unionMatching(exact("01"), exact("1"))?.versionRange,
+    );
   });
 });

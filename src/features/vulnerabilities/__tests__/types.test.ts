@@ -128,10 +128,21 @@ describe("toVulnerabilityRecordResponse", () => {
         updatedAt: at,
       },
       externalMapping: null,
+      affectedReports: [
+        {
+          affectedId: "affected-1",
+          status: "AFFECTED",
+          justification: null,
+          impactStatement: null,
+          fixedVersions: [],
+        },
+      ],
       createdAt: at,
       updatedAt: at,
     });
-
+    expect(response.affected).toEqual([
+      expect.objectContaining({ affectedId: "affected-1", status: "AFFECTED" }),
+    ]);
     expect(response.metrics).toEqual([
       expect.objectContaining({ type: "CVSS_V3_1", score: 8.1 }),
     ]);

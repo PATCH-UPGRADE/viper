@@ -1,14 +1,16 @@
 import type { inferOutput } from "@trpc/tanstack-react-query";
 import { z } from "zod";
-import { deviceTypeLabelSelect } from "@/features/assets/utils";
+
 import { externalMappingSelect } from "@/features/integrations/core/urls";
 import {
+  AffectedStatus,
   type Metric,
   MetricType,
   PlatformEnum,
   Priority,
   type Prisma,
   Severity,
+  VexJustification,
   VulnerabilitySource,
 } from "@/generated/prisma";
 import {
@@ -69,6 +71,28 @@ export const ta3SubmissionInputSchema = z.object({
   deviceArtifactId: z.string().min(1).nullish(),
 });
 
+export const affectedInputSchema = deviceInputSchema
+  .extend({
+    status: z
+      .enum(AffectedStatus)
+      .optional()
+      .describe(
+        "Omitted: AFFECTED, or UNDER_INVESTIGATION when version is { status: UNKNOWN }.",
+      ),
+    justification: z
+      .enum(VexJustification)
+      .nullish()
+      .describe("Required when status is NOT_AFFECTED, and only allowed then."),
+    impactStatement: z.string().min(1).nullish(),
+    fixedVersions: z.array(z.string().min(1)).optional(),
+  })
+  .refine((a) => (a.status === "NOT_AFFECTED") === Boolean(a.justification), {
+    message:
+      "justification is required with NOT_AFFECTED, and only allowed then",
+    path: ["justification"],
+  })
+  .meta({ id: "AffectedInput" });
+
 /**
  * One source's statement about a vulnerability. The vulnerability is found by `identifiers`, or
  * created when none of them is known yet.
@@ -85,8 +109,8 @@ export const vulnerabilityRecordInputSchema = z.object({
   details: z.string().min(1).nullish(),
   publishedAt: publishedAtSchema.nullish(),
   metrics: z.array(metricInputSchema).optional(),
-  devices: z
-    .array(deviceInputSchema)
+  affected: z
+    .array(affectedInputSchema)
     .min(1, "At least one device is required")
     .describe(
       "The affected devices. Each one names its version, a VERS range, or every version with vers:all/*.",
@@ -213,6 +237,13 @@ export const externalMappingResponseSchema = z.object({
   }),
 });
 
+export const affectedReportResponseSchema = z.object({
+  affectedId: z.string(),
+  status: z.enum(AffectedStatus),
+  justification: z.enum(VexJustification).nullable(),
+  impactStatement: z.string().nullable(),
+  fixedVersions: z.array(z.string()),
+});
 // TODO VW-541: devices move to AffectedReport, and show up in this response through it.
 export const vulnerabilityRecordResponseSchema = z.object({
   id: z.string(),
@@ -224,6 +255,7 @@ export const vulnerabilityRecordResponseSchema = z.object({
   publishedAt: z.date().nullable(),
   userId: z.string().nullable(),
   metrics: z.array(metricResponseSchema),
+  affected: z.array(affectedReportResponseSchema),
   ta3Submission: ta3SubmissionResponseSchema.nullable(),
   externalMapping: externalMappingResponseSchema.nullable(),
   createdAt: z.date(),
@@ -244,6 +276,16 @@ export const vulnerabilityRecordInclude = {
   metrics: { orderBy: { createdAt: "asc" } },
   ta3Submission: true,
   externalMapping: externalMappingSelect,
+  affectedReports: {
+    select: {
+      affectedId: true,
+      status: true,
+      justification: true,
+      impactStatement: true,
+      fixedVersions: true,
+    },
+    orderBy: { createdAt: "asc" },
+  },
 } satisfies Prisma.VulnerabilityRecordInclude;
 
 export const ta3SubmissionInclude = {
@@ -259,6 +301,7 @@ export function toVulnerabilityRecordResponse(
   return {
     ...record,
     metrics: record.metrics.map(toMetricResponse),
+    affected: record.affectedReports,
     ta3Submission: record.ta3Submission && {
       ...record.ta3Submission,
       vulnerabilityId: record.vulnerabilityId,
@@ -277,6 +320,21 @@ export const vulnerabilityRecordWithUserResponseSchema =
     user: userSchema.nullable(),
   });
 
+export const affectedResponseSchema = z.object({
+  id: z.string(),
+  deviceGroupMatchingId: z.string(),
+  status: z.enum(AffectedStatus),
+  reports: z.array(
+    z.object({
+      recordId: z.string(),
+      status: z.enum(AffectedStatus),
+      justification: z.enum(VexJustification).nullable(),
+      impactStatement: z.string().nullable(),
+      fixedVersions: z.array(z.string()),
+    }),
+  ),
+});
+
 export const vulnerabilityResponseSchema = z.object({
   id: z.string(),
   displayId: z.string(), // best human-facing ID: CVE > GHSA > other > VIPER-
@@ -287,7 +345,7 @@ export const vulnerabilityResponseSchema = z.object({
   identifiers: z.array(vulnerabilityIdentifierResponseSchema),
   // TODO: VW-541 show metrics per product (Affected) instead of per record
   records: z.array(vulnerabilityRecordWithUserResponseSchema),
-  // TODO: VW-541 replaced by Affected
+  affected: z.array(affectedResponseSchema),
   deviceGroupMatchings: z.array(deviceGroupMatchingResponseSchema),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -325,8 +383,22 @@ export const vulnerabilityInclude = {
     include: recordWithUserInclude,
     orderBy: { createdAt: "asc" },
   },
-  // TODO: VW-541 replaced by Affected
-  deviceGroupMatchings: deviceGroupMatchingInclude,
+  affected: {
+    include: {
+      deviceGroupMatching: deviceGroupMatchingInclude,
+      reports: {
+        select: {
+          recordId: true,
+          status: true,
+          justification: true,
+          impactStatement: true,
+          fixedVersions: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  },
 } satisfies Prisma.VulnerabilityInclude;
 
 /** A vulnerability's records with their owners, Decimals converted to numbers. */
@@ -350,6 +422,15 @@ export function toVulnerabilityResponse(
   return {
     ...vulnerability,
     records: toRecordsWithUser(vulnerability.records),
+    deviceGroupMatchings: vulnerability.affected.map(
+      (a) => a.deviceGroupMatching,
+    ),
+    affected: vulnerability.affected.map((a) => ({
+      id: a.id,
+      deviceGroupMatchingId: a.deviceGroupMatchingId,
+      status: a.status,
+      reports: a.reports,
+    })),
   };
 }
 
@@ -358,16 +439,10 @@ export const vulnerabilityByPriorityInclude = {
     include: recordWithUserInclude,
     orderBy: { createdAt: "asc" },
   },
-  deviceGroupMatchings: deviceGroupMatchingInclude,
-  issues: {
+  affected: {
     include: {
-      asset: {
-        select: {
-          id: true,
-          location: true,
-          product: { select: deviceTypeLabelSelect },
-        },
-      },
+      deviceGroupMatching: deviceGroupMatchingInclude,
+      issue: { include: { assets: true } },
     },
   },
   remediations: {
@@ -375,7 +450,7 @@ export const vulnerabilityByPriorityInclude = {
   },
   _count: {
     select: {
-      issues: true,
+      affected: true,
       remediations: true,
     },
   },
@@ -390,9 +465,22 @@ export function toPrioritizedVulnerability(
     include: typeof vulnerabilityByPriorityInclude;
   }>,
 ) {
+  const issues = [];
+  for (const { issue, status, deviceGroupMatching } of vulnerability.affected) {
+    if (issue === null) continue;
+    issues.push({
+      ...issue,
+      effectiveStatus: issue.status ?? status,
+      affected: { status, deviceGroupMatching },
+    });
+  }
   return {
     ...vulnerability,
     records: toRecordsWithUser(vulnerability.records),
+    deviceGroupMatchings: vulnerability.affected.map(
+      (a) => a.deviceGroupMatching,
+    ),
+    issues,
   };
 }
 

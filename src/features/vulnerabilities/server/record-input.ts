@@ -3,11 +3,13 @@ import "server-only";
 import { TRPCError } from "@trpc/server";
 import { type Prisma, VulnerabilitySource } from "@/generated/prisma";
 import { asDate } from "@/lib/date-utils";
-import { devicesToMatchingConnect } from "@/lib/router-utils";
+import { baselineIssueStatus } from "@/lib/device-matching";
+import { resolveMatchingIdentity } from "@/lib/router-utils";
 import type {
   VulnerabilityRecordInput,
   VulnerabilityRecordUpdateInput,
 } from "../types";
+import type { ReportInput } from "./affected";
 import type {
   VulnerabilityRecordData,
   VulnerabilityRecordPatch,
@@ -40,11 +42,21 @@ function resolveSource(
 
 /** Resolve each device to a shared DeviceGroupMatching. */
 async function resolveDevices(
-  devices: VulnerabilityRecordInput["devices"] | undefined,
-): Promise<string[] | undefined> {
+  devices: VulnerabilityRecordInput["affected"] | undefined,
+): Promise<ReportInput[] | undefined> {
   if (!devices) return undefined;
-  const connect = await devicesToMatchingConnect(devices);
-  return connect.map(({ id }) => id);
+  const reports: ReportInput[] = [];
+  for (const device of devices) {
+    const matching = await resolveMatchingIdentity(device);
+    reports.push({
+      matching,
+      status: device.status ?? baselineIssueStatus(matching.versionStatus),
+      justification: device.justification ?? null,
+      impactStatement: device.impactStatement ?? null,
+      fixedVersions: device.fixedVersions ?? [],
+    });
+  }
+  return reports;
 }
 
 function toSubmission(
@@ -73,7 +85,7 @@ export async function recordDataFromInput(
     details: input.details,
     publishedAt: asDate(input.publishedAt),
     metrics: input.metrics,
-    deviceGroupMatchingIds: await resolveDevices(input.devices),
+    reports: await resolveDevices(input.affected),
     ta3Submission: toSubmission(input.ta3Submission),
     userId: options.userId,
   };
@@ -91,7 +103,7 @@ export async function recordPatchFromInput(
     publishedAt:
       input.publishedAt === undefined ? undefined : asDate(input.publishedAt),
     metrics: input.metrics,
-    deviceGroupMatchingIds: await resolveDevices(input.devices),
+    reports: await resolveDevices(input.affected),
     ta3Submission: toSubmission(input.ta3Submission),
   };
 }

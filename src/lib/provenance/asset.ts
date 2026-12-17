@@ -38,7 +38,7 @@ const fields = {
   version: "ignored",
 
   // Rows of other models that point at the asset.
-  issues: "ignored",
+  issueAssets: "ignored",
   externalMappings: "ignored",
   assetTickets: "ignored",
   sourceRecordMappings: "ignored",

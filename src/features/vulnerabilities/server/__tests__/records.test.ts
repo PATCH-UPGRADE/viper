@@ -39,24 +39,9 @@ const { db, identifiers, sendWebhooks, send, SUBMITTED_AT } = vi.hoisted(() => {
     vulnerability: {
       create: vi.fn(),
       updateMany: vi.fn(async () => ({ count: 1 })),
-      // Returns the matchings the update connected. "m-2" is a matching with an UNKNOWN version.
-      update: vi.fn(
-        async ({
-          data,
-        }: {
-          data: {
-            deviceGroupMatchings?: { connect: { id: string }[] };
-            [key: string]: unknown;
-          };
-        }) => ({
-          deviceGroupMatchings: (data.deviceGroupMatchings?.connect ?? []).map(
-            ({ id }) => ({
-              id,
-              versionStatus: id === "m-2" ? "UNKNOWN" : "KNOWN",
-            }),
-          ),
-        }),
-      ),
+      update: vi.fn<
+        (args: { data: Record<string, unknown> }) => Promise<object>
+      >(async () => ({})),
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     vulnerabilityRecord: {
@@ -84,7 +69,6 @@ const { db, identifiers, sendWebhooks, send, SUBMITTED_AT } = vi.hoisted(() => {
         updatedAt: SUBMITTED_AT,
       })),
     },
-    issue: { createMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(db)),
   };
   return {
@@ -96,10 +80,15 @@ const { db, identifiers, sendWebhooks, send, SUBMITTED_AT } = vi.hoisted(() => {
   };
 });
 
+const affected = vi.hoisted(() => ({
+  replaceRecordReports: vi.fn(async () => {}),
+}));
+
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ default: db }));
 vi.mock("@/lib/prisma-client-extensions", () => ({ sendWebhooks }));
 vi.mock("@/inngest/client", () => ({ inngest: { send } }));
+vi.mock("../affected", () => affected);
 
 import {
   createVulnerabilityRecord,
@@ -120,12 +109,24 @@ function createsVulnerability(id: string) {
   });
 }
 
+const REPORT = {
+  matching: {
+    manufacturerId: "mf-1",
+    productId: "p-1",
+    versionId: "ver-1",
+    versionRange: null,
+    versionStatus: "KNOWN" as const,
+    versionName: "8.1",
+  },
+  status: "AFFECTED" as const,
+};
+
 const ta3 = (overrides = {}) => ({
   source: "TA3" as const,
   identifiers: ["cve-2024-1234"],
   details: "Buffer overflow",
   metrics: [{ type: "CVSS_V3_1" as const, score: 9.8 }],
-  deviceGroupMatchingIds: ["m-1", "m-2"],
+  reports: [REPORT],
   ta3Submission: {
     sarif: SARIF,
     narrative: "How it's exploited",
@@ -174,30 +175,19 @@ describe("createVulnerabilityRecord", () => {
     });
   });
 
-  it("attaches the devices and opens their baseline Issues", async () => {
+  it("writes the record's reports after the record", async () => {
     createsVulnerability("v-1");
 
     await createVulnerabilityRecord(ta3());
-
-    const [{ data }] = db.vulnerability.update.mock.calls[0];
-    expect(data.deviceGroupMatchings).toEqual({
-      connect: [{ id: "m-1" }, { id: "m-2" }],
-    });
-    expect(db.issue.createMany).toHaveBeenCalledWith({
-      data: [
-        {
-          vulnerabilityId: "v-1",
-          deviceGroupMatchingId: "m-1",
-          status: "AFFECTED",
-        },
-        {
-          vulnerabilityId: "v-1",
-          deviceGroupMatchingId: "m-2",
-          status: "UNDER_INVESTIGATION",
-        },
-      ],
-      skipDuplicates: true,
-    });
+    expect(affected.replaceRecordReports).toHaveBeenCalledWith(
+      db,
+      "rec-1",
+      "v-1",
+      [REPORT],
+    );
+    expect(
+      db.vulnerabilityRecord.create.mock.invocationCallOrder[0],
+    ).toBeLessThan(affected.replaceRecordReports.mock.invocationCallOrder[0]);
   });
 
   it("adds a second record for a known CVE to the same vulnerability", async () => {
@@ -393,7 +383,7 @@ describe("refreshing the vulnerability", () => {
 });
 
 describe("updateVulnerabilityRecord", () => {
-  it("replaces the record's metrics and adds devices", async () => {
+  it("replaces the record's metrics and its reports", async () => {
     db.vulnerabilityRecord.findUnique.mockResolvedValueOnce({
       vulnerabilityId: "v-1",
       source: "TA3",
@@ -402,7 +392,7 @@ describe("updateVulnerabilityRecord", () => {
     await updateVulnerabilityRecord("rec-1", {
       summary: "New summary",
       metrics: [{ type: "CVSS_V3_1", score: 4 }],
-      deviceGroupMatchingIds: ["m-3"],
+      reports: [REPORT],
     });
 
     expect(db.metric.deleteMany).toHaveBeenCalledWith({
@@ -415,16 +405,12 @@ describe("updateVulnerabilityRecord", () => {
         create: [expect.objectContaining({ score: 4, severity: "Medium" })],
       },
     });
-    expect(db.issue.createMany).toHaveBeenCalledWith({
-      data: [
-        {
-          vulnerabilityId: "v-1",
-          deviceGroupMatchingId: "m-3",
-          status: "AFFECTED",
-        },
-      ],
-      skipDuplicates: true,
-    });
+    expect(affected.replaceRecordReports).toHaveBeenCalledWith(
+      db,
+      "rec-1",
+      "v-1",
+      [REPORT],
+    );
   });
 
   it("keeps the metrics when none are given", async () => {
@@ -436,6 +422,7 @@ describe("updateVulnerabilityRecord", () => {
     await updateVulnerabilityRecord("rec-1", { summary: "New summary" });
 
     expect(db.metric.deleteMany).not.toHaveBeenCalled();
+    expect(affected.replaceRecordReports).not.toHaveBeenCalled();
   });
 
   it("rejects a TA3 submission on a record that isn't TA3", async () => {

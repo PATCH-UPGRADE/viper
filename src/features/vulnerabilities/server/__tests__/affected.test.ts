@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AffectedStatus, VulnerabilitySource } from "@/generated/prisma";
+import {
+  type AffectedStatus,
+  type VulnerabilitySource,
+} from "@/generated/prisma";
 
 const mocks = vi.hoisted(() => ({
   findOrCreateMatching: vi.fn(async () => "m-wide"),
@@ -93,13 +96,20 @@ const exact = (name: string) => ({
   versionName: name,
 });
 /** An Affected row as affectedRowFor loads it. */
-const productRow = (id: string, name: string) => ({
+const productRow = (
+  id: string,
+  name: string,
+  reports: { status: string; justification: string | null }[] = [
+    { status: "AFFECTED", justification: null },
+  ],
+) => ({
   id,
   deviceGroupMatching: {
     id: `m-${name}`,
     ...exact(name),
     version: { canonicalName: name },
   },
+  reports,
 });
 
 const NO_STATE = {
@@ -202,6 +212,30 @@ describe("replaceRecordReports", () => {
     });
     expect(tx.affected.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({ where: { id: { in: ["a-1", "a-2"] } } }),
+    );
+  });
+
+  it("gives a version its own row when the row's reports say something else", async () => {
+    productRows = [
+      productRow("a-1", "7", [
+        { status: "NOT_AFFECTED", justification: "COMPONENT_NOT_PRESENT" },
+      ]),
+    ];
+
+    await run((t) =>
+      replaceRecordReports(t, "rec-2", "v-1", [
+        { matching: exact("8"), status: "AFFECTED" },
+      ]),
+    );
+
+    expect(tx.affected.update).not.toHaveBeenCalled();
+    expect(tx.affected.create).toHaveBeenCalled();
+    expect(tx.affectedReport.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          affectedId_recordId: { affectedId: "a-new", recordId: "rec-2" },
+        },
+      }),
     );
   });
 });

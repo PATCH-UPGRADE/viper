@@ -367,4 +367,15 @@ describe("unionMatching", () => {
     const current = range("vers:semver/>=8.0|<8.2");
     expect(unionMatching(current, exact("8.1"))).toBe(current);
   });
+  it("gives the same range whichever version came first", () => {
+    expect(unionMatching(exact("12.1"), exact("9.33"))?.versionRange).toBe(
+      "vers:generic/9.33|12.1",
+    );
+  });
+
+  it("orders versions that compare equal as numbers the same way every time", () => {
+    expect(unionMatching(exact("1"), exact("01"))?.versionRange).toBe(
+      unionMatching(exact("01"), exact("1"))?.versionRange,
+    );
+  });
 });

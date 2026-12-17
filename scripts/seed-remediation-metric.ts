@@ -237,15 +237,15 @@ async function seedFixture(userId: string) {
         severity: Severity.High,
       },
     ],
-    reports: [
-      {
-        matching: {
-          ...matchingIdentity,
-          versionStatus: VersionStatus.KNOWN,
-          versionName: version.canonicalName,
-        },
-        status: baselineIssueStatus(VersionStatus.KNOWN),
-      },
+    reports: [ 
+      { 
+        matching: { 
+          ...matchingIdentity, 
+          versionStatus: VersionStatus.KNOWN, 
+          versionName: version.canonicalName, 
+        }, 
+        status: baselineIssueStatus(VersionStatus.KNOWN), 
+      }, 
     ],
     userId: null,
   });
@@ -272,17 +272,23 @@ async function printSummaryAndAssert() {
 
   const vulnerability = await prisma.vulnerability.findFirst({
     where: FIXTURE_VULNERABILITY_WHERE,
-    include: { deviceGroupMatchings: true, issues: true },
+    include: { 
+      affected: { 
+        include: { issue: { include: { _count: { select: { assets: true } } } } }, 
+      }, 
+    },
   });
   if (!vulnerability) throw new Error(`${FIXTURE_CVE} missing after seeding.`);
 
-  const matchings = vulnerability.deviceGroupMatchings.length;
-  const baseline = vulnerability.issues.filter(
-    (issue) => issue.deviceGroupMatchingId !== null,
-  ).length;
-  const assetLevel = vulnerability.issues.filter(
-    (issue) => issue.assetId !== null,
-  ).length;
+const matchings = vulnerability.affected.length; 
+  // The Issue on each Affected row, and the IssueAsset rows on those Issues 
+  let baseline = 0; 
+  let assetLevel = 0; 
+  for (const affected of vulnerability.affected) { 
+    if (affected.issue === null) continue; 
+    baseline += 1; 
+    assetLevel += affected.issue._count.assets; 
+  } 
   const assetRecords = await prisma.asset.findMany({
     where: { serialNumber: { in: ASSET_SPECS.map((s) => s.serialNumber) } },
     select: { id: true, serialNumber: true },

@@ -2,6 +2,7 @@
   Warnings:
 
   - The values [AFFECTED,UNDER_INVESTIGATION] on the enum `IssueStatus` will be removed. If these variants are still used in the database, this will fail.
+  - You are about to drop the column `assetId` on the `issue` table. All the data in the column will be lost.
   - You are about to drop the column `deviceGroupMatchingId` on the `issue` table. All the data in the column will be lost.
   - You are about to drop the column `notAffectedJustification` on the `issue` table. All the data in the column will be lost.
   - You are about to drop the column `vulnerabilityId` on the `issue` table. All the data in the column will be lost.
@@ -12,7 +13,6 @@
 
 */
 DELETE FROM "issue";
-
 -- CreateEnum
 CREATE TYPE "IssueJustification" AS ENUM ('HOSPITAL_COMPENSATING_CONTROL', 'HOSPITAL_ACCEPTS_RISK');
 
@@ -66,7 +66,8 @@ DROP INDEX "issue_vulnerabilityId_idx";
 DROP INDEX "vulnerability_priority_idx";
 
 -- AlterTable
-ALTER TABLE "issue" DROP COLUMN "deviceGroupMatchingId",
+ALTER TABLE "issue" DROP COLUMN "assetId",
+DROP COLUMN "deviceGroupMatchingId",
 DROP COLUMN "notAffectedJustification",
 DROP COLUMN "vulnerabilityId",
 ADD COLUMN     "affectedId" TEXT NOT NULL,
@@ -150,9 +151,6 @@ ALTER TABLE "metric" ADD CONSTRAINT "metric_affectedId_fkey" FOREIGN KEY ("affec
 
 -- AddForeignKey
 ALTER TABLE "issue" ADD CONSTRAINT "issue_affectedId_fkey" FOREIGN KEY ("affectedId") REFERENCES "affected"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "issue" ADD CONSTRAINT "issue_assetId_fkey" FOREIGN KEY ("assetId") REFERENCES "asset"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "affected" ADD CONSTRAINT "affected_vulnerabilityId_fkey" FOREIGN KEY ("vulnerabilityId") REFERENCES "vulnerability"("id") ON DELETE CASCADE ON UPDATE CASCADE;

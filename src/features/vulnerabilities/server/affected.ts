@@ -73,8 +73,9 @@ const matchingIdentityInclude = {
 async function affectedRowFor(
   tx: TransactionClient,
   vulnerabilityId: string,
-  incoming: MatchingIdentity,
+  report: ReportInput,
 ) {
+  const incoming = report.matching;
   const rows = await tx.affected.findMany({
     where: {
       vulnerabilityId,
@@ -83,7 +84,10 @@ async function affectedRowFor(
         productId: incoming.productId,
       },
     },
-    include: matchingIdentityInclude,
+    include: {
+      ...matchingIdentityInclude,
+      reports: { select: { status: true, justification: true } },
+    },
     orderBy: { createdAt: "asc" },
   });
 
@@ -95,6 +99,15 @@ async function affectedRowFor(
     const union = unionMatching(current, incoming);
     if (union === null) continue;
     if (union === current) return row.id;
+
+    // widen only when every report on the row says what this one says. otherwise
+    // the new version get its own row, so its status isn't behind another version
+    const sameClaim = row.reports.every(
+      (r) =>
+        r.status === report.status &&
+        r.justification === (report.justification ?? null),
+    );
+    if (!sameClaim) continue;
 
     const widenedId = await findOrCreateMatching(union);
     const clash = await tx.affected.findUnique({
@@ -137,11 +150,7 @@ export async function replaceRecordReports(
   const touched = new Set<string>();
 
   for (const report of reports) {
-    const affectedId = await affectedRowFor(
-      tx,
-      vulnerabilityId,
-      report.matching,
-    );
+    const affectedId = await affectedRowFor(tx, vulnerabilityId, report);
     touched.add(affectedId);
 
     const fields = {

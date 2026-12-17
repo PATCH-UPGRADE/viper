@@ -188,9 +188,7 @@ export async function createVulnerabilityRecord(data: VulnerabilityRecordData) {
       record.ta3Submission.createdAt,
     );
   }
-  await prisma.$transaction((tx) =>
-    replaceRecordReports(tx, record.id, vulnerabilityId, data.reports ?? []),
-  );
+
   await refreshVulnerability(vulnerabilityId);
   // Sent here, after the record and its metrics commit, because enrichment reads the CVSS metric.
   if (created) {

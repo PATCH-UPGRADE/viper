@@ -235,7 +235,11 @@ export function unionMatching(
     return null;
   }
 
-  const union = [...new Set([...currentVersions, ...incomingVersions])];
+  const versions = [...new Set([...currentVersions, ...incomingVersions])];
+  const union = versions.sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true }),
+  );
+
   if (union.length === currentVersions.length) return current;
   return {
     ...base,

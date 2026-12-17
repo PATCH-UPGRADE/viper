@@ -2,9 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const db = vi.hoisted(() => ({
-  asset: { findFirst: vi.fn() },
-  externalAssetMapping: { findFirst: vi.fn() },
+const { db, lockEntity } = vi.hoisted(() => ({
+  db: {
+    asset: { findMany: vi.fn() },
+    externalAssetMapping: { findFirst: vi.fn() },
+  },
+  lockEntity: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ default: db }));
 vi.mock("@/features/integrations/core/sync/created-assets", () => ({
@@ -13,6 +16,7 @@ vi.mock("@/features/integrations/core/sync/created-assets", () => ({
 vi.mock("@/features/integrations/core/sync/upsert", () => ({
   processIntegrationSync: vi.fn(),
 }));
+vi.mock("@/lib/provenance/write", () => ({ lockEntity }));
 vi.mock("@/lib/router-utils", () => ({ resolveDevice: vi.fn() }));
 vi.mock("@/features/assets/server/inventory-events", () => ({
   emitInventoryChanged: vi.fn(),
@@ -24,6 +28,7 @@ import {
   processIntegrationSync,
   type TrackedSyncConfig,
 } from "@/features/integrations/core/sync/upsert";
+import type { ProvenanceTransaction } from "@/lib/provenance/types";
 import { resolveDevice } from "@/lib/router-utils";
 import type { OrdrAssetItem, OrdrDevice } from "../devices";
 import { syncAssets } from "../sync";
@@ -45,19 +50,25 @@ const device = {
   versionStatus: "KNOWN" as const,
 };
 const unmapped = { externalMappings: { none: { integrationId: "int-1" } } };
-const macCondition = {
-  macAddress: {
-    in: [
-      "02:00:00:AA:BB:01",
-      "02:00:00:aa:bb:01",
-      "02-00-00-AA-BB-01",
-      "02-00-00-aa-bb-01",
-      "0200.00AA.BB01",
-      "0200.00aa.bb01",
-    ],
-  },
+const serialLookup = {
+  serialNumber: "SN-0001",
+  manufacturerId: "m-1",
   ...unmapped,
 };
+
+interface StoredAsset {
+  id: string;
+  macAddress?: string | null;
+}
+
+/** What VIPER already has: assets with a MAC address, and serial number matches. */
+const storedAssets = (found: {
+  byMac?: StoredAsset[];
+  bySerial?: StoredAsset[];
+}) =>
+  db.asset.findMany.mockImplementation(async ({ where }) =>
+    where.serialNumber ? (found.bySerial ?? []) : (found.byMac ?? []),
+  );
 
 const sync = async (...devices: OrdrDevice[]) => {
   const outcome = await syncAssets({
@@ -86,12 +97,15 @@ const sync = async (...devices: OrdrDevice[]) => {
   return { outcome, items, transform: transformInputItem };
 };
 
-/** The `where` of each asset lookup, in order. */
-const lookups = () => db.asset.findFirst.mock.calls.map(([{ where }]) => where);
+/** The `where` of each serial number lookup, in order. */
+const serialLookups = () =>
+  db.asset.findMany.mock.calls
+    .map(([{ where }]) => where)
+    .filter((where) => where.serialNumber);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.asset.findFirst.mockReset().mockResolvedValue(null);
+  storedAssets({});
   db.externalAssetMapping.findFirst.mockReset().mockResolvedValue(null);
   vi.mocked(createdAssetExternalIds).mockResolvedValue(new Set());
   vi.mocked(resolveDevice).mockResolvedValue(device);
@@ -121,7 +135,7 @@ describe("syncAssets", () => {
         hostname: null,
         macAddress: MAC,
         serialNumber: "SN-0001",
-        location: null,
+        location: undefined,
         ...device,
       },
     });
@@ -149,7 +163,7 @@ describe("syncAssets", () => {
       versionId: null,
       versionStatus: "UNKNOWN",
     });
-    expect(lookups()).toEqual([macCondition]);
+    expect(serialLookups()).toEqual([]);
   });
 
   it("applies only the known fields, and never the device, to an asset of another source", async () => {
@@ -181,32 +195,43 @@ describe("syncAssets", () => {
     const { update } = await transform(items[0]);
     expect(update.apply).toBeUndefined();
     expect(update.applyAs).toBeUndefined();
-    expect(db.asset.findFirst).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["already mapped", true],
-    ["matched for the first time", false],
+    ["another source created, already mapped", true, false],
+    ["another source created, matched for the first time", false, false],
+    ["ORDR created", true, true],
   ])(
-    "keeps the building, floor and room of another source's asset that is %s",
-    async (_name, isMapped) => {
-      const asset = {
-        id: "asset-1",
-        location: { facility: "Old", building: "A", floor: "2", room: "210" },
-      };
+    "keeps the building, floor and room of an asset that %s",
+    async (_name, isMapped, isCreatedByOrdr) => {
+      if (isCreatedByOrdr) {
+        vi.mocked(createdAssetExternalIds).mockResolvedValue(new Set([MAC]));
+      }
       if (isMapped) {
-        db.externalAssetMapping.findFirst.mockResolvedValue({ item: asset });
+        db.externalAssetMapping.findFirst.mockResolvedValue({
+          itemId: "asset-1",
+        });
       } else {
-        db.asset.findFirst.mockResolvedValue(asset);
+        storedAssets({ byMac: [{ id: "asset-1", macAddress: MAC }] });
       }
       const { items, transform } = await sync({
         ...DEVICE,
         deviceLocation: "Main Campus",
       });
       const { update } = await transform(items[0]);
-
       expect(update.fields.location).toEqual({ facility: "Main Campus" });
-      expect(update.applyAs).toEqual({
+
+      // The write runs `applyAs` later, so it reads what is stored by then.
+      const findUniqueOrThrow = vi.fn(async () => ({
+        location: { facility: "Old", building: "A", floor: "2", room: "210" },
+      }));
+      const tx = { asset: { findUniqueOrThrow } };
+      if (typeof update.applyAs !== "function") {
+        throw new Error("applyAs must read in the transaction");
+      }
+      await expect(
+        update.applyAs(tx as unknown as ProvenanceTransaction),
+      ).resolves.toEqual({
         location: {
           facility: "Main Campus",
           building: "A",
@@ -214,35 +239,62 @@ describe("syncAssets", () => {
           room: "210",
         },
       });
+      expect(lockEntity).toHaveBeenCalledWith(tx, "ASSET", "asset-1");
+      expect(lockEntity.mock.invocationCallOrder[0]).toBeLessThan(
+        findUniqueOrThrow.mock.invocationCallOrder[0],
+      );
     },
   );
 
-  it("matches by MAC address, then by serial number with its manufacturer", async () => {
-    db.asset.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "asset-serial", location: null });
+  it("says nothing about the location when ORDR does not know it", async () => {
+    vi.mocked(createdAssetExternalIds).mockResolvedValue(new Set([MAC]));
+    db.externalAssetMapping.findFirst.mockResolvedValue({ itemId: "asset-1" });
+    const { items, transform } = await sync({
+      ...DEVICE,
+      deviceLocation: "NA",
+    });
+
+    const { update } = await transform(items[0]);
+    expect(update.fields.location).toBeUndefined();
+    expect(update.applyAs).toBeUndefined();
+  });
+
+  it.each([
+    "02:00:00:AA:BB:01",
+    "02:00:00:aA:Bb:01",
+    "02-00-00-aa-bb-01",
+    "0200.00Aa.bb01",
+  ])(
+    "matches an asset with the MAC address stored as %s",
+    async (macAddress) => {
+      storedAssets({
+        byMac: [{ id: "asset-mac", macAddress }],
+        bySerial: [{ id: "asset-serial" }],
+      });
+      const { items, transform } = await sync(DEVICE);
+
+      expect((await transform(items[0])).uniqueFieldConditions).toEqual([
+        { id: "asset-mac" },
+      ]);
+      expect(serialLookups()).toEqual([]);
+    },
+  );
+
+  it("matches by serial number with its manufacturer when no MAC address matches", async () => {
+    storedAssets({ bySerial: [{ id: "asset-serial", macAddress: null }] });
     const { items, transform } = await sync(DEVICE);
 
     expect((await transform(items[0])).uniqueFieldConditions).toEqual([
       { id: "asset-serial" },
     ]);
-    expect(lookups()).toEqual([
-      macCondition,
-      { serialNumber: "SN-0001", manufacturerId: "m-1", ...unmapped },
-    ]);
+    expect(serialLookups()).toEqual([serialLookup]);
   });
 
-  it("prefers the MAC address match over a serial number match", async () => {
-    db.asset.findFirst.mockResolvedValueOnce({
-      id: "asset-mac",
-      location: null,
-    });
+  it("does not match by a serial number that two assets have", async () => {
+    storedAssets({ bySerial: [{ id: "asset-1" }, { id: "asset-2" }] });
     const { items, transform } = await sync(DEVICE);
 
-    expect((await transform(items[0])).uniqueFieldConditions).toEqual([
-      { id: "asset-mac" },
-    ]);
-    expect(lookups()).toEqual([macCondition]);
+    expect((await transform(items[0])).uniqueFieldConditions).toEqual([]);
   });
 
   it.each([
@@ -251,11 +303,7 @@ describe("syncAssets", () => {
   ])(
     "with a serial number match whose MAC address %s, links only a free asset",
     async (_name, macAddress, expected) => {
-      db.asset.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
-        id: "asset-serial",
-        location: null,
-        macAddress,
-      });
+      storedAssets({ bySerial: [{ id: "asset-serial", macAddress }] });
       const { items, transform } = await sync(DEVICE, {
         MacAddress: "02:00:00:AA:BB:02",
       });
@@ -273,13 +321,13 @@ describe("syncAssets", () => {
     });
 
     await transform(items[0]);
-    expect(lookups()).toEqual([macCondition]);
+    expect(serialLookups()).toEqual([]);
   });
 
   it("keeps one item for a device that arrives twice", async () => {
     const { items } = await sync(DEVICE, {
       ...DEVICE,
-      MacAddress: MAC.toLowerCase(),
+      MacAddress: "02-00-00-aa-bb-01",
       IpAddress: "192.0.2.11",
     });
 

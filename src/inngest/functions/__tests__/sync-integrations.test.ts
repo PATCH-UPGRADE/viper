@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 
 const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
-    integration: { findUnique: vi.fn() },
+    integration: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() },
     integrationResourceSync: {
       findMany: vi.fn(),
       upsert: vi.fn(),
@@ -132,6 +132,7 @@ beforeEach(() => {
   // No resource module by default: the platform owns the sync, as `partner` does.
   mockModuleForResource.mockReturnValue(undefined);
   mockPrisma.integration.findUnique.mockResolvedValue(loadedRow());
+  mockPrisma.integration.findUniqueOrThrow.mockResolvedValue(loadedRow());
   mockStrategy.mockResolvedValue({ cursor: null, pending: true });
   mockParseAuthCredential.mockReturnValue({ authType: "None" });
 });
@@ -244,10 +245,20 @@ describe("syncIntegration — loading", () => {
       expect.objectContaining({ omit: { credentials: true } }),
     );
     // The strategy step re-reads them in-process instead.
-    expect(mockPrisma.integration.findUnique).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ select: { credentials: true } }),
+    expect(mockPrisma.integration.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ select: { config: true, credentials: true } }),
     );
+  });
+
+  it("takes the config and the credentials from the same read", async () => {
+    const config = { integrationUri: "https://new.example", resource: "Asset" };
+    mockPrisma.integration.findUniqueOrThrow.mockResolvedValue(
+      loadedRow({ config }),
+    );
+
+    await runSync(makeStep());
+
+    expect(mockStrategy.mock.calls[0][0]).toMatchObject({ config });
   });
 
   it("does not retry a deleted integration", async () => {
@@ -272,7 +283,7 @@ describe("syncIntegration — loading", () => {
 
 describe("syncIntegration — credential parsing", () => {
   it("parses a non-generic-auth platform's decrypted credentials directly, without forcing them through the {authType} shape", async () => {
-    mockPrisma.integration.findUnique.mockResolvedValue(
+    mockPrisma.integration.findUniqueOrThrow.mockResolvedValue(
       loadedRow({ credentials: new Uint8Array([1]) }),
     );
     mockDecryptCredentials.mockReturnValue({

@@ -97,8 +97,6 @@ export const syncIntegration = inngest.createFunction(
       return {
         platform: integration.platform,
         syncEvery: integration.syncEvery,
-        // Raw JSON. Step 3 narrows it with the platform's own configSchema.
-        config: integration.config,
         cursor: (resourceSync?.cursor ?? null) as unknown,
         // Dates cross the step boundary as strings; step 3 rehydrates.
         lastSuccessfulSync:
@@ -158,13 +156,15 @@ export const syncIntegration = inngest.createFunction(
     const outcome = await step.run("run-sync-strategy", async () => {
       try {
         const module = requirePlatform(loaded.platform);
-        const config = module.definition.configSchema.parse(loaded.config);
 
-        const row = await prisma.integration.findUnique({
+        // One read, so an edit during the sync cannot pair the credentials of
+        // one version with the URL of another.
+        const row = await prisma.integration.findUniqueOrThrow({
           where: { id: integrationId },
-          select: { credentials: true },
+          select: { config: true, credentials: true },
         });
-        const decrypted = row?.credentials
+        const config = module.definition.configSchema.parse(row.config);
+        const decrypted = row.credentials
           ? decryptCredentials(row.credentials)
           : null;
         const creds = module.definition.credentialSchema.parse(

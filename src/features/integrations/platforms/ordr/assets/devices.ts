@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalMac } from "../../../core/sync/mac-address";
 import { knownText, normalizeSerial } from "../../../core/sync/serials";
 import type { Cursor, Page, Session } from "../../../core/types";
 
@@ -68,7 +69,7 @@ export async function* listChanged(
 }
 
 export function toCanonical(raw: OrdrDevice): OrdrAssetItem {
-  const macAddress = raw.MacAddress.trim().toUpperCase();
+  const macAddress = canonicalMac(raw.MacAddress);
   const facility = knownText(raw.deviceLocation);
   return {
     externalId: macAddress,

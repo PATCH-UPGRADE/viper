@@ -1,15 +1,13 @@
 import "server-only";
 import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { createdAssetExternalIds } from "@/features/integrations/core/sync/created-assets";
-import {
-  isValidMac,
-  macSpellings,
-  normalizeMac,
-} from "@/features/integrations/core/sync/mac-address";
+import { canonicalMac } from "@/features/integrations/core/sync/mac-address";
 import { computeWeakSerials } from "@/features/integrations/core/sync/serials";
 import { processIntegrationSync } from "@/features/integrations/core/sync/upsert";
 import { type Prisma, ResourceType, VersionStatus } from "@/generated/prisma";
 import prisma from "@/lib/db";
+import type { ProvenanceTransaction } from "@/lib/provenance/types";
+import { lockEntity } from "@/lib/provenance/write";
 import { type ResolvedDevice, resolveDevice } from "@/lib/router-utils";
 import type { ResourceSyncCtx, SyncOutcome } from "../../../core/types";
 import type { OrdrConfig, OrdrCreds } from "../config";
@@ -43,44 +41,45 @@ function deviceResolver() {
   };
 }
 
-const sharedAssetSelect = {
-  id: true,
-  location: true,
-  macAddress: true,
-} as const satisfies Prisma.AssetSelect;
+/**
+ * The assets with no ORDR device, by MAC address. One read for the whole sync,
+ * because a filter that accepts every spelling and case cannot use the index.
+ */
+async function unmappedAssetIdsByMac(integrationId: string) {
+  const assets = await prisma.asset.findMany({
+    where: {
+      macAddress: { not: null },
+      externalMappings: { none: { integrationId } },
+    },
+    select: { id: true, macAddress: true },
+    orderBy: { createdAt: "desc" },
+  });
+  // The last entry of a key wins, so the oldest asset does.
+  return new Map(
+    assets.map(({ id, macAddress }) => [canonicalMac(macAddress ?? ""), id]),
+  );
+}
 
 /**
- * The asset of another source that the item is about, if VIPER has it. An asset
- * that is mapped to another ORDR device is never a match, because it can hold
- * one device per integration.
+ * The asset that the item is about, if VIPER has it. An asset that is mapped to
+ * another ORDR device is never a match, because it can hold one device per
+ * integration.
  */
-async function findSharedAsset(
+async function findAssetId(
   item: OrdrAssetItem,
   manufacturerId: string | null,
   integrationId: string,
+  unmappedByMac: ReadonlyMap<string, string>,
   pulled: ReadonlyMap<string, OrdrAssetItem>,
   weakSerials: ReadonlySet<string>,
-) {
+): Promise<string | null> {
   const mapping = await prisma.externalAssetMapping.findFirst({
     where: { integrationId, externalId: item.externalId },
-    select: { item: { select: sharedAssetSelect } },
+    select: { itemId: true },
   });
-  if (mapping) return mapping.item;
+  if (mapping) return mapping.itemId;
 
-  const unmapped = { externalMappings: { none: { integrationId } } };
-  const macMatch = await prisma.asset.findFirst({
-    where: {
-      // Both cases, because a case-insensitive filter cannot use the index.
-      macAddress: {
-        in: macSpellings(item.macAddress).flatMap((mac) => [
-          mac,
-          mac.toLowerCase(),
-        ]),
-      },
-      ...unmapped,
-    },
-    select: sharedAssetSelect,
-  });
+  const macMatch = unmappedByMac.get(item.macAddress);
   if (macMatch) return macMatch;
 
   // ORDR covers every manufacturer, so a serial number alone is not enough.
@@ -88,17 +87,44 @@ async function findSharedAsset(
   if (!serialNumber || !manufacturerId || weakSerials.has(serialNumber)) {
     return null;
   }
-  const serialMatch = await prisma.asset.findFirst({
-    where: { serialNumber, manufacturerId, ...unmapped },
-    select: sharedAssetSelect,
+  const serialMatches = await prisma.asset.findMany({
+    where: {
+      serialNumber,
+      manufacturerId,
+      externalMappings: { none: { integrationId } },
+    },
+    select: { id: true, macAddress: true },
+    take: 2,
   });
-  if (!serialMatch?.macAddress || !isValidMac(serialMatch.macAddress)) {
-    return serialMatch;
-  }
+  if (serialMatches.length !== 1) return null;
+
   // One machine can have several network cards, and each is its own ORDR device.
   // So an asset with the MAC address of another device is left to that device.
-  const mac = normalizeMac(serialMatch.macAddress);
-  return mac !== item.macAddress && pulled.has(mac) ? null : serialMatch;
+  const [{ id, macAddress }] = serialMatches;
+  const mac = macAddress && canonicalMac(macAddress);
+  return mac && mac !== item.macAddress && pulled.has(mac) ? null : id;
+}
+
+/**
+ * ORDR knows only the facility, so the building, floor and room stay. Reads the
+ * asset under the lock of the write, so an edit made during the sync stays too.
+ */
+async function mergeLocation(
+  tx: ProvenanceTransaction,
+  assetId: string,
+  location: { facility: string },
+) {
+  await lockEntity(tx, "ASSET", assetId);
+  const asset = await tx.asset.findUniqueOrThrow({
+    where: { id: assetId },
+    select: { location: true },
+  });
+  return {
+    location: {
+      ...(asset.location as Prisma.InputJsonObject | null),
+      ...location,
+    },
+  };
 }
 
 const SHARED_FIELDS = [
@@ -126,6 +152,7 @@ export async function syncAssets(
 
   const weakSerials = computeWeakSerials(items);
   const createdByOrdr = await createdAssetExternalIds(integrationId);
+  const unmappedByMac = await unmappedAssetIdsByMac(integrationId);
   const deviceOf = deviceResolver();
 
   try {
@@ -138,21 +165,22 @@ export async function syncAssets(
           // TODO: VW-560 -- give the product a device type from ORDR's DeviceType
           const device = await deviceOf(item);
           const isCreatedByOrdr = createdByOrdr.has(item.externalId);
-          const sharedAsset = isCreatedByOrdr
-            ? null
-            : await findSharedAsset(
-                item,
-                device.manufacturerId,
-                integrationId,
-                byExternalId,
-                weakSerials,
-              );
+          const assetId = await findAssetId(
+            item,
+            device.manufacturerId,
+            integrationId,
+            unmappedByMac,
+            byExternalId,
+            weakSerials,
+          );
+          const { location } = item;
           const fields = {
             ip: item.ip,
             hostname: item.hostname,
             macAddress: item.macAddress,
             serialNumber: item.serialNumber,
-            location: item.location,
+            // No statement instead of a null, which would clear the whole location.
+            location: location ?? undefined,
             // `apply` does not hold this field back, so a null would clear the
             // stored value.
             networkSegment: item.networkSegment ?? undefined,
@@ -166,18 +194,12 @@ export async function syncAssets(
               apply: isCreatedByOrdr
                 ? undefined
                 : SHARED_FIELDS.filter((field) => item[field] !== null),
-              // ORDR knows only the facility, so keep the building, floor and room.
               applyAs:
-                sharedAsset && item.location
-                  ? {
-                      location: {
-                        ...(sharedAsset.location as Prisma.InputJsonObject | null),
-                        ...item.location,
-                      },
-                    }
+                assetId && location
+                  ? (tx) => mergeLocation(tx, assetId, location)
                   : undefined,
             },
-            uniqueFieldConditions: sharedAsset ? [{ id: sharedAsset.id }] : [],
+            uniqueFieldConditions: assetId ? [{ id: assetId }] : [],
           };
         },
       },

@@ -13,6 +13,12 @@ export const normalizeMac = (validMac: string): string => {
   return pairs.join(":");
 };
 
+/** One form for every spelling of an address. A value that isn't one stays, in uppercase. */
+export const canonicalMac = (value: string): string => {
+  const trimmed = value.trim();
+  return isValidMac(trimmed) ? normalizeMac(trimmed) : trimmed.toUpperCase();
+};
+
 /** The ways that a source can write a MAC address, from its `AA:BB:...` form. */
 export const macSpellings = (normalizedMac: string): string[] => {
   const hexDigits = normalizedMac.replaceAll(":", "");

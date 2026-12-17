@@ -50,6 +50,12 @@ describe("createOrdrSession", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("does not follow a redirect, even if the caller asks for it", async () => {
+    await session().request("/Rest/Devices", { redirect: "follow" });
+
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: "error" });
+  });
+
   it("refuses a request that is not a GET", async () => {
     await expect(
       session().request("/Rest/UpdateAssetInfo", { method: "PUT" }),

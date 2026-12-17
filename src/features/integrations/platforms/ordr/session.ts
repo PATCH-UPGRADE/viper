@@ -35,6 +35,8 @@ export const createOrdrSession = ({
       url.searchParams.set("tenantGuid", config.tenantGuid);
       return fetch(url, {
         ...init,
+        // A followed redirect can leave the instance.
+        redirect: "error",
         headers: {
           Accept: "application/json",
           Authorization: authorization,

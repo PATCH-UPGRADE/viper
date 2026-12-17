@@ -90,7 +90,11 @@ const integrationRow = (syncEvery: number | null, nextSyncAt: Date | null) => ({
 const existingIntegration = {
   id: "integration-1",
   platform: PlatformEnum.PARTNER,
-  config: { resource: ResourceType.Asset },
+  config: {
+    resource: ResourceType.Asset,
+    integrationUri: "https://partner.example",
+  },
+  credentials: null,
 };
 
 mockDefaultSyncEveryFor.mockReturnValue(900);
@@ -471,11 +475,10 @@ describe("integrationsRouter.update", () => {
       authType: "Basic",
       authentication: { username: "alice", password: "old-pw" },
     });
-    // requireIntegration's existence check, then the credentials fetch —
-    // two separate findUnique calls with different selects.
-    mockPrisma.integration.findUnique
-      .mockResolvedValueOnce(existingIntegration)
-      .mockResolvedValueOnce({ credentials: existingBlob });
+    mockPrisma.integration.findUnique.mockResolvedValue({
+      ...existingIntegration,
+      credentials: existingBlob,
+    });
 
     await caller.update({
       id: "integration-1",
@@ -500,9 +503,10 @@ describe("integrationsRouter.update", () => {
       authType: "Bearer",
       authentication: { token: "real-token" },
     });
-    mockPrisma.integration.findUnique
-      .mockResolvedValueOnce(existingIntegration)
-      .mockResolvedValueOnce({ credentials: existingBlob });
+    mockPrisma.integration.findUnique.mockResolvedValue({
+      ...existingIntegration,
+      credentials: existingBlob,
+    });
 
     await expect(
       caller.update({
@@ -511,6 +515,72 @@ describe("integrationsRouter.update", () => {
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(mockPrisma.integration.update).not.toHaveBeenCalled();
+  });
+
+  describe("when the URL has a new host", () => {
+    const newHostData = {
+      ...baseData,
+      config: { ...baseData.config, integrationUri: "https://other.example" },
+    };
+
+    beforeEach(() => {
+      mockPrisma.integration.findUnique.mockResolvedValue({
+        ...existingIntegration,
+        credentials: encryptCredentials({
+          authType: "Basic",
+          authentication: { username: "alice", password: "old-pw" },
+        }),
+      });
+    });
+
+    it.each([
+      ["no credentials", undefined],
+      [
+        "only a part of them",
+        { authType: "Basic", authentication: { username: "mallory" } },
+      ],
+    ])("refuses %s", async (_name, credentials) => {
+      await expect(
+        caller.update({
+          id: "integration-1",
+          data: { ...newHostData, credentials },
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("Enter all the credentials again"),
+      });
+      expect(mockPrisma.integration.update).not.toHaveBeenCalled();
+    });
+
+    it("accepts a full set of new credentials", async () => {
+      const credentials = {
+        authType: "Basic",
+        authentication: { username: "bob", password: "new-pw" },
+      };
+      await caller.update({
+        id: "integration-1",
+        data: { ...newHostData, credentials },
+      });
+
+      const call = mockPrisma.integration.update.mock.calls[0][0];
+      expect(decryptCredentials(call.data.credentials)).toEqual(credentials);
+    });
+
+    it("keeps the stored credentials for a new path on the same host", async () => {
+      await caller.update({
+        id: "integration-1",
+        data: {
+          ...baseData,
+          config: {
+            ...baseData.config,
+            integrationUri: "https://partner.example/v2",
+          },
+        },
+      });
+
+      const call = mockPrisma.integration.update.mock.calls[0][0];
+      expect(call.data).not.toHaveProperty("credentials");
+    });
   });
 
   it("does not force a resource sync back on — that's setResourceSyncEnabled's job", async () => {

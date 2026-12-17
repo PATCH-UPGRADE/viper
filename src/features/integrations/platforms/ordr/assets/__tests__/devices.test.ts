@@ -77,6 +77,16 @@ describe("listChanged", () => {
 });
 
 describe("toCanonical", () => {
+  it.each(["02-00-00-aa-bb-01", "0200.00aa.bb01", " 02:00:00:AA:bb:01 "])(
+    "uses one form of the MAC address for %s",
+    (MacAddress) => {
+      expect(toCanonical({ ...DEVICE, MacAddress })).toMatchObject({
+        externalId: "02:00:00:AA:BB:01",
+        macAddress: "02:00:00:AA:BB:01",
+      });
+    },
+  );
+
   it("maps a device to the asset fields", () => {
     expect(toCanonical(DEVICE)).toEqual({
       externalId: "02:00:00:AA:BB:01",

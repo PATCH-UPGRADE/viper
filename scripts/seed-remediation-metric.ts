@@ -13,6 +13,7 @@ import {
 } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { asRaw } from "@/lib/db-raw";
+import { baselineIssueStatus } from "@/lib/device-matching";
 import { upsertVersion } from "../prisma/seeds/dev/canonical-identity";
 import { upsertExampleProduct as upsertProduct } from "../prisma/seeds/production/device-types";
 
@@ -236,7 +237,16 @@ async function seedFixture(userId: string) {
         severity: Severity.High,
       },
     ],
-    deviceGroupMatchingIds: [matching.id],
+    reports: [
+      {
+        matching: {
+          ...matchingIdentity,
+          versionStatus: VersionStatus.KNOWN,
+          versionName: version.canonicalName,
+        },
+        status: baselineIssueStatus(VersionStatus.KNOWN),
+      },
+    ],
     userId: null,
   });
   const vulnerability = await prisma.vulnerability.update({

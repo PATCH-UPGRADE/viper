@@ -477,7 +477,6 @@ model Asset {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  issues    Issue[]
 
   @@index([versionId])
   @@index([manufacturerId, productId])
@@ -922,8 +921,6 @@ model Issue {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  asset     Asset?   @relation(fields: [assetId], references: [id])
-  assetId   String?
 
   @@index([priority])
   @@map("issue")

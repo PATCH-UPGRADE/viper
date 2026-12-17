@@ -1,7 +1,7 @@
 import "server-only";
 import prisma from "@/lib/db";
 
-// PostgreSQL accepts 32,767 bind variables in one query.
+// Prisma accepts 32,767 bind variables in one query.
 const IDS_PER_QUERY = 10_000;
 
 /** The external ids of the assets that this integration created. */

@@ -14,7 +14,7 @@ vi.mock("@/lib/db", () => ({
   default: { integration: { findMany: mockFindMany } },
 }));
 vi.mock("../registry", () => ({
-  registeredModules: () => Object.values(mockRegistry),
+  enabledModules: () => Object.values(mockRegistry),
 }));
 
 import { PlatformEnum } from "@/generated/prisma";

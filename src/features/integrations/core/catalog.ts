@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { PlatformEnum } from "@/generated/prisma";
 import type { Category, FieldSpec } from "../types";
 import { usesGenericAuth } from "./credentials";
-import { registeredModules } from "./registry";
+import { enabledModules } from "./registry";
 
 const shapeOf = (schema: z.ZodTypeAny): Record<string, z.ZodTypeAny> =>
   "shape" in schema ? (schema.shape as Record<string, z.ZodTypeAny>) : {};
@@ -44,12 +44,12 @@ export interface CatalogEntry {
 }
 
 /**
- * Every registered platform, reduced to plain data so a Server Component can
+ * Every platform a user can add, reduced to plain data so a Server Component can
  * hand it to the Client Component catalog without crossing the server-only
  * boundary (`registry` pulls in `node:crypto` via `core/credentials.ts`).
  */
 export const catalogEntries = (): CatalogEntry[] =>
-  registeredModules().map((module) => {
+  enabledModules().map((module) => {
     const { definition } = module;
     return {
       platform: definition.platform,

@@ -1,3 +1,4 @@
+import { isValidMac, normalizeMac } from "../../core/sync/mac-address";
 import { normalizeSerial } from "../../core/sync/serials";
 import {
   type AssetImportField,
@@ -9,7 +10,7 @@ import {
   MAX_CELL_LENGTH,
   type StatusValues,
 } from "./contract";
-import { isValidIp, isValidMac, normalizeMac, type RowIssue } from "./validate";
+import { isValidIp, type RowIssue } from "./validate";
 
 export interface BuildRowsInput {
   headers: string[];

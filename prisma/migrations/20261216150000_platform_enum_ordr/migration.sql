@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "PlatformEnum" ADD VALUE 'ORDR' BEFORE 'PARTNER';

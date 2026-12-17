@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 
 const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
-    integration: { findUnique: vi.fn() },
+    integration: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() },
     integrationResourceSync: {
       findMany: vi.fn(),
       upsert: vi.fn(),
@@ -40,7 +40,8 @@ const { mockStrategy, mockRequirePlatform, mockModuleForResource } = vi.hoisted(
 vi.mock("@/features/integrations/core/registry", () => ({
   requirePlatform: mockRequirePlatform,
   defaultSyncEveryFor: () => null,
-  unscheduledPlatforms: () => ["CSV_UPLOAD"],
+  platformsCronSkips: () => ["CSV_UPLOAD", "FLEET"],
+  isPlatformEnabled: (platform: string) => platform !== "FLEET",
 }));
 
 vi.mock("@/features/integrations/core/sync/resources", () => ({
@@ -131,6 +132,7 @@ beforeEach(() => {
   // No resource module by default: the platform owns the sync, as `partner` does.
   mockModuleForResource.mockReturnValue(undefined);
   mockPrisma.integration.findUnique.mockResolvedValue(loadedRow());
+  mockPrisma.integration.findUniqueOrThrow.mockResolvedValue(loadedRow());
   mockStrategy.mockResolvedValue({ cursor: null, pending: true });
   mockParseAuthCredential.mockReturnValue({ authType: "None" });
 });
@@ -243,10 +245,20 @@ describe("syncIntegration — loading", () => {
       expect.objectContaining({ omit: { credentials: true } }),
     );
     // The strategy step re-reads them in-process instead.
-    expect(mockPrisma.integration.findUnique).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ select: { credentials: true } }),
+    expect(mockPrisma.integration.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ select: { config: true, credentials: true } }),
     );
+  });
+
+  it("takes the config and the credentials from the same read", async () => {
+    const config = { integrationUri: "https://new.example", resource: "Asset" };
+    mockPrisma.integration.findUniqueOrThrow.mockResolvedValue(
+      loadedRow({ config }),
+    );
+
+    await runSync(makeStep());
+
+    expect(mockStrategy.mock.calls[0][0]).toMatchObject({ config });
   });
 
   it("does not retry a deleted integration", async () => {
@@ -254,11 +266,24 @@ describe("syncIntegration — loading", () => {
 
     await expect(runSync(makeStep())).rejects.toThrow(/not found/);
   });
+
+  it("does not sync an integration of a platform whose feature flag is off", async () => {
+    mockPrisma.integration.findUnique.mockResolvedValue(
+      loadedRow({ platform: "FLEET" }),
+    );
+    const step = makeStep();
+
+    await expect(runSync(step)).resolves.toEqual({
+      skipped: "platform feature is off",
+    });
+    expect(step.order).toEqual(["load-integration"]);
+    expect(mockStrategy).not.toHaveBeenCalled();
+  });
 });
 
 describe("syncIntegration — credential parsing", () => {
   it("parses a non-generic-auth platform's decrypted credentials directly, without forcing them through the {authType} shape", async () => {
-    mockPrisma.integration.findUnique.mockResolvedValue(
+    mockPrisma.integration.findUniqueOrThrow.mockResolvedValue(
       loadedRow({ credentials: new Uint8Array([1]) }),
     );
     mockDecryptCredentials.mockReturnValue({
@@ -478,7 +503,7 @@ describe("syncAllIntegrations", () => {
     ]);
   });
 
-  it("only considers rows that are enabled at both levels, actually due, and of a scheduled platform", async () => {
+  it("only considers rows that are enabled at both levels, actually due, and of a scheduled platform whose flag is on", async () => {
     mockPrisma.integrationResourceSync.findMany.mockResolvedValue([]);
     // biome-ignore lint/suspicious/noExplicitAny: the handler's Inngest ctx is stubbed
     await (syncAllIntegrations as any)({ step: makeStep() });
@@ -489,7 +514,7 @@ describe("syncAllIntegrations", () => {
       enabled: true,
       integration: {
         enabled: true,
-        platform: { notIn: ["CSV_UPLOAD"] },
+        platform: { notIn: ["CSV_UPLOAD", "FLEET"] },
       },
       OR: [{ nextSyncAt: null }, { nextSyncAt: { lte: expect.any(Date) } }],
     });

@@ -11,6 +11,7 @@ import {
   categoriesFor,
   defaultSyncEveryFor,
   displayNameFor,
+  isPlatformEnabled,
   requirePlatform,
 } from "../core/registry";
 import { suggestedPlatforms } from "../core/suggestions";
@@ -101,6 +102,24 @@ const credentialsPatch = (
   return { credentials: toCredentialBlob(module, merged) };
 };
 
+/** The hosts that a config points to, by field. Not `origin`, which is "null" for a git URL. */
+const configHosts = (config: unknown): Map<string, string> =>
+  new Map(
+    Object.entries(isPlainObject(config) ? config : {}).flatMap(
+      ([key, value]) => {
+        const url = typeof value === "string" ? URL.parse(value) : null;
+        return url?.host ? [[key, `${url.protocol}//${url.host}`]] : [];
+      },
+    ),
+  );
+
+const pointsToNewHost = (previous: unknown, next: unknown): boolean => {
+  const previousHosts = configHosts(previous);
+  return [...configHosts(next)].some(
+    ([key, host]) => previousHosts.get(key) !== host,
+  );
+};
+
 const requireIntegration = async (id: string) => {
   const existing = await prisma.integration.findUnique({
     where: { id },
@@ -154,23 +173,38 @@ export const integrationsRouter = createTRPCRouter({
     )
     .mutation(async ({ input }) => {
       const { id, data } = input;
-      // Existence check and credentials fetch are independent reads — run concurrently, not sequentially.
-      const [integration, existingRow] = await Promise.all([
-        requireIntegration(id),
-        data.credentials
-          ? prisma.integration.findUnique({
-              where: { id },
-              select: { credentials: true },
-            })
-          : null,
-      ]);
+      const integration = requireExistence(
+        await prisma.integration.findUnique({
+          where: { id },
+          select: { platform: true, config: true, credentials: true },
+        }),
+        "Integration",
+      );
       // Platform is fixed at creation — ignore whatever the client sent and
       // keep using what's actually stored.
       const { row, module, config } = asBadRequest(() =>
         toRowShape({ ...data, platform: integration.platform }),
       );
+      // The stored credentials were given for the stored host, so a new host
+      // never receives them.
+      const isNewHost = pointsToNewHost(integration.config, config);
+      if (
+        isNewHost &&
+        integration.credentials &&
+        !module.definition.credentialSchema.safeParse(data.credentials ?? {})
+          .success
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The URL has a new host. Enter all the credentials again.",
+        });
+      }
       const credentials = asBadRequest(() =>
-        credentialsPatch(module, data, existingRow?.credentials ?? null),
+        credentialsPatch(
+          module,
+          data,
+          isNewHost ? null : integration.credentials,
+        ),
       );
       const resources = asBadRequest(() => resourcesFor(module, config));
 
@@ -309,7 +343,7 @@ export const integrationsRouter = createTRPCRouter({
           },
         },
       });
-      if (!integration) {
+      if (!integration || !isPlatformEnabled(integration.platform)) {
         throw new TRPCError({ code: "NOT_FOUND" });
       }
       const { definition } = requirePlatform(integration.platform);

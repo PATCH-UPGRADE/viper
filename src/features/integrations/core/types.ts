@@ -5,6 +5,7 @@
  */
 
 import type { z } from "zod";
+import type { FeatureKey } from "@/config/features";
 import type { SourceRecordAdapter } from "@/features/inbox/source-adapter";
 import type {
   PlatformEnum,
@@ -311,6 +312,11 @@ export interface ConnectorDefinition<TConfig, TCreds> {
   /** At most one Integration of this platform can exist. */
   singleton?: boolean;
   unscheduled?: boolean;
+  /**
+   * A user can add and sync the platform only while this flag is on. If not, the
+   * catalog hides it, `create` refuses it, and its integrations do not sync.
+   */
+  feature?: FeatureKey;
   /** Validates `Integration.config`. */
   configSchema: z.ZodType<TConfig>;
   /** Validates the decrypted `Integration.credentials`. */

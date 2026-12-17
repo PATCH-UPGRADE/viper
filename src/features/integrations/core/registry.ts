@@ -1,10 +1,12 @@
 import "server-only";
 import type { SourceRecordAdapter } from "@/features/inbox/source-adapter";
 import type { PlatformEnum, ResourceType } from "@/generated/prisma";
+import { isEnabled } from "@/lib/features/server";
 import { ai } from "../platforms/ai";
 import { csaf } from "../platforms/csaf";
 import { csvUpload } from "../platforms/csv-upload";
 import { medisao } from "../platforms/medisao";
+import { ordr } from "../platforms/ordr";
 import { partner } from "../platforms/partner";
 import { serviceNow } from "../platforms/servicenow";
 import { teamplayFleet } from "../platforms/teamplay-fleet";
@@ -23,6 +25,7 @@ export const registry: Partial<Record<PlatformEnum, AnyConnectorModule>> = {
   CSAF: csaf,
   CSV_UPLOAD: csvUpload,
   SERVICENOW: serviceNow,
+  ORDR: ordr,
 };
 
 export const requirePlatform = (platform: PlatformEnum): AnyConnectorModule => {
@@ -43,13 +46,27 @@ export const displayNameFor = (platform: PlatformEnum): string =>
 export const categoriesFor = (platform: PlatformEnum): Category[] =>
   registry[platform]?.definition.categories ?? [];
 
-export const registeredModules = (): AnyConnectorModule[] =>
+const registeredModules = (): AnyConnectorModule[] =>
   Object.values(registry) as AnyConnectorModule[];
 
-export const unscheduledPlatforms = (): PlatformEnum[] =>
+/** False only for a platform whose `definition.feature` flag is off. */
+export const isPlatformEnabled = (platform: PlatformEnum): boolean => {
+  const feature = registry[platform]?.definition.feature;
+  return feature === undefined || isEnabled(feature);
+};
+
+/** The platforms a user can see and add. */
+export const enabledModules = (): AnyConnectorModule[] =>
+  registeredModules().filter(({ definition }) =>
+    isPlatformEnabled(definition.platform),
+  );
+
+/** The platforms whose integrations the cron never syncs. */
+export const platformsCronSkips = (): PlatformEnum[] =>
   registeredModules()
-    .filter((module) => module.definition.unscheduled)
-    .map((module) => module.definition.platform);
+    .map(({ definition }) => definition)
+    .filter((d) => d.unscheduled || !isPlatformEnabled(d.platform))
+    .map(({ platform }) => platform);
 
 /**
  * How this platform's recorded snapshots become Notifications, if it records

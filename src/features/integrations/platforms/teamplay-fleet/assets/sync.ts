@@ -2,6 +2,7 @@ import "server-only";
 import { emitInventoryChanged } from "@/features/assets/server/inventory-events";
 import { fillProductDeviceType } from "@/features/device-types/server/apply-device-type";
 import { resolveDeviceType } from "@/features/device-types/server/resolve-device-type";
+import { createdAssetExternalIds } from "@/features/integrations/core/sync/created-assets";
 import { computeWeakSerials } from "@/features/integrations/core/sync/serials";
 import { processIntegrationSync } from "@/features/integrations/core/sync/upsert";
 import { ResourceType } from "@/generated/prisma";
@@ -19,34 +20,6 @@ import {
   UNKNOWN_FLEET_PRODUCT,
 } from "./equipments";
 import { connectUncontractedAssets } from "./manages-relationship";
-
-/**
- * The equipment whose device ids an update may change: the assets that Fleet
- * created. An asset that another source created keeps that source's device.
- */
-async function fleetCreatedEquipmentKeys(
-  integrationId: string,
-): Promise<Set<string>> {
-  const mappings = await prisma.externalAssetMapping.findMany({
-    where: { integrationId },
-    select: { externalId: true, itemId: true },
-  });
-  const created = await prisma.observation.findMany({
-    where: {
-      entityType: "ASSET",
-      entityId: { in: mappings.map(({ itemId }) => itemId) },
-      kind: "CREATE",
-      integrationId,
-    },
-    select: { entityId: true },
-  });
-  const createdIds = new Set(created.map(({ entityId }) => entityId));
-  return new Set(
-    mappings
-      .filter(({ itemId }) => createdIds.has(itemId))
-      .map(({ externalId }) => externalId),
-  );
-}
 
 // TODO: VW-560
 /**
@@ -80,7 +53,7 @@ async function ingestFleetAssets(
   observedAt: Date,
 ): Promise<IntegrationResponse> {
   const weakSerials = computeWeakSerials(items);
-  const fleetCreatedKeys = await fleetCreatedEquipmentKeys(integrationId);
+  const fleetCreatedKeys = await createdAssetExternalIds(integrationId);
   const checkedProductIds = new Set<string>();
 
   const assetsAlreadyMapped = await prisma.asset.findMany({

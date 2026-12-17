@@ -7,7 +7,6 @@ import {
   type Metric,
   MetricType,
   PlatformEnum,
-  Priority,
   type Prisma,
   Severity,
   VexJustification,
@@ -37,6 +36,9 @@ const severitySchema = z.enum(Object.values(Severity));
 const canonicalRefInclude = {
   select: { canonicalName: true, canonicalDisplayName: true },
 } as const;
+
+export const SEVERITY_TABS = [...Object.values(Severity), "Unsorted"] as const;
+export type SeverityTab = (typeof SEVERITY_TABS)[number];
 
 /** Include for a DeviceGroupMatching with its canonical manufacturer/product/version. */
 export const deviceGroupMatchingInclude = {
@@ -366,7 +368,7 @@ export type VulnerabilitiesByPriorityCounts = inferOutput<
 
 export const vulnerabilitiesByPriorityInputSchema =
   paginationInputSchema.extend({
-    priority: z.enum(Object.values(Priority)),
+    priority: z.enum(SEVERITY_TABS),
   });
 
 const recordWithUserInclude = {

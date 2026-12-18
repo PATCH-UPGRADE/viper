@@ -31,7 +31,7 @@ function cleanUpVulnerability(vulnerabilityId: string) {
 describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
   const sarif = { tool: { driver: { name: "TestScanner" } } };
   const payload = {
-    devices: [generateDevice("vuln_v1")],
+    affected: [generateDevice("vuln_v1")],
     sourceId: "MOCK-TA3-0001",
     details: "Mock -- Buffer overflow in device X",
     metrics: [{ type: "CVSS_V3_1", score: 8.1 }],
@@ -68,7 +68,7 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
     vendor: "mockVulnIntegrationVendor",
     items: [
       {
-        devices: [generateDevice("vuln_integration_v10")],
+        affected: [generateDevice("vuln_integration_v10")],
         upstreamApi: "https://mock-vuln-upstream-api.com/",
         details: `${descDeleteKeyWord} -- Critical buffer overflow in imaging device`,
         ta3Submission: {
@@ -80,7 +80,7 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
         externalId: "mockVuln-1",
       },
       {
-        devices: [generateDevice("vuln_integration_v11")],
+        affected: [generateDevice("vuln_integration_v11")],
         upstreamApi: "https://mock-vuln-upstream-api.com/",
         details: `${descDeleteKeyWord} -- Authentication bypass vulnerability`,
         // The source's own ID for the advisory, separate from the integration's item key.
@@ -188,26 +188,40 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
         ta3Submission: expect.objectContaining({ recordId, vulnerabilityId }),
       }),
     ]);
+    expect(res.body.affected).toEqual([
+      expect.objectContaining({
+        status: "AFFECTED",
+        justification: null,
+        fixedVersions: [],
+      }),
+    ]);
+    expect(detailRes.body.affected).toEqual([
+      expect.objectContaining({
+        id: res.body.affected[0].affectedId,
+        deviceGroupMatchingId: detailRes.body.deviceGroupMatchings[0].id,
+        status: "AFFECTED",
+        reports: [expect.objectContaining({ recordId, status: "AFFECTED" })],
+      }),
+    ]);
 
     // One issue per affected device group, not one per asset.
     const foundIssue = await prisma.issue.findMany({
-      where: { vulnerabilityId },
+      where: { affected: { vulnerabilityId } },
+      include: { affected: true },
     });
     expect(foundIssue.length).toBe(1);
-    expect(foundIssue[0].assetId).toBeNull();
+    expect(foundIssue[0].status).toBeNull();
 
     expect(detailRes.body.deviceGroupMatchings.length).toBe(1);
 
-    // The single issue should be scoped to that one device group matching,
-    // not to the individual asset (one issue per affected device group, not
-    // one per asset).
-    expect(foundIssue[0].deviceGroupMatchingId).toBe(
+    // The single issue is on that one product's Affected row, not on the asset.
+    expect(foundIssue[0].affected.deviceGroupMatchingId).toBe(
       detailRes.body.deviceGroupMatchings[0].id,
     );
 
     // Check that the single object in the array has the correct match values
     // (resolved from the uploaded device input)
-    const [device] = payload.devices;
+    const [device] = payload.affected;
     const matching = detailRes.body.deviceGroupMatchings[0];
     expect(matching.manufacturer.canonicalName).toBe(device.manufacturer.name);
     expect(matching.product?.canonicalName).toBe(device.product?.name);
@@ -260,7 +274,7 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
       .post("/vulnerabilityRecords")
       .set(authHeader)
       .send({
-        devices: [generateDevice("vuln_v1_other")],
+        affected: [generateDevice("vuln_v1_other")],
         identifiers: [cve.toLowerCase()],
         details: "Mock -- the same vulnerability, from another source",
       });
@@ -274,7 +288,13 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
       .get(`/vulnerabilities/${first.body.vulnerabilityId}`)
       .set(authHeader);
     expect(detailRes.body.displayId).toBe(cve);
-    expect(detailRes.body.deviceGroupMatchings.length).toBe(2);
+    // Both records name the same product, so their Affected row is widened to
+    // cover both versions rather than split in two.
+    expect(detailRes.body.deviceGroupMatchings.length).toBe(1);
+    expect(detailRes.body.deviceGroupMatchings[0].versionRange).toMatch(
+      /^vers:generic\//,
+    );
+    expect(detailRes.body.affected[0].reports).toHaveLength(2);
     expect(detailRes.body.identifiers).toContainEqual(
       expect.objectContaining({ value: cve }),
     );
@@ -430,7 +450,11 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
               ta3Submission: true,
               vulnerability: {
                 include: {
-                  deviceGroupMatchings: { include: { version: true } },
+                  affected: {
+                    include: {
+                      deviceGroupMatching: { include: { version: true } },
+                    },
+                  },
                 },
               },
             },
@@ -453,11 +477,11 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
       item1.ta3Submission?.exploitUri,
     );
     expect(mapping1.item.vulnerability.description).toBe(item1.details);
-    expect(mapping1.item.vulnerability.deviceGroupMatchings.length).toBe(1);
+    expect(mapping1.item.vulnerability.affected.length).toBe(1);
     expect(
-      mapping1.item.vulnerability.deviceGroupMatchings[0].version
+      mapping1.item.vulnerability.affected[0].deviceGroupMatching.version
         ?.canonicalName,
-    ).toBe(item1.devices[0].version.name);
+    ).toBe(item1.affected[0].version.name);
 
     expect(mapping2.item.source).toBe("OTHER");
     expect(mapping2.item.ta3Submission).toBeNull();
@@ -511,14 +535,14 @@ describe("Vulnerability Records Endpoint version input", () => {
     product: { name: `range_${stamp}` },
     version,
   });
-  const create = (devices: unknown[]) =>
+  const create = (affected: unknown[]) =>
     request(BASE_URL).post("/vulnerabilityRecords").set(authHeader).send({
       details: "Mock -- version input",
-      devices,
+      affected,
     });
   /** Create a record, and read back the vulnerability it joined. */
-  const createVulnerability = async (devices: unknown[]) => {
-    const res = await create(devices);
+  const createVulnerability = async (affected: unknown[]) => {
+    const res = await create(affected);
     expect(res.status).toBe(200);
     cleanUpVulnerability(res.body.vulnerabilityId);
     const vuln = await request(BASE_URL)
@@ -576,11 +600,17 @@ describe("Vulnerability Records Endpoint version input", () => {
     );
     // Possibly at risk, not known to be: the baseline issue opens under
     // investigation.
+    expect(vuln.affected).toEqual([
+      expect.objectContaining({ status: "UNDER_INVESTIGATION" }),
+    ]);
     const issue = await prisma.issue.findFirst({
-      where: { vulnerabilityId: vuln.id },
+      where: { affected: { vulnerabilityId: vuln.id } },
       select: { status: true },
     });
-    expect(issue?.status).toBe("UNDER_INVESTIGATION");
+    // The claim lives on Affected; the Issue carries the hospital's decision,
+    // and nobody has made one yet.
+    expect(issue).not.toBeNull();
+    expect(issue?.status).toBeNull();
   });
 
   it.each([
@@ -592,5 +622,42 @@ describe("Vulnerability Records Endpoint version input", () => {
     const res = await create([device(version)]);
 
     expect(res.status).toBe(400);
+  });
+
+  it("POST /vulnerabilityRecords - NOT_AFFECTED without a justification is a 400", async () => {
+    const res = await create([
+      { ...device({ name: "8.1" }), status: "NOT_AFFECTED" },
+    ]);
+
+    expect(res.status).toBe(400);
+  });
+
+  it("PUT /vulnerabilityRecords/{id} - affected replaces the record's products", async () => {
+    const kept = device({ name: "8.1" });
+    const retracted = {
+      manufacturer: { name: "vitest" },
+      product: { name: `retracted_${stamp}` },
+      version: { name: "1.0" },
+    };
+    const res = await create([kept, retracted]);
+    expect(res.status).toBe(200);
+    cleanUpVulnerability(res.body.vulnerabilityId);
+    expect(res.body.affected).toHaveLength(2);
+
+    const update = await request(BASE_URL)
+      .put(`/vulnerabilityRecords/${res.body.id}`)
+      .set(authHeader)
+      .send({ data: { affected: [kept] } });
+    expect(update.status).toBe(200);
+    expect(update.body.affected).toHaveLength(1);
+
+    // The retracted product had no other report and no hospital decision, so
+    // its row is gone.
+    const vuln = await request(BASE_URL)
+      .get(`/vulnerabilities/${res.body.vulnerabilityId}`)
+      .set(authHeader);
+    expect(vuln.body.affected).toHaveLength(1);
+    expect(vuln.body.affected[0].id).toBe(update.body.affected[0].affectedId);
+    expect(vuln.body.deviceGroupMatchings).toHaveLength(1);
   });
 });

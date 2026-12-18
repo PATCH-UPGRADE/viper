@@ -14,6 +14,7 @@ import {
   VulnerabilitySource,
 } from "@/generated/prisma";
 import {
+  baselineIssueStatus,
   deviceIdentitySelect,
   findAssetsStrictlyMatching,
 } from "@/lib/device-matching";
@@ -97,10 +98,10 @@ async function upsertMatching(spec: {
     versionRange: spec.versionRange ?? null,
   };
 
-  return (
+  const matching =
     (await prisma.deviceGroupMatching.findFirst({ where: identity })) ??
-    (await prisma.deviceGroupMatching.create({ data: identity }))
-  );
+    (await prisma.deviceGroupMatching.create({ data: identity }));
+  return { ...matching, versionName: version?.canonicalName ?? null };
 }
 
 type Device = Awaited<ReturnType<typeof upsertDevice>>;
@@ -349,7 +350,19 @@ async function seedSyngoPlazaEnvironment(userId: string) {
           severity: Severity.Medium,
         },
       ],
-      deviceGroupMatchingIds: [matching.id],
+      reports: [
+        {
+          matching: {
+            manufacturerId: matching.manufacturerId,
+            productId: matching.productId,
+            versionId: matching.versionId,
+            versionRange: matching.versionRange,
+            versionStatus: matching.versionStatus,
+            versionName: matching.versionName,
+          },
+          status: baselineIssueStatus(matching.versionStatus),
+        },
+      ],
       userId: null,
     },
     {
@@ -507,7 +520,17 @@ async function seedDeserializationEnvironment(userId: string) {
           severity: Severity.Critical,
         },
       ],
-      deviceGroupMatchingIds: matchings.map((m) => m.id),
+      reports: matchings.map((m) => ({
+        matching: {
+          manufacturerId: m.manufacturerId,
+          productId: m.productId,
+          versionId: m.versionId,
+          versionRange: m.versionRange,
+          versionStatus: m.versionStatus,
+          versionName: m.versionName,
+        },
+        status: baselineIssueStatus(m.versionStatus),
+      })),
       userId: null,
     },
     {
@@ -556,23 +579,33 @@ async function printEnvironmentSummary() {
   for (const cveId of ADVISORY_CVES) {
     const vulnerability = await prisma.vulnerability.findFirst({
       where: { identifiers: { some: { value: cveId } } },
-      include: { deviceGroupMatchings: true, issues: true },
+      include: {
+        affected: {
+          include: {
+            deviceGroupMatching: true,
+            issue: { include: { _count: { select: { assets: true } } } },
+          },
+        },
+      },
     });
 
     if (!vulnerability) {
       console.log(`\n  ${cveId}                (not seeded yet)`);
       continue;
     }
+    const matchings = vulnerability.affected.length;
+    // The Issue on each Affected row, and the IssueAsset rows on those Issues
+    let baseline = 0;
+    let assetLevel = 0;
+    for (const affected of vulnerability.affected) {
+      if (affected.issue === null) continue;
+      baseline += 1;
+      assetLevel += affected.issue._count.assets;
+    }
 
-    const matchings = vulnerability.deviceGroupMatchings.length;
-    const baseline = vulnerability.issues.filter(
-      (issue) => issue.deviceGroupMatchingId !== null,
-    ).length;
-    const assetLevel = vulnerability.issues.filter(
-      (issue) => issue.assetId !== null,
-    ).length;
-
-    const inScope = await assetsInScopeOf(vulnerability.deviceGroupMatchings);
+    const inScope = await assetsInScopeOf(
+      vulnerability.affected.map((affected) => affected.deviceGroupMatching),
+    );
 
     console.log(`\n  ${cveId}`);
     console.log(`    device group matchings      ${matchings}`);
@@ -622,7 +655,9 @@ async function printEnvironmentSummary() {
   const notedIds = new Set(notesByAsset.map((note) => note.instanceId));
 
   const allMatchings = await prisma.deviceGroupMatching.findMany({
-    where: { vulnerabilities: { some: ADVISORY_VULNERABILITY_WHERE } },
+    where: {
+      affected: { some: { vulnerability: ADVISORY_VULNERABILITY_WHERE } },
+    },
   });
   const reachable = new Set(
     (await assetsInScopeOf(allMatchings)).map((a) => a.serialNumber),

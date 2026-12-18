@@ -58,8 +58,8 @@ describe("vulnerabilitySortClauses", () => {
     expect(vulnerabilitySortClauses("severity,-epss")).toEqual([
       { severity: { sort: "asc", nulls: "last" } },
     ]);
-    expect(vulnerabilitySortClauses("-inKEV,priority")).toEqual([
-      { priority: "asc" },
+    expect(vulnerabilitySortClauses("-inKEV,createdAt")).toEqual([
+      { createdAt: "asc" },
     ]);
   });
 
@@ -144,7 +144,6 @@ describe("vulnerabilities.getMany sorted by EPSS or KEV", () => {
     id,
     createdAt: at,
     updatedAt: at,
-    priority: "Unsorted",
     severity: "High",
     description: null,
     records: [

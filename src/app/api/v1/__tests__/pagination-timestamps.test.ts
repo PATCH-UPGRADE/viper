@@ -5,12 +5,12 @@ import { authHeader, BASE_URL, generateDevice } from "./test-config";
 
 describe("Pagination timestamp filters (GET /vulnerabilities)", () => {
   const vulnPayload1 = {
-    devices: [generateDevice("pag_ts_v1")],
+    affected: [generateDevice("pag_ts_v1")],
     details: "Mock -- Pagination timestamp test vulnerability 1",
   };
 
   const vulnPayload2 = {
-    devices: [generateDevice("pag_ts_v2")],
+    affected: [generateDevice("pag_ts_v2")],
     details: "Mock -- Pagination timestamp test vulnerability 2",
   };
 

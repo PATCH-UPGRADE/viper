@@ -32,7 +32,6 @@ import {
 import { QuestionTooltip } from "@/components/ui/question-tooltip";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Priority } from "@/generated/prisma";
 import { useEntitySearch } from "@/hooks/use-entity-search";
 import { relativeTime } from "@/lib/date-utils";
 import { deviceGroupMatchingsSummary } from "@/lib/markdown";
@@ -46,10 +45,12 @@ import {
   useVulnerabilitiesByPriorityParams,
   useVulnerabilitiesParams,
 } from "../hooks/use-vulnerabilities-params";
-import type {
-  VulnerabilitiesByPriorityCounts,
-  VulnerabilityResponse,
-  VulnerabilityWithRelations,
+import {
+  SEVERITY_TABS,
+  type SeverityTab,
+  type VulnerabilitiesByPriorityCounts,
+  type VulnerabilityResponse,
+  type VulnerabilityWithRelations,
 } from "../types";
 import { columns } from "./columns";
 import { issueColumns, prioritizedColumns } from "./prioritized-columns";
@@ -108,7 +109,7 @@ const PrioritiesExplained = {
     alertBody:
       "These vulnerabilities indicate predicted exploitation of high-impact systems. Plan and schedule remediation activities within your next maintenance window.",
   },
-  Monitor: {
+  Medium: {
     help: "Track for changes in threat landscape or impact assessment.",
     icon: Eye,
     color: "text-yellow-700 dark:text-yellow-300",
@@ -119,7 +120,7 @@ const PrioritiesExplained = {
     alertBody:
       "These vulnerabilities should be monitored for changes in threat landscape or impact assessment. No immediate action required.",
   },
-  Defer: {
+  Low: {
     help: "Standard patching. No exploitation evidence, can be addressed through standard patching cycles.",
     icon: Clock,
     color: "text-blue-600 dark:text-blue-400",
@@ -198,7 +199,11 @@ export const PrioritizedVulnerabilitiesList = () => {
   const { priority } = params;
 
   const handleTabChange = (value: string) => {
-    setParams((prev) => ({ ...prev, priority: value as Priority, page: null }));
+    setParams((prev) => ({
+      ...prev,
+      priority: value as SeverityTab,
+      page: null,
+    }));
   };
 
   const explained =
@@ -209,7 +214,7 @@ export const PrioritizedVulnerabilitiesList = () => {
       <VulnerabilitiesByPriorityMetrics data={counts} />
       <Tabs value={priority} onValueChange={handleTabChange}>
         <TabsList variant="line">
-          {Object.values(Priority).map((p) => (
+          {SEVERITY_TABS.map((p) => (
             <TabsTrigger key={p} value={p}>
               <span className="font-semibold">{p}</span>
               <Badge variant="secondary" className="ml-2">

@@ -1,17 +1,19 @@
 // Run with the server-only stub, since it creates vulnerabilities through the record service:
 //   npx tsx --require ./prisma/seeds/stub-server-only.cjs scripts/seed-notifications.ts
 import type { HospitalImpact } from "@/features/inbox/types";
+import { replaceRecordReports } from "@/features/vulnerabilities/server/affected";
 import { normalizeIdentifier } from "@/features/vulnerabilities/server/identity";
 import {
   createVulnerabilityRecord,
   type VulnerabilityRecordData,
 } from "@/features/vulnerabilities/server/records";
 import {
+  AffectedStatus,
   type AssetStatus,
   ConfidenceLevel,
+  IssueJustification,
   IssueStatus,
   MetricType,
-  NotAffectedJustification,
   NotificationType,
   Priority,
   ScopeTargetModel,
@@ -21,6 +23,7 @@ import {
   VersionStatus,
   VulnerabilitySource,
 } from "@/generated/prisma";
+import { baselineIssueStatus } from "@/lib/device-matching";
 import { sourceContentHash } from "@/lib/source-hash";
 import { upsertVersion } from "../prisma/seeds/dev/canonical-identity";
 import { upsertExampleProduct as upsertProduct } from "../prisma/seeds/production/device-types";
@@ -47,7 +50,32 @@ async function findOrCreateAdvisoryVulnerability(
         select: { id: true },
       })
     : null;
-  if (existing) return existing;
+  if (existing) {
+    // The demo seed may already hold this advisory's record. Apply this scenario's reports to it,
+    // so Affected.status follows the scenario (a second record with the same sourceId is not allowed).
+    const existingRecord = await prisma.vulnerabilityRecord.findFirst({
+      where: {
+        vulnerabilityId: existing.id,
+        source: record.source,
+        sourceId: record.sourceId ?? null,
+      },
+      select: { id: true },
+    });
+    if (existingRecord) {
+      await prisma.$transaction((tx) =>
+        replaceRecordReports(
+          tx,
+          existingRecord.id,
+          existing.id,
+          record.reports ?? [],
+        ),
+      );
+    } else {
+      // Known vulnerability, new advisory: the record service attaches it by identifier.
+      await createVulnerabilityRecord(record);
+    }
+    return existing;
+  }
 
   const { vulnerabilityId } = await createVulnerabilityRecord(record);
   return prisma.vulnerability.update({
@@ -214,7 +242,16 @@ async function seedSyngoPlazaVexScenario(userId: string) {
           severity: Severity.Medium,
         },
       ],
-      deviceGroupMatchingIds: [matching.id],
+      reports: [
+        {
+          matching: {
+            ...device,
+            versionRange: null,
+            versionName: version.canonicalName,
+          },
+          status: AffectedStatus.UNDER_INVESTIGATION,
+        },
+      ],
       userId: null,
     },
     {
@@ -244,40 +281,15 @@ async function seedSyngoPlazaVexScenario(userId: string) {
     }));
 
   // Group-level Issue lives on one asset; the sibling asset keeps the Note below.
-  const issueAsset = assets[0];
-  await prisma.issue.upsert({
+
+  await prisma.issue.updateMany({
     where: {
-      assetId_vulnerabilityId: {
-        assetId: issueAsset.id,
+      affected: {
         vulnerabilityId: vulnerability.id,
+        deviceGroupMatching: { productId: product.id },
       },
     },
-    update: {
-      status: IssueStatus.UNDER_INVESTIGATION,
-    },
-    create: {
-      assetId: issueAsset.id,
-      vulnerabilityId: vulnerability.id,
-      status: IssueStatus.UNDER_INVESTIGATION,
-    },
-  });
-  // for baseline devieGroupMatchingId set issues
-  await prisma.issue.upsert({
-    where: {
-      deviceGroupMatchingId_vulnerabilityId: {
-        deviceGroupMatchingId: matching.id,
-        vulnerabilityId: vulnerability.id,
-      },
-    },
-    update: {
-      status: IssueStatus.UNDER_INVESTIGATION,
-      statusNotes:
-        "Unable to confirm from the advisory whether remote password recover requires physical console access or is exploitable over the network.",
-    },
-    create: {
-      deviceGroupMatchingId: matching.id,
-      vulnerabilityId: vulnerability.id,
-      status: IssueStatus.UNDER_INVESTIGATION,
+    data: {
       statusNotes:
         "Unable to confirm from the advisory whether remote password recover requires physical console access or is exploitable over the network.",
     },
@@ -568,10 +580,10 @@ async function upsertDeserializationMatching(spec: {
     versionRange: spec.versionRange ?? null,
   };
 
-  return (
+  const matching =
     (await prisma.deviceGroupMatching.findFirst({ where })) ??
-    (await prisma.deviceGroupMatching.create({ data: where }))
-  );
+    (await prisma.deviceGroupMatching.create({ data: where }));
+  return { ...matching, versionName: version?.canonicalName ?? null };
 }
 
 async function upsertDeviceForAsset(
@@ -621,7 +633,17 @@ async function seedDeserializationScenario() {
           severity: Severity.Critical,
         },
       ],
-      deviceGroupMatchingIds: matchings.map((m) => m.id),
+      reports: matchings.map((m) => ({
+        matching: {
+          manufacturerId: m.manufacturerId,
+          productId: m.productId,
+          versionId: m.versionId,
+          versionRange: m.versionRange,
+          versionStatus: m.versionStatus,
+          versionName: m.versionName,
+        },
+        status: baselineIssueStatus(m.versionStatus),
+      })),
       userId: null,
     },
     {
@@ -671,29 +693,34 @@ async function seedDeserializationScenario() {
   const symbiaAsset = assets.find(
     (_, i) => DESERIALIZATION_ASSETS[i].product === "Symbia Intevo",
   );
-  if (symbiaAsset) {
-    await prisma.issue.upsert({
-      where: {
-        assetId_vulnerabilityId: {
-          assetId: symbiaAsset.id,
-          vulnerabilityId: vulnerability.id,
+  const symbiaIssue = symbiaAsset
+    ? await prisma.issue.findFirst({
+        where: {
+          affected: {
+            vulnerabilityId: vulnerability.id,
+            deviceGroupMatching: { productId: symbiaAsset.productId },
+          },
         },
+        select: { id: true },
+      })
+    : null;
+  if (symbiaAsset && symbiaIssue) {
+    await prisma.issueAsset.upsert({
+      where: {
+        issueId_assetId: { issueId: symbiaIssue.id, assetId: symbiaAsset.id },
       },
       update: {
         status: IssueStatus.NOT_AFFECTED,
-        notAffectedJustification:
-          NotAffectedJustification.HOSPITAL_COMPENSATING_CONTROL,
-        statusConfidence: ConfidenceLevel.Confirmed,
+        justification: IssueJustification.HOSPITAL_COMPENSATING_CONTROL,
         statusNotes:
           "Ports 32912/tcp and 32914/tcp are blocked inbound at the IMAGING-NUCMED segment firewall for all but trusted service clients, so the deserialization RCE path is unreachable on this SPECT/CT console.",
       },
       create: {
+        issueId: symbiaIssue.id,
         assetId: symbiaAsset.id,
-        vulnerabilityId: vulnerability.id,
         status: IssueStatus.NOT_AFFECTED,
-        notAffectedJustification:
-          NotAffectedJustification.HOSPITAL_COMPENSATING_CONTROL,
-        statusConfidence: ConfidenceLevel.Confirmed,
+        justification: IssueJustification.HOSPITAL_COMPENSATING_CONTROL,
+
         statusNotes:
           "Ports 32912/tcp and 32914/tcp are blocked inbound at the IMAGING-NUCMED segment firewall for all but trusted service clients, so the deserialization RCE path is unreachable on this SPECT/CT console.",
       },
@@ -885,7 +912,7 @@ async function seedQuestion() {
     }
 
     const issue = await prisma.issue.findFirst({
-      where: { deviceGroupMatchingId: row.deviceGroupMatchingId },
+      where: { affected: { deviceGroupMatchingId: row.deviceGroupMatchingId } },
       select: { id: true },
     });
 

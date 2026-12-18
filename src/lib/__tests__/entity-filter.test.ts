@@ -153,11 +153,10 @@ describe("validateEntityFilter", () => {
   });
 
   describe("VULNERABILITY", () => {
-    it("accepts severity and priority", () => {
+    it("accepts severity", () => {
       expect(
         validateEntityFilter("VULNERABILITY", {
           severity: "Critical",
-          priority: { in: ["Critical", "High"] },
         }).success,
       ).toBe(true);
     });

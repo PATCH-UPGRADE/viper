@@ -125,7 +125,6 @@ const vulnerabilityFilterSchema = buildWhereSchema(
   {
     id: stringFilter,
     severity: stringFilter,
-    priority: stringFilter,
     createdAt: dateFilter,
   },
   {

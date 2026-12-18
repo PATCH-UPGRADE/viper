@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Prisma } from "@/generated/prisma";
+import { AffectedStatus, Prisma, VersionStatus } from "@/generated/prisma";
 
 vi.mock("server-only", () => ({}));
 
 const prismaMock = {
   vulnerabilityIdentifier: { findMany: vi.fn() },
+  deviceGroupMatching: { findUniqueOrThrow: vi.fn() },
 };
 vi.mock("@/lib/db", () => ({ default: prismaMock }));
 
@@ -28,6 +29,29 @@ const heldRow = (value: string, vulnerabilityId: string) => ({
   vulnerabilityId,
 });
 
+/** The channel's matching, as resolveOrMintVulnerabilities selects it. */
+const MATCHING_ROW = {
+  manufacturerId: "mfr-1",
+  productId: "prod-1",
+  versionId: "version-1",
+  versionRange: null,
+  versionStatus: VersionStatus.KNOWN,
+  version: { canonicalName: "6.0.2" },
+};
+
+/** The report a mint carries for that matching. */
+const REPORT = {
+  matching: {
+    manufacturerId: "mfr-1",
+    productId: "prod-1",
+    versionId: "version-1",
+    versionRange: null,
+    versionStatus: VersionStatus.KNOWN,
+    versionName: "6.0.2",
+  },
+  status: AffectedStatus.AFFECTED,
+};
+
 const uniqueViolation = () =>
   new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
     code: "P2002",
@@ -37,6 +61,9 @@ const uniqueViolation = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.vulnerabilityIdentifier.findMany.mockResolvedValue([]);
+  prismaMock.deviceGroupMatching.findUniqueOrThrow.mockResolvedValue(
+    MATCHING_ROW,
+  );
   records.createVulnerabilityRecord.mockImplementation(({ sourceId }) =>
     Promise.resolve({
       record: { id: `record-${sourceId}` },
@@ -76,9 +103,14 @@ describe("resolveOrMintVulnerabilities", () => {
       source: "OTHER",
       sourceId: "CVE-2026-0002",
       identifiers: ["CVE-2026-0002"],
-      deviceGroupMatchingIds: ["matching-1"],
+      reports: [REPORT],
       userId: null,
     });
+    expect(
+      prismaMock.deviceGroupMatching.findUniqueOrThrow,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "matching-1" } }),
+    );
     expect(ids.get("CVE-2026-0002")).toBe("minted-CVE-2026-0002");
     expect(created).toBe(1);
   });

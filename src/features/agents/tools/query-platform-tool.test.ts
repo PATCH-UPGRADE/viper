@@ -293,7 +293,6 @@ describe("addNavigationLinks — notifications", () => {
 
     expect(Object.keys(result._links).sort()).toEqual([
       "detail",
-      "utilization",
       "vulnerabilities",
       "workOrders",
       "workflows",
@@ -516,11 +515,24 @@ describe("addNavigationLinks — existing behaviour is preserved", () => {
       procedure: "vulnerabilities.getManyByAsset",
       input: { id: "a_1" },
     });
-    expect(result._links.utilization.procedure).toBe("assets.getUtilization");
+    expect(result._links).not.toHaveProperty("utilization");
     expect(result._links.workOrders).toEqual({
       procedure: "tracking.getManyForLlm",
       input: { assetId: "a_1" },
     });
+  });
+});
+
+describe("addNavigationLinks — Asset.utilization", () => {
+  it("drops the column from an asset nested in another record, with or without an id", () => {
+    const result = addNavigationLinks({
+      items: [
+        { asset: { id: "a_1", utilization: [{ "9": 80 }] } },
+        { asset: { hostname: "icu-01", utilization: [{ "9": 80 }] } },
+      ],
+    });
+
+    expect(JSON.stringify(result)).not.toContain("utilization");
   });
 });
 
@@ -653,8 +665,8 @@ describe("PLATFORM_CATALOG teaches ranking", () => {
     );
   });
 
-  // The chat prompts give a date with no time, so a rolling cutoff such as
-  // "the last 24 hours" cannot be computed there.
+  // A system prompt gives only a date, so a rolling cutoff such as "the last
+  // 24 hours" cannot be computed from it.
   it("tells a model with only a date to use whole UTC days", () => {
     expect(PLATFORM_CATALOG).toMatch(
       /If you have only a date, use whole UTC days/,

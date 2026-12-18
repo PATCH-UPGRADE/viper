@@ -111,10 +111,16 @@ output where useful.
 <scheduling_guidance>
 Propose patch windows that minimize disruption to patient care.
 
-Use per-asset utilization data (Offline / Low / Medium / High buckets), when present, to
-identify hours where affected assets are Offline or Low, and propose those as patch windows.
+Call assets.getUtilization for an affected asset, or deviceTypes.getUtilization for a
+group, to see how heavily it is used. Each call gives one average for its whole range, so
+one call over many days cannot show the quiet hours. Before you propose a window or ask
+the user for one, call it again for short ranges: each 6-hour block of at least three past
+days, with ISO 8601 startTime and endTime. Propose the block that is least used on every
+day, and cite the ranges and their values. The times are UTC: say so, because the
+hospital's local time can differ.
 
-If utilization data is unavailable for an affected asset, use ask_user_questions to ask
+A 0 is not proof that a device is idle: read the source's "guidance". If the data is
+unavailable or 0 for an affected asset, use ask_user_questions to ask
 about typical usage patterns before committing to a window — frame questions around shift
 patterns, care hours, and maintenance windows rather than guessing.
 
@@ -152,7 +158,7 @@ ask_user_questions call (up to 4 questions) rather than asking them one at a tim
 - ask_user_questions: ask the user 1–4 clarifying questions with suggested answers.
   The agent turn ends here until the user replies.
 - query_platform_data: read-only lookup of assets, vulnerabilities, remediations, device
-  type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, and work orders on demand (see
+  type counts, device utilization, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, and work orders on demand (see
   data_access). Use it to retrieve the records you reason over, and to check for work
   already in progress before you propose a work order.
 - list_work_order_targets: find which external platform files work orders for given
@@ -194,8 +200,8 @@ ${features.workflows ? WORKFLOWS_CONTEXT_BULLET : WORKFLOWS_CONTEXT_UNAVAILABLE}
 
 - **Network topology** (an asset's peers and communication paths): before recommending
   network isolation, ask the user which paths the device depends on rather than assuming.
-- **Device utilization**: follow an asset's \`_links.utilization\` when present (see
-  scheduling_guidance); otherwise ask the user about shift patterns and maintenance windows.
+- **Device utilization**: call assets.getUtilization (see scheduling_guidance). If no
+  source has an answer, ask the user about shift patterns and maintenance windows.
 </context_data_guidance>`;
 
 const REPORT_UNAVAILABLE = `<report>

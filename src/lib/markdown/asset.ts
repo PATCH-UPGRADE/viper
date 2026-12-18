@@ -102,7 +102,6 @@ export interface AssetForMarkdown {
   networkSegment?: string | null;
   serialNumber?: string | null;
   location?: unknown;
-  utilization?: unknown;
   updatedAt?: Date;
   manufacturer?: CanonicalRef;
   product: {
@@ -138,12 +137,6 @@ export function assetToMarkdown(
     `- **Device**: ${deviceLabel(a)}`,
     `- **Version**: ${a.version?.canonicalDisplayName ?? "N/A"}`,
   ];
-
-  if (a.utilization) {
-    lines.push(
-      `- **Utilization Schedule**: ${renderUtilization(a.utilization) ?? "No data"}`,
-    );
-  }
 
   if (opts.includeIssues && a.issues && a.issues.length > 0) {
     const active = a.issues.filter((i) => i.status === "ACTIVE");

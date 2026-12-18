@@ -1,7 +1,15 @@
 import "server-only";
 import { z } from "zod";
+import {
+  deviceTypeUtilizationResponseSchema,
+  getDeviceTypeUtilization,
+  MAX_LISTED_DEVICES,
+  UTILIZATION_RANGE_DESCRIPTION,
+  utilizationInputSchema,
+} from "@/features/integrations/core/utilization";
 import prisma from "@/lib/db";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { requireExistence } from "@/trpc/middleware";
 
 const deviceTypeCountsSchema = z.object({
   items: z.array(
@@ -114,6 +122,29 @@ export const deviceTypesRouter = createTRPCRouter({
     .input(z.object({}))
     .output(deviceTypeCountsSchema)
     .query(() => countAssetsByDeviceType()),
+
+  getUtilization: protectedProcedure
+    .meta({
+      openapi: {
+        method: "GET",
+        path: "/deviceTypes/{id}/utilization",
+        tags: ["DeviceTypes"],
+        summary: "Get Device Type Utilization",
+        description: `Ask each connected integration that reports utilization how much the devices of one type were in use. ${UTILIZATION_RANGE_DESCRIPTION} The integration decides which devices have the type. devices lists the ${MAX_LISTED_DEVICES} most used, and the average covers all of them.`,
+      },
+    })
+    .input(utilizationInputSchema)
+    .output(deviceTypeUtilizationResponseSchema)
+    .query(async ({ input }) => {
+      const deviceType = await prisma.deviceType.findUnique({
+        where: { id: input.id },
+        select: { displayName: true, nameMappings: true },
+      });
+      return getDeviceTypeUtilization(
+        requireExistence(deviceType, "Device type"),
+        input,
+      );
+    }),
 
   getGuides: protectedProcedure
     .input(

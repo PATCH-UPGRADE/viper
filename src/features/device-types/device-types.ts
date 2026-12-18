@@ -13,11 +13,15 @@ export const DEVICE_TYPES: DeviceTypeSeed[] = [
   { slug: "patient-monitor", displayName: "Patient Monitor", nameMappings: [] },
   { slug: "ventilator", displayName: "Ventilator", nameMappings: [] },
   { slug: "lab-equipment", displayName: "Lab Equipment", nameMappings: [] },
-  { slug: "x-ray", displayName: "X-Ray", nameMappings: [] },
+  {
+    slug: "x-ray",
+    displayName: "X-Ray",
+    nameMappings: ["digital x-ray system"],
+  },
   {
     slug: "computed-tomography",
     displayName: "Computed Tomography (CT)",
-    nameMappings: [],
+    nameMappings: ["ct scanner"],
   },
   {
     slug: "magnetic-resonance-imaging",
@@ -26,11 +30,15 @@ export const DEVICE_TYPES: DeviceTypeSeed[] = [
   },
   { slug: "ultrasound", displayName: "Ultrasound", nameMappings: [] },
   { slug: "mammography", displayName: "Mammography", nameMappings: [] },
-  { slug: "angiography", displayName: "Angiography", nameMappings: [] },
+  {
+    slug: "angiography",
+    displayName: "Angiography",
+    nameMappings: ["x-ray angiography"],
+  },
   {
     slug: "molecular-imaging",
     displayName: "Molecular Imaging",
-    nameMappings: ["molecular imaging spect"],
+    nameMappings: ["molecular imaging spect", "nuclear medicine"],
   },
   {
     slug: "imaging-workstation",

@@ -7,6 +7,12 @@ import {
   getAssetDeviceTypeLabel,
 } from "@/features/assets/utils";
 import { prepareDeviceTypeSlugs } from "@/features/device-types/server/apply-device-type";
+import {
+  assetUtilizationResponseSchema,
+  getAssetUtilization,
+  UTILIZATION_RANGE_DESCRIPTION,
+  utilizationInputSchema,
+} from "@/features/integrations/core/utilization";
 import { resolveEffectiveIssuesByAsset } from "@/features/issues/server/effective-issues";
 import {
   attachNote,
@@ -24,7 +30,6 @@ import {
   type DeviceIdentity,
   deviceIdentitySelect,
 } from "@/lib/device-matching";
-import { renderUtilization } from "@/lib/markdown";
 import {
   buildPaginationMeta,
   createPaginatedResponse,
@@ -593,17 +598,26 @@ export const assetsRouter = createTRPCRouter({
       return { observations, history, productDeviceTypes };
     }),
 
-  // Internal: a single asset's utilization schedule rendered as a readable summary.
-  // Used by the chat agent's query_platform_data tool for progressive disclosure
+  // GET /api/assets/{id}/utilization - Live answer from each integration. It
+  // never reads Asset.utilization, which no platform fills.
   getUtilization: protectedProcedure
-    .input(z.object({ id: z.string() }))
+    .input(utilizationInputSchema)
+    .meta({
+      openapi: {
+        method: "GET",
+        path: "/assets/{id}/utilization",
+        tags: ["Assets"],
+        summary: "Get Asset Utilization",
+        description: `Ask each connected integration that reports utilization how much one asset was in use. ${UTILIZATION_RANGE_DESCRIPTION} A source that cannot answer returns an error, for example when the asset has no MAC address and the source needs one.`,
+      },
+    })
+    .output(assetUtilizationResponseSchema)
     .query(async ({ input }) => {
       const asset = await prisma.asset.findUnique({
         where: { id: input.id },
-        select: { utilization: true },
+        select: { id: true, macAddress: true },
       });
-      const found = requireExistence(asset, "Asset");
-      return { utilization: renderUtilization(found.utilization) };
+      return getAssetUtilization(requireExistence(asset, "Asset"), input);
     }),
 
   getUtilizationGrid: protectedProcedure

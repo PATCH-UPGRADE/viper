@@ -494,6 +494,30 @@ export async function findOrCreateMatching(
 }
 
 /**
+ * findOrCreateMatching on a transaction's own connection. ON CONFLICT DO NOTHING means a concurrent
+ * create doesn't fail the statement, so the transaction stays usable (a caught P2002 would abort it).
+ */
+export async function findOrCreateMatchingInTx(
+  tx: TransactionClient,
+  where: MatchingLike & { versionStatus: VersionStatus },
+): Promise<string> {
+  const existing = await tx.deviceGroupMatching.findFirst({
+    where,
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+  await tx.deviceGroupMatching.createMany({
+    data: [where],
+    skipDuplicates: true,
+  });
+  const row = await tx.deviceGroupMatching.findFirstOrThrow({
+    where,
+    select: { id: true },
+  });
+  return row.id;
+}
+
+/**
  * Resolve device inputs to their shared matchings and return a Prisma `connect`
  * array.
  */

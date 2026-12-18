@@ -54,10 +54,9 @@ export const StatusFormBase = ({
   const lastSubmittedStatusRef = useRef<AffectedStatus>(initialStatus);
   const requestIdRef = useRef(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the saved status changes
   useEffect(() => {
     setStatus(initialStatus);
-    lastSubmittedStatusRef.current = status;
+    lastSubmittedStatusRef.current = initialStatus;
   }, [initialStatus]);
 
   useEffect(() => {

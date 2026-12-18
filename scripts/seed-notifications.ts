@@ -1,6 +1,7 @@
 // Run with the server-only stub, since it creates vulnerabilities through the record service:
 //   npx tsx --require ./prisma/seeds/stub-server-only.cjs scripts/seed-notifications.ts
 import type { HospitalImpact } from "@/features/inbox/types";
+import { replaceRecordReports } from "@/features/vulnerabilities/server/affected";
 import { normalizeIdentifier } from "@/features/vulnerabilities/server/identity";
 import {
   createVulnerabilityRecord,
@@ -49,7 +50,32 @@ async function findOrCreateAdvisoryVulnerability(
         select: { id: true },
       })
     : null;
-  if (existing) return existing;
+  if (existing) {
+    // The demo seed may already hold this advisory's record. Apply this scenario's reports to it,
+    // so Affected.status follows the scenario (a second record with the same sourceId is not allowed).
+    const existingRecord = await prisma.vulnerabilityRecord.findFirst({
+      where: {
+        vulnerabilityId: existing.id,
+        source: record.source,
+        sourceId: record.sourceId ?? null,
+      },
+      select: { id: true },
+    });
+    if (existingRecord) {
+      await prisma.$transaction((tx) =>
+        replaceRecordReports(
+          tx,
+          existingRecord.id,
+          existing.id,
+          record.reports ?? [],
+        ),
+      );
+    } else {
+      // Known vulnerability, new advisory: the record service attaches it by identifier.
+      await createVulnerabilityRecord(record);
+    }
+    return existing;
+  }
 
   const { vulnerabilityId } = await createVulnerabilityRecord(record);
   return prisma.vulnerability.update({

@@ -6,12 +6,12 @@ import {
 } from "@/generated/prisma";
 
 const mocks = vi.hoisted(() => ({
-  findOrCreateMatching: vi.fn(async () => "m-wide"),
+  findOrCreateMatchingInTx: vi.fn(async () => "m-wide"),
 }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/router-utils", () => ({
-  findOrCreateMatching: mocks.findOrCreateMatching,
+  findOrCreateMatchingInTx: mocks.findOrCreateMatchingInTx,
 }));
 
 import {
@@ -156,7 +156,7 @@ describe("replaceRecordReports", () => {
       ]),
     );
 
-    expect(mocks.findOrCreateMatching).toHaveBeenCalledWith({
+    expect(mocks.findOrCreateMatchingInTx).toHaveBeenCalledWith({
       ...product,
       versionId: null,
       versionRange: "vers:generic/9.33|12.1",

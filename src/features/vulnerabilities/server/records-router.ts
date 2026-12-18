@@ -115,7 +115,7 @@ export const vulnerabilityRecordsRouter = createTRPCRouter({
         tags: ["Vulnerabilities"],
         summary: "Update Vulnerability Record",
         description:
-          "Update a record. Fields left out are unchanged; metrics replace the record's metrics, and devices are added to the vulnerability. A record can only be updated by the user who created it; records an integration synced belong to that integration.",
+          "Update a record. Fields left out are unchanged; metrics replace the record's metrics, and affected lists the record's devices. A record can only be updated by the user who created it; records an integration synced belong to that integration.",
       },
     })
     .output(vulnerabilityRecordResponseSchema)

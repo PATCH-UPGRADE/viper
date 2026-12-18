@@ -242,7 +242,7 @@ export function unionMatching(
       (a < b ? -1 : a > b ? 1 : 0),
   );
 
-  if (union.length === currentVersions.length) return current;
+  if (union.length === new Set(currentVersions).size) return current;
   return {
     ...base,
     versionRange: `vers:generic/${union.join("|")}`,

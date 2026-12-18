@@ -6,7 +6,7 @@ import { authHeader, BASE_URL, generateDevice } from "./test-config";
 
 describe("Aloha Endpoints", () => {
   const vulnPayload = {
-    devices: [generateDevice("aloha_vuln_v1")],
+    affected: [generateDevice("aloha_vuln_v1")],
     details: "Mock -- Aloha test vulnerability",
     ta3Submission: { sarif: { tool: { driver: { name: "TestScanner" } } } },
   };

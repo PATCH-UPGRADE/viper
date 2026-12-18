@@ -40,7 +40,11 @@ export const IssueStatusForm = ({
   issue,
   className,
 }: {
-  issue: { id: string; effectiveStatus: AffectedStatus };
+  issue: {
+    id: string;
+    effectiveStatus: AffectedStatus;
+    hasAssetException?: boolean;
+  };
   className?: string;
 }) => {
   const updateIssueStatus = useUpdateIssueStatus();
@@ -50,6 +54,7 @@ export const IssueStatusForm = ({
       initialStatus={issue.effectiveStatus}
       onUpdate={(input) => updateIssueStatus.mutateAsync(input)}
       className={className}
+      readOnly={issue.hasAssetException ?? false}
     />
   );
 };

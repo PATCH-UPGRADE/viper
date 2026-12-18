@@ -96,6 +96,7 @@ const exact = (name: string) => ({
   versionName: name,
 });
 /** An Affected row as affectedRowFor loads it. */
+
 const productRow = (
   id: string,
   name: string,

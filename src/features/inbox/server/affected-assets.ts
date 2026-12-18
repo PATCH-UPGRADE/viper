@@ -1,5 +1,5 @@
 import "server-only";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus } from "@/generated/prisma";
 import type {
   AffectedAssetsSummary,
   DirectAssetGroupSummary,
@@ -45,9 +45,12 @@ export type MatchingBucketResult = { count: number; filter: AssetPageFilter };
 
 export type ComputeMatchingBucketsInput = {
   /** vulnerability id to issue status */
-  matchingStatusByVuln: Record<string, IssueStatus>;
+  matchingStatusByVuln: Record<string, AffectedStatus>;
   /** Asset-level override Issues belonging to this matching. */
-  overrides: { assetId: string; statusByVuln: Record<string, IssueStatus> }[];
+  overrides: {
+    assetId: string;
+    statusByVuln: Record<string, AffectedStatus>;
+  }[];
   /** Total assets the matching resolves to. */
   totalAssetCount: number;
   /** Whether a source record of the notification maps this matching. */
@@ -56,13 +59,19 @@ export type ComputeMatchingBucketsInput = {
 };
 
 /** The triage buckets a set of effective statuses places an asset into. */
-function triageBucketsFor(statuses: Iterable<IssueStatus>): Set<TriageBucket> {
-  const set = new Set<IssueStatus>(statuses);
+function triageBucketsFor(
+  statuses: Iterable<AffectedStatus>,
+): Set<TriageBucket> {
+  const set = new Set<AffectedStatus>(statuses);
   const out = new Set<TriageBucket>();
-  if (set.has(IssueStatus.AFFECTED)) out.add("AFFECTED");
-  if (set.has(IssueStatus.UNDER_INVESTIGATION)) out.add("UNDER_INVESTIGATION");
+  if (set.has(AffectedStatus.AFFECTED)) out.add("AFFECTED");
+  if (set.has(AffectedStatus.UNDER_INVESTIGATION))
+    out.add("UNDER_INVESTIGATION");
   // Not affected only when NOT_AFFECTED and not also AFFECTED for another vuln.
-  if (set.has(IssueStatus.NOT_AFFECTED) && !set.has(IssueStatus.AFFECTED)) {
+  if (
+    set.has(AffectedStatus.NOT_AFFECTED) &&
+    !set.has(AffectedStatus.AFFECTED)
+  ) {
     out.add("NOT_AFFECTED");
   }
   return out;
@@ -154,19 +163,19 @@ export function computeMatchingBuckets(
 export type MatchingBucketGroup = {
   mappingId: string | null;
   deviceGroupMatching: MatchingWithLabels;
-  statusByVuln: Record<string, IssueStatus>; // vuln id to Issue Status
+  statusByVuln: Record<string, AffectedStatus>; // vuln id to Issue Status
   notesByVuln: Record<string, string>; // vuln id to issue notes (string concat)
   buckets: Partial<Record<AffectedBucket, MatchingBucketResult>>;
 };
 
 /** The single triage bucket a matching-level status maps to (FIXED is filtered upstream). */
-export function bucketForStatus(status: IssueStatus): TriageBucket | null {
+export function bucketForStatus(status: AffectedStatus): TriageBucket | null {
   switch (status) {
-    case IssueStatus.AFFECTED:
+    case AffectedStatus.AFFECTED:
       return "AFFECTED";
-    case IssueStatus.UNDER_INVESTIGATION:
+    case AffectedStatus.UNDER_INVESTIGATION:
       return "UNDER_INVESTIGATION";
-    case IssueStatus.NOT_AFFECTED:
+    case AffectedStatus.NOT_AFFECTED:
       return "NOT_AFFECTED";
     default:
       return null;
@@ -178,7 +187,7 @@ export function bucketForStatus(status: IssueStatus): TriageBucket | null {
  * row in one bucket does not show a note from another bucket.
  */
 export function notesForBucket(
-  issues: { status: IssueStatus; statusNotes: string | null }[],
+  issues: { status: AffectedStatus; statusNotes: string | null }[],
   bucket: AffectedBucket,
 ): string | null {
   const notes = issues
@@ -228,7 +237,7 @@ export type DirectAssetInput = {
   manufacturer: DirectAssetGroupSummary["manufacturer"];
   product: DirectAssetGroupSummary["product"];
   /** The asset's own issues for the vulnerabilities of the notification. */
-  issues: { status: IssueStatus; statusNotes: string | null }[];
+  issues: { status: AffectedStatus; statusNotes: string | null }[];
 };
 
 /**

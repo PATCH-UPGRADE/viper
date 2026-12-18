@@ -8,6 +8,7 @@ import {
   externalMappingSelect,
   externalMappingWithSyncSelect,
 } from "@/features/integrations/core/urls";
+import type { EffectiveIssue } from "@/features/issues/server/effective-issues";
 import { AssetStatus, PlatformEnum, type Prisma } from "@/generated/prisma";
 import type { ExtendedPrismaClient } from "@/lib/db";
 import { createPaginatedResponseSchema } from "@/lib/pagination";
@@ -227,7 +228,10 @@ export type AssetWithRelations = Prisma.Result<
 export const assetDashboardInclude = {
   ...assetDeviceInclude,
   externalMappings: externalMappingWithSyncSelect,
-  issues: {
+} satisfies Prisma.AssetInclude;
+
+export const assetDashboardIssueInclude = {
+  affected: {
     include: {
       vulnerability: {
         select: {
@@ -242,11 +246,13 @@ export const assetDashboardInclude = {
       },
     },
   },
-} satisfies Prisma.AssetInclude;
+} satisfies Prisma.IssueInclude;
 
 export type AssetWithIssueRelations = Prisma.AssetGetPayload<{
   include: typeof assetDashboardInclude;
-}>;
+}> & {
+  issues: EffectiveIssue<typeof assetDashboardIssueInclude>[];
+};
 
 /** A row of the asset dashboard, which its drawer also shows. */
 export type AssetDashboardRow = AssetWithIssueRelations & EntitySources;

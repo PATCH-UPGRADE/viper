@@ -17,6 +17,8 @@ import {
 } from "@/features/assets/utils";
 import { notificationVulnerabilityIds } from "@/features/inbox/server/source-links";
 import {
+  type AffectedStatus,
+  type IssueStatus,
   Priority,
   type Prisma,
   RescheduleStatus,
@@ -25,6 +27,7 @@ import {
   TicketStatus,
 } from "@/generated/prisma";
 import prisma, { type TransactionClient } from "@/lib/db";
+import { effectiveStatus } from "@/lib/issue-resolution";
 import {
   buildPaginationMeta,
   createPaginatedResponse,
@@ -252,6 +255,11 @@ const toTicketDetail = async <
   T extends {
     id: string;
     externalMapping: Parameters<typeof lockedFieldsFor>[0];
+    issues: {
+      id: string;
+      status: IssueStatus | null;
+      affected: { vulnerabilityId: string; status: AffectedStatus };
+    }[];
   } & Parameters<typeof withRelatedTickets>[0] &
     Parameters<typeof withParentValues>[0],
 >(
@@ -259,6 +267,11 @@ const toTicketDetail = async <
   row: T,
 ) => ({
   ...withParentValues(withRelatedTickets(row)),
+  issues: row.issues.map((issue) => ({
+    id: issue.id,
+    vulnerabilityId: issue.affected.vulnerabilityId,
+    status: effectiveStatus(issue.affected.status, issue.status, undefined),
+  })),
   lockedFields: lockedFieldsFor(row.externalMapping),
   history: await readHistory(client, "WORK_ORDER", row.id),
 });
@@ -519,7 +532,11 @@ export const trackingRouter = createTRPCRouter({
               OR: [
                 { vulnerabilities: { some: { id: input.vulnerabilityId } } },
                 {
-                  issues: { some: { vulnerabilityId: input.vulnerabilityId } },
+                  issues: {
+                    some: {
+                      affected: { vulnerabilityId: input.vulnerabilityId },
+                    },
+                  },
                 },
               ],
             }),

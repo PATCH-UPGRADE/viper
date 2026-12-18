@@ -1399,7 +1399,7 @@ describe("trackingRouter.getManyLinked", () => {
       ticket: null,
       OR: [
         { vulnerabilities: { some: { id: "v1" } } },
-        { issues: { some: { vulnerabilityId: "v1" } } },
+        { issues: { some: { affected: { vulnerabilityId: "v1" } } } },
       ],
     });
   });

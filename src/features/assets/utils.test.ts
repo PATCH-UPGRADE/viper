@@ -225,8 +225,8 @@ describe("securityRemediationsOf", () => {
     const a = rem("a", null);
     expect(
       securityRemediationsOf([
-        { vulnerability: { remediations: [a] } },
-        { vulnerability: { remediations: [a] } },
+        { affected: { vulnerability: { remediations: [a] } } },
+        { affected: { vulnerability: { remediations: [a] } } },
       ]),
     ).toEqual([a]);
   });
@@ -235,7 +235,7 @@ describe("securityRemediationsOf", () => {
     const security = rem("s", true);
     expect(
       securityRemediationsOf([
-        { vulnerability: { remediations: [general, security] } },
+        { affected: { vulnerability: { remediations: [general, security] } } },
       ]),
     ).toEqual([security]);
   });

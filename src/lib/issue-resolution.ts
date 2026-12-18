@@ -1,51 +1,63 @@
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus, type IssueStatus } from "@/generated/prisma";
+import type { MatchingLike } from "@/lib/device-matching";
 
-const STATUS_PRECEDENCE: IssueStatus[] = [
-  IssueStatus.AFFECTED,
-  IssueStatus.UNDER_INVESTIGATION,
-  IssueStatus.NOT_AFFECTED,
-  IssueStatus.FIXED,
+const STATUS_SEVERITY: AffectedStatus[] = [
+  AffectedStatus.AFFECTED,
+  AffectedStatus.UNDER_INVESTIGATION,
+  AffectedStatus.NOT_AFFECTED,
+  AffectedStatus.FIXED,
 ];
 
-export type MergeableIssue = {
+export type ResolvableAffected = {
   id: string;
   vulnerabilityId: string;
-  status: IssueStatus;
+  status: AffectedStatus;
+  deviceGroupMatching: MatchingLike;
 };
 
+// Higher is more specific: exact version > range > product > manufacturer wildcard.
+function specificity(matching: MatchingLike): number {
+  if (matching.productId === null) return 0;
+  if (matching.versionId !== null) return 3;
+  if (matching.versionRange !== null) return 2;
+  return 1;
+}
+
 function takesPrecedence(
-  candidate: MergeableIssue,
-  current: MergeableIssue,
+  candidate: ResolvableAffected,
+  current: ResolvableAffected,
 ): boolean {
-  const candidateRank = STATUS_PRECEDENCE.indexOf(candidate.status);
-  const currentRank = STATUS_PRECEDENCE.indexOf(current.status);
-  if (candidateRank !== currentRank) return candidateRank < currentRank;
+  const bySpecificity =
+    specificity(candidate.deviceGroupMatching) -
+    specificity(current.deviceGroupMatching);
+  if (bySpecificity !== 0) return bySpecificity > 0;
+  const bySeverity =
+    STATUS_SEVERITY.indexOf(candidate.status) -
+    STATUS_SEVERITY.indexOf(current.status);
+  if (bySeverity !== 0) return bySeverity < 0;
   return candidate.id < current.id;
 }
 
-/**
- * Merge multiple issues under 1 asset.
- * Pick Individual Issue over Fleet's Issue
- * If no Individual Issue go to Fleet's Issue
- * If there are multiple Fleet's Issues, picks the most severe one
- */
-
-export function mergeEffectiveIssues<T extends MergeableIssue>(
-  fleetIssues: T[],
-  overrideIssues: T[],
+export function pickAffectedPerVulnerability<T extends ResolvableAffected>(
+  matching: T[],
 ): T[] {
-  const overriddenVulnerabilityIds = new Set(
-    overrideIssues.map((issue) => issue.vulnerabilityId),
-  );
-
-  const fleetIssueByVulnerability = new Map<string, T>();
-  for (const issue of fleetIssues) {
-    if (overriddenVulnerabilityIds.has(issue.vulnerabilityId)) continue;
-    const current = fleetIssueByVulnerability.get(issue.vulnerabilityId);
-    if (!current || takesPrecedence(issue, current)) {
-      fleetIssueByVulnerability.set(issue.vulnerabilityId, issue);
+  const byVulnerability = new Map<string, T>();
+  for (const affected of matching) {
+    const current = byVulnerability.get(affected.vulnerabilityId);
+    if (!current || takesPrecedence(affected, current)) {
+      byVulnerability.set(affected.vulnerabilityId, affected);
     }
   }
+  return [...byVulnerability.values()];
+}
 
-  return [...overrideIssues, ...fleetIssueByVulnerability.values()];
+export function effectiveStatus(
+  affectedStatus: AffectedStatus,
+  issueStatus: IssueStatus | null,
+  assetException: { status: IssueStatus | null } | undefined,
+): AffectedStatus {
+  if (assetException !== undefined) {
+    return assetException.status ?? affectedStatus;
+  }
+  return issueStatus ?? affectedStatus;
 }

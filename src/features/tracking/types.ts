@@ -10,8 +10,8 @@ import {
 } from "@/features/integrations/core/urls";
 import type { LockedField } from "@/features/work-orders/locked-fields";
 import {
+  AffectedStatus,
   AssetStatus,
-  IssueStatus,
   NotificationType,
   ObservationKind,
   PlatformEnum,
@@ -325,7 +325,11 @@ export const ticketDetailInclude = {
     },
   },
   issues: {
-    select: { id: true, status: true, assetId: true, vulnerabilityId: true },
+    select: {
+      id: true,
+      status: true,
+      affected: { select: { vulnerabilityId: true, status: true } },
+    },
   },
   remediations: {
     select: {
@@ -425,11 +429,12 @@ export type RelatedTicketLink = {
 // server also adds the fields that a platform owns, from the ticket's mappings.
 export type TicketDetail = Omit<
   TicketDetailPayload,
-  "linksAsA" | "linksAsB" | "mitigationPlan" | "ticket"
+  "linksAsA" | "linksAsB" | "mitigationPlan" | "ticket" | "issues"
 > & {
   parentValues: InheritedTicketValues | null;
   relatedTickets: RelatedTicketLink[];
   mitigationPlan: { title: string } | null;
+  issues: z.infer<typeof ticketIssueSchema>[];
   lockedFields: LockedField[];
   history: z.infer<typeof ticketHistoryItemSchema>[];
 };
@@ -803,8 +808,7 @@ const detailLinkedRemediationSchema = z.object({
 
 const ticketIssueSchema = z.object({
   id: z.string(),
-  status: z.enum(IssueStatus),
-  assetId: z.string().nullable(),
+  status: z.enum(AffectedStatus),
   vulnerabilityId: z.string(),
 });
 

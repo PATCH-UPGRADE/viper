@@ -45,10 +45,6 @@ describe("every include that selects mappings still resolves", () => {
   it("assetDashboardInclude", () => {
     expect(mappingPaths("Asset", { include: assetDashboardInclude })).toEqual([
       { path: ["externalMappings"], resource: ResourceType.Asset },
-      {
-        path: ["issues", "vulnerability", "remediations", "externalMappings"],
-        resource: ResourceType.Remediation,
-      },
     ]);
   });
 

@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  VexJustification,
   type AffectedStatus,
   type VulnerabilitySource,
 } from "@/generated/prisma";
@@ -97,6 +96,7 @@ const exact = (name: string) => ({
   versionName: name,
 });
 /** An Affected row as affectedRowFor loads it. */
+
 const productRow = (
   id: string,
   name: string,

@@ -7,6 +7,7 @@ vi.mock("server-only", () => ({}));
 
 const prismaMock = {
   vulnerabilityIdentifier: { findMany: vi.fn() },
+  deviceGroupMatching: { findUniqueOrThrow: vi.fn() },
   remediation: {},
   externalRemediationMapping: {},
 };
@@ -118,6 +119,14 @@ beforeEach(() => {
     }),
   );
   resolveMatchingId.mockResolvedValue("matching-1");
+  prismaMock.deviceGroupMatching.findUniqueOrThrow.mockResolvedValue({
+    manufacturerId: "mf-1",
+    productId: "p-1",
+    versionId: null,
+    versionRange: null,
+    versionStatus: "KNOWN",
+    version: null,
+  });
   processIntegrationSync.mockResolvedValue({ message: "success" });
 });
 
@@ -351,7 +360,12 @@ describe("the ingest mapping", () => {
         source: "OTHER",
         sourceId: "GHSA-ABCD-EFGH-IJKL",
         identifiers: ["GHSA-abcd-efgh-ijkl"],
-        deviceGroupMatchingIds: ["matching-1"],
+        reports: [
+          expect.objectContaining({
+            matching: expect.objectContaining({ productId: "p-1" }),
+            status: "AFFECTED",
+          }),
+        ],
       }),
     );
     expect(createData.vulnerabilities).toEqual({

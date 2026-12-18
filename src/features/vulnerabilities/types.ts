@@ -450,7 +450,7 @@ export const vulnerabilityByPriorityInclude = {
   },
   _count: {
     select: {
-      affected: true,
+      affected: { where: { issue: { isNot: null } } },
       remediations: true,
     },
   },

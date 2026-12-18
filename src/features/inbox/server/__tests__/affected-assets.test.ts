@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus } from "@/generated/prisma";
 import type { MatchingWithLabels } from "../../types";
 import {
   addDirectAssets,
@@ -8,7 +8,7 @@ import {
   type DirectAssetInput,
 } from "../affected-assets";
 
-const { AFFECTED, FIXED, NOT_AFFECTED, UNDER_INVESTIGATION } = IssueStatus;
+const { AFFECTED, FIXED, NOT_AFFECTED, UNDER_INVESTIGATION } = AffectedStatus;
 
 // Minimal stand-in for the manufacturer/product/version labels; only identity matters.
 const labels = (id: string) => ({ id }) as unknown as MatchingWithLabels;

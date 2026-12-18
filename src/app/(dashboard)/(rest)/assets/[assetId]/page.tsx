@@ -6,7 +6,7 @@ import {
   AssetLoading,
 } from "@/features/assets/components/asset";
 import { prefetchIssuesByAssetId } from "@/features/issues/server/prefetch";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus } from "@/generated/prisma";
 import { HydrateClient } from "@/trpc/server";
 
 interface PageProps {
@@ -18,7 +18,7 @@ interface PageProps {
 const Page = async ({ params }: PageProps) => {
   const { assetId } = await params;
 
-  for (const issueStatus of Object.values(IssueStatus)) {
+  for (const issueStatus of Object.values(AffectedStatus)) {
     prefetchIssuesByAssetId({ assetId, issueStatus });
   }
 

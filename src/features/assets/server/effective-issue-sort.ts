@@ -1,9 +1,9 @@
-import { IssueStatus, type Severity } from "@/generated/prisma";
+import { AffectedStatus, type Severity } from "@/generated/prisma";
 import type { AffectedIssueCounts } from "../types";
 
 type SeverityIssue = {
-  status: IssueStatus;
-  vulnerability: { severity: Severity | null };
+  effectiveStatus: AffectedStatus;
+  affected: { vulnerability: { severity: Severity | null } };
 };
 
 /**
@@ -32,9 +32,9 @@ export function countAffectedIssues(
 ): AffectedIssueCounts {
   const counts = { total: 0, Critical: 0, High: 0, Medium: 0, Low: 0 };
   for (const issue of issues) {
-    if (issue.status !== IssueStatus.AFFECTED) continue;
+    if (issue.effectiveStatus !== AffectedStatus.AFFECTED) continue;
     counts.total++;
-    const { severity } = issue.vulnerability;
+    const { severity } = issue.affected.vulnerability;
     if (severity) counts[severity]++;
   }
   return counts;

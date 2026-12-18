@@ -13,10 +13,7 @@ import type { QuestionWithIssue } from "../types";
 const NOT_SURE = "Not sure-needs a manual check";
 
 function contextLabel(question: QuestionWithIssue): string {
-  if (question.issue.deviceGroupMatching) {
-    return deviceGroupMatchingLabel(question.issue.deviceGroupMatching);
-  }
-  return question.issue.asset?.hostname ?? question.issue.asset?.ip ?? "Asset";
+  return deviceGroupMatchingLabel(question.issue.affected.deviceGroupMatching);
 }
 
 export function QuestionCard({ question }: { question: QuestionWithIssue }) {

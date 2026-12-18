@@ -7,7 +7,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => ({
   mockPrisma: {
     asset: { count: vi.fn(), findMany: vi.fn() },
     deviceGroupMatching: { findMany: vi.fn() },
-    issue: { findMany: vi.fn() },
+    affected: { findMany: vi.fn() },
   },
   mockGetSession: vi.fn(),
 }));
@@ -28,7 +28,7 @@ vi.mock("@/lib/provenance/read", () => ({
   attachSources: vi.fn(async (_entityType: string, rows: unknown[]) => rows),
 }));
 
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus, IssueStatus } from "@/generated/prisma";
 import { createCallerFactory } from "@/trpc/init";
 import { assetsRouter } from "../routers";
 
@@ -92,21 +92,22 @@ const PUMP_MATCHING = {
   versionRange: null,
 };
 
-const issue = (
-  id: string,
+const affectedRow = (
   vulnerabilityId: string,
   severity: string,
-  target: { assetId: string } | { deviceGroupMatchingId: string },
-  status: IssueStatus = IssueStatus.AFFECTED,
+  exceptions: { assetId: string; status: IssueStatus | null }[] = [],
 ) => ({
-  id,
+  id: `affected-${vulnerabilityId}`,
   vulnerabilityId,
-  assetId: null,
-  deviceGroupMatchingId: null,
-  ...target,
-  status,
-  createdAt: new Date("2026-01-01"),
-  vulnerability: { severity },
+  status: AffectedStatus.AFFECTED,
+  deviceGroupMatching: PUMP_MATCHING,
+  issue: {
+    id: `issue-${vulnerabilityId}`,
+    status: null,
+    createdAt: new Date("2026-01-01"),
+    affected: { vulnerability: { severity } },
+    assets: exceptions,
+  },
 });
 
 // p1 and p2 are pumps, so the two fleet issues reach both. p1 overrides the
@@ -117,21 +118,11 @@ const ASSETS = [
   makeAssetRow("p1", "mf-baxter"),
   makeAssetRow("p2", "mf-baxter"),
 ];
-const ISSUES = [
-  issue("fleet-critical", "vuln-1", "Critical", {
-    deviceGroupMatchingId: "matching-pumps",
-  }),
-  issue("fleet-high", "vuln-2", "High", {
-    deviceGroupMatchingId: "matching-pumps",
-  }),
-  issue(
-    "p1-override",
-    "vuln-1",
-    "Critical",
-    { assetId: "p1" },
-    IssueStatus.NOT_AFFECTED,
-  ),
-  issue("monitor-low", "vuln-3", "Low", { assetId: "monitor" }),
+const AFFECTED_ROWS = [
+  affectedRow("vuln-1", "Critical", [
+    { assetId: "p1", status: IssueStatus.NOT_AFFECTED },
+  ]),
+  affectedRow("vuln-2", "High"),
 ];
 
 beforeEach(() => {
@@ -139,19 +130,19 @@ beforeEach(() => {
   mockPrisma.asset.count.mockResolvedValue(ASSETS.length);
   mockPrisma.asset.findMany.mockResolvedValue(ASSETS);
   mockPrisma.deviceGroupMatching.findMany.mockResolvedValue([PUMP_MATCHING]);
-  mockPrisma.issue.findMany.mockResolvedValue(ISSUES);
+  mockPrisma.affected.findMany.mockResolvedValue(AFFECTED_ROWS);
 });
 
 describe("assets.getMany sort by effective issues", () => {
-  it("ranks by affected issues, with fleet issues and the asset override", async () => {
+  it("ranks by affected issues, with fleet issues and the asset exception", async () => {
     const result = await setup().getMany({ sort: "-affectedIssues" });
 
     expect(
       result.items.map((asset) => [asset.id, asset.affectedIssueCounts]),
     ).toEqual([
       ["p2", { total: 2, Critical: 1, High: 1, Medium: 0, Low: 0 }],
-      ["monitor", { total: 1, Critical: 0, High: 0, Medium: 0, Low: 1 }],
       ["p1", { total: 1, Critical: 0, High: 1, Medium: 0, Low: 0 }],
+      ["monitor", { total: 0, Critical: 0, High: 0, Medium: 0, Low: 0 }],
     ]);
   });
 
@@ -178,7 +169,7 @@ describe("assets.getMany sort by effective issues", () => {
     expect(args.skip).toBeUndefined();
     expect(args.take).toBeUndefined();
     expect(result.totalCount).toBe(3);
-    expect(result.items.map((asset) => asset.id)).toEqual(["monitor"]);
+    expect(result.items.map((asset) => asset.id)).toEqual(["p1"]);
   });
 });
 

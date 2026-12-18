@@ -14,7 +14,7 @@ import {
 } from "@/features/notes/server/get-relevant-notes";
 import { deleteAssetTicket } from "@/features/tracking/server/asset-tickets";
 import {
-  IssueStatus,
+  AffectedStatus,
   type Prisma,
   ResourceType,
   Severity,
@@ -64,6 +64,7 @@ import {
   assetArrayInputSchema,
   assetArrayResponseSchema,
   assetDashboardInclude,
+  assetDashboardIssueInclude,
   assetInclude,
   assetInputSchema,
   assetResponseSchema,
@@ -109,7 +110,6 @@ export function assetOrderBy(
     ...fields.map((field): Prisma.AssetOrderByWithRelationInput => {
       const direction = field.startsWith("-") ? "desc" : "asc";
       const key = field.replace("-", "");
-      if (key === "issues") return { issues: { _count: direction } };
       if (key === "deviceType") {
         return { product: { deviceType: { displayName: direction } } };
       }
@@ -166,7 +166,7 @@ function createAsset(
 }
 
 const affectedIssueCountInclude = {
-  vulnerability: { select: { severity: true } },
+  affected: { select: { vulnerability: { select: { severity: true } } } },
 } satisfies Prisma.IssueInclude;
 
 async function withAffectedIssueCounts<T extends DeviceIdentity>(assets: T[]) {
@@ -343,7 +343,7 @@ export const assetsRouter = createTRPCRouter({
 
       const result = await fetchPaginated(prisma.asset, input, {
         where: where,
-        include: { ...assetInclude, issues: true },
+        include: assetInclude,
         orderBy: assetOrderBy(sort),
       });
       return {
@@ -380,7 +380,7 @@ export const assetsRouter = createTRPCRouter({
         });
         const effectiveIssues = await resolveEffectiveIssuesByAsset(
           result.items,
-          assetDashboardInclude.issues.include,
+          assetDashboardIssueInclude,
         );
         const items = result.items.map((asset) => ({
           ...asset,
@@ -396,7 +396,7 @@ export const assetsRouter = createTRPCRouter({
       const meta = buildPaginationMeta(input, fetchedAssets.length);
       const effectiveIssues = await resolveEffectiveIssuesByAsset(
         fetchedAssets,
-        assetDashboardInclude.issues.include,
+        assetDashboardIssueInclude,
       );
       const allAssets = fetchedAssets.map((asset) => ({
         ...asset,
@@ -438,10 +438,14 @@ export const assetsRouter = createTRPCRouter({
     const effectiveIssuesByAssetId = await resolveEffectiveIssuesByAsset(
       assets,
       {
-        vulnerability: {
+        affected: {
           select: {
-            severity: true,
-            _count: { select: { remediations: true } },
+            vulnerability: {
+              select: {
+                severity: true,
+                _count: { select: { remediations: true } },
+              },
+            },
           },
         },
       },
@@ -467,18 +471,19 @@ export const assetsRouter = createTRPCRouter({
     for (const effectiveIssues of effectiveIssuesByAssetId.values()) {
       for (const issue of effectiveIssues) {
         // An unrated vulnerability counts toward the totals but no severity bucket.
-        const { severity } = issue.vulnerability;
+        const { severity } = issue.affected.vulnerability;
         const severityCounts = severity ? counts[severity] : null;
-        const hasRemediation = issue.vulnerability._count.remediations > 0;
+        const hasRemediation =
+          issue.affected.vulnerability._count.remediations > 0;
 
-        if (issue.status === IssueStatus.AFFECTED) {
+        if (issue.effectiveStatus === AffectedStatus.AFFECTED) {
           if (severityCounts) severityCounts.active++;
           totals.active++;
           if (hasRemediation) {
             if (severityCounts) severityCounts.activeWithRemediations++;
             totals.activeWithRemediations++;
           }
-        } else if (issue.status === IssueStatus.FIXED) {
+        } else if (issue.effectiveStatus === AffectedStatus.FIXED) {
           if (severityCounts) severityCounts.remediated++;
           totals.remediated++;
         }
@@ -732,7 +737,7 @@ export const assetsRouter = createTRPCRouter({
       });
       const effectiveIssues = await resolveEffectiveIssuesByAsset(
         recentAssets,
-        assetDashboardInclude.issues.include,
+        assetDashboardIssueInclude,
       );
       const recentAssetsWithEffectiveIssues = recentAssets.map((asset) => ({
         ...asset,
@@ -740,7 +745,9 @@ export const assetsRouter = createTRPCRouter({
       }));
       const newlyVulnerableAssets = recentAssetsWithEffectiveIssues.filter(
         (asset) =>
-          asset.issues.some((issue) => issue.status === IssueStatus.AFFECTED),
+          asset.issues.some(
+            (issue) => issue.effectiveStatus === AffectedStatus.AFFECTED,
+          ),
       );
 
       return {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { SourceBlock } from "@/components/sources";
 import {
-  IssueStatus,
+  AffectedStatus,
   type PlatformEnum,
   type Prisma,
   type ProvenanceSource,
@@ -208,33 +208,35 @@ export const VERSION_STATUS_LABELS: Record<VersionStatus, string> = {
 // distinct remediations, not a sum of per-vulnerability counts.
 export function countAffectedRemediations(
   issues: Array<{
-    status: IssueStatus;
-    vulnerability: { remediations: Array<{ id: string }> };
+    effectiveStatus: AffectedStatus;
+    affected: { vulnerability: { remediations: Array<{ id: string }> } };
   }>,
 ): number {
   const seen = new Set<string>();
   for (const issue of issues) {
-    if (issue.status !== IssueStatus.AFFECTED) continue;
-    for (const r of issue.vulnerability.remediations) seen.add(r.id);
+    if (issue.effectiveStatus !== AffectedStatus.AFFECTED) continue;
+    for (const r of issue.affected.vulnerability.remediations) seen.add(r.id);
   }
   return seen.size;
 }
 
 interface IssueWithRemediations {
-  vulnerability: {
-    remediations: Array<{
-      id: string;
-      isSecurityUpdate: boolean | null;
-      _count: { vulnerabilities: number };
-    }>;
+  affected: {
+    vulnerability: {
+      remediations: Array<{
+        id: string;
+        isSecurityUpdate: boolean | null;
+        _count: { vulnerabilities: number };
+      }>;
+    };
   };
 }
 
 export function securityRemediationsOf<I extends IssueWithRemediations>(
   issues: I[],
-): I["vulnerability"]["remediations"][number][] {
+): I["affected"]["vulnerability"]["remediations"][number][] {
   const allRemediations = issues.flatMap(
-    (issue) => issue.vulnerability.remediations,
+    (issue) => issue.affected.vulnerability.remediations,
   );
   const securityRemediations = allRemediations.filter(isSecurityRelated);
 

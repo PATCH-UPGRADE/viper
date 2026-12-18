@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { fetchUtilizationGrids } from "@/features/assets/server/utilization";
 import {
-  IssueStatus,
+  AffectedStatus,
   MatchFeedbackTargetType,
   NotificationType,
   Priority,
@@ -16,6 +16,10 @@ import {
   matchingAppliesToDevice,
   unknownVersionAssetWhere,
 } from "@/lib/device-matching";
+import {
+  effectiveStatus,
+  pickAffectedPerVulnerability,
+} from "@/lib/issue-resolution";
 import {
   buildPaginationMeta,
   createPaginatedResponse,
@@ -77,11 +81,11 @@ type AffectedMatchingContext = {
   matchingId: string;
   mappingId: string | null;
   deviceGroupMatching: MatchingWithLabels;
-  matchingStatusByVuln: Record<string, IssueStatus>;
+  matchingStatusByVuln: Record<string, AffectedStatus>;
   matchingNotesByVuln: Record<string, string>; // issue statusNotes
   overrides: {
     assetId: string;
-    statusByVuln: Record<string, IssueStatus>;
+    statusByVuln: Record<string, AffectedStatus>;
     notesByVuln: Record<string, string>; // issue statusNotes
   }[];
   isNotificationLinked: boolean;
@@ -148,32 +152,41 @@ async function buildMatchingContexts(
   notifMatchings: { id: string; deviceGroupMatching: MatchingWithLabels }[],
   vulnIds: string[],
 ): Promise<AffectedMatchingContext[]> {
-  const issues =
+  const rows =
     vulnIds.length === 0
       ? []
-      : await prisma.issue.findMany({
+      : await prisma.affected.findMany({
           where: {
             vulnerabilityId: { in: vulnIds },
           },
           select: {
+            id: true,
             vulnerabilityId: true,
-            deviceGroupMatchingId: true,
-            assetId: true,
             status: true,
-            statusNotes: true,
+            deviceGroupMatching: {
+              include: { manufacturer: true, product: true, version: true },
+            },
+            issue: {
+              select: {
+                status: true,
+                statusNotes: true,
+                assets: {
+                  select: { assetId: true, status: true, statusNotes: true },
+                },
+              },
+            },
           },
         });
+
+  const matchingStatus = (row: (typeof rows)[number]) =>
+    effectiveStatus(row.status, row.issue?.status ?? null, undefined);
 
   // Matching-level FIXED issues are dropped here (bucketing assumes FIXED is
   // filtered upstream); asset-level FIXED overrides are kept so a fixed asset
   // is excluded from its matching's default bucket.
-  const matchingLevelIssues = issues.filter(
-    (i) =>
-      i.assetId === null &&
-      i.deviceGroupMatchingId !== null &&
-      i.status !== IssueStatus.FIXED,
+  const matchingLevelRows = rows.filter(
+    (row) => matchingStatus(row) !== AffectedStatus.FIXED,
   );
-  const assetLevelIssues = issues.filter((i) => i.assetId !== null);
 
   // Display matchings: notification-linked `union` issue-referenced.
   const displayMatchings = new Map<
@@ -188,58 +201,49 @@ async function buildMatchingContexts(
       });
     }
   }
-  const extraIds = [
-    ...new Set(
-      matchingLevelIssues.map((i) => i.deviceGroupMatchingId as string),
-    ),
-  ].filter((id) => !displayMatchings.has(id));
-  if (extraIds.length > 0) {
-    const extra = await prisma.deviceGroupMatching.findMany({
-      where: { id: { in: extraIds } },
-      include: { manufacturer: true, product: true, version: true },
-    });
-    for (const dm of extra) {
-      displayMatchings.set(dm.id, {
+
+  for (const row of matchingLevelRows) {
+    if (!displayMatchings.has(row.deviceGroupMatching.id)) {
+      displayMatchings.set(row.deviceGroupMatching.id, {
         mappingId: null,
-        deviceGroupMatching: dm,
+
+        deviceGroupMatching: row.deviceGroupMatching,
       });
     }
   }
 
   // Matching-level status (and notes) per (matching, vuln).
-  const statusByMatching = new Map<string, Record<string, IssueStatus>>();
+  const statusByMatching = new Map<string, Record<string, AffectedStatus>>();
   const notesByMatching = new Map<string, Record<string, string>>();
-  for (const i of matchingLevelIssues) {
-    const mid = i.deviceGroupMatchingId as string;
+  for (const row of matchingLevelRows) {
+    const mid = row.deviceGroupMatching.id as string;
     const rec = statusByMatching.get(mid) ?? {};
-    rec[i.vulnerabilityId] = i.status;
+    rec[row.vulnerabilityId] = matchingStatus(row);
     statusByMatching.set(mid, rec);
-    if (i.statusNotes) {
+    if (row.issue?.statusNotes) {
       const notes = notesByMatching.get(mid) ?? {};
-      notes[i.vulnerabilityId] = i.statusNotes;
+      notes[row.vulnerabilityId] = row.issue.statusNotes;
       notesByMatching.set(mid, notes);
     }
   }
 
   // Asset-level override status (and notes) per (asset, vuln).
-  const overrideByAsset = new Map<string, Record<string, IssueStatus>>();
+
   const overrideNotesByAsset = new Map<string, Record<string, string>>();
-  for (const i of assetLevelIssues) {
-    const aid = i.assetId as string;
-    const rec = overrideByAsset.get(aid) ?? {};
-    rec[i.vulnerabilityId] = i.status;
-    overrideByAsset.set(aid, rec);
-    if (i.statusNotes) {
-      const notes = overrideNotesByAsset.get(aid) ?? {};
-      notes[i.vulnerabilityId] = i.statusNotes;
-      overrideNotesByAsset.set(aid, notes);
+  for (const row of rows) {
+    for (const exception of row.issue?.assets ?? []) {
+      const notes = overrideNotesByAsset.get(exception.assetId) ?? {};
+      if (exception.statusNotes) {
+        notes[row.vulnerabilityId] = exception.statusNotes;
+      }
+      overrideNotesByAsset.set(exception.assetId, notes);
     }
   }
 
   // Fetch the few override assets' device identity to assign them to matchings.
   // NOTE: to be efficient, assumes |assetLevelIssues.length| is small
   // Possible TODO in the future here...
-  const overrideAssetIds = [...overrideByAsset.keys()];
+  const overrideAssetIds = [...overrideNotesByAsset.keys()];
   const overrideAssets =
     overrideAssetIds.length === 0
       ? []
@@ -247,7 +251,22 @@ async function buildMatchingContexts(
           where: { id: { in: overrideAssetIds } },
           select: deviceIdentitySelect,
         });
-
+  const overrideByAsset = new Map<string, Record<string, AffectedStatus>>();
+  for (const asset of overrideAssets) {
+    const applicable = rows.filter((row) =>
+      matchingAppliesToDevice(row.deviceGroupMatching, asset),
+    );
+    const rec: Record<string, AffectedStatus> = {};
+    for (const row of pickAffectedPerVulnerability(applicable)) {
+      const exception = row.issue?.assets.find((a) => a.assetId === asset.id);
+      rec[row.vulnerabilityId] = effectiveStatus(
+        row.status,
+        row.issue?.status ?? null,
+        exception,
+      );
+    }
+    overrideByAsset.set(asset.id, rec);
+  }
   const contexts: AffectedMatchingContext[] = [];
   for (const [
     matchingId,
@@ -325,9 +344,16 @@ async function loadDirectAssets(
         ...affectedAssetRowSelect,
         manufacturer: true,
         product: true,
-        issues: {
-          where: { vulnerabilityId: { in: vulnIds } },
-          select: { status: true, statusNotes: true },
+        issueAssets: {
+          where: { issue: { affected: { vulnerabilityId: { in: vulnIds } } } },
+          select: {
+            status: true,
+            statusNotes: true,
+
+            issue: {
+              select: { status: true, affected: { select: { status: true } } },
+            },
+          },
         },
       },
       orderBy: { id: "asc" },
@@ -337,14 +363,21 @@ async function loadDirectAssets(
 
   return assets
     .filter((asset) => !listedIds.has(asset.id))
-    .map(({ manufacturer, product, issues, ...asset }) => ({
+    .map(({ manufacturer, product, issueAssets, ...asset }) => ({
       asset: {
         ...toAffectedAssetRow(asset),
         mappingId: mappingIdByAsset.get(asset.id) as string,
       },
       manufacturer,
       product,
-      issues,
+      issues: issueAssets.map((exception) => ({
+        status: effectiveStatus(
+          exception.issue.affected.status,
+          exception.issue.status,
+          exception,
+        ),
+        statusNotes: exception.statusNotes,
+      })),
     }));
 }
 

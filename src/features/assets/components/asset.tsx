@@ -34,8 +34,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { IssueStatusForm } from "@/features/issues/components/issue";
 import { useSuspenseIssuesByAssetId } from "@/features/issues/hooks/use-issues";
 import {
+  AffectedStatus,
   type Issue,
-  IssueStatus,
   type Vulnerability,
 } from "@/generated/prisma";
 import { formatDateWithAgo, relativeTime } from "@/lib/date-utils";
@@ -63,7 +63,12 @@ export const AssetError = () => {
 };
 
 interface VulnListProps {
-  items: ({ vulnerability: Vulnerability } & Issue)[];
+  items: ({
+    affected: { vulnerabilityId: string; vulnerability: Vulnerability };
+  } & Issue & {
+      effectiveStatus: AffectedStatus;
+      hasAssetException: boolean;
+    })[];
   page: number;
   totalPages: number;
   paramKey: string;
@@ -105,7 +110,7 @@ const VulnList = ({
 
             <div className="flex flex-1 justify-between gap-2">
               <p className="font-semibold">
-                {issue.vulnerability?.description}
+                {issue.affected.vulnerability.description}
               </p>
               <IssueStatusForm issue={issue} />
             </div>
@@ -120,7 +125,7 @@ const VulnList = ({
                 },
                 {
                   label: "Go to Vulnerability Details",
-                  href: `/vulnerabilities/${issue.vulnerabilityId}`,
+                  href: `/vulnerabilities/${issue.affected.vulnerabilityId}`,
                   className: "cursor-pointer",
                 },
               ]}
@@ -165,11 +170,18 @@ const VulnList = ({
 };
 
 const issueStatusNames = {
-  [IssueStatus.NOT_AFFECTED]: "Not Affected",
-  [IssueStatus.AFFECTED]: "Active",
-  [IssueStatus.FIXED]: "Remediated",
-  [IssueStatus.UNDER_INVESTIGATION]: "Under Investigation",
+  [AffectedStatus.NOT_AFFECTED]: "Not Affected",
+  [AffectedStatus.AFFECTED]: "Active",
+  [AffectedStatus.FIXED]: "Remediated",
+  [AffectedStatus.UNDER_INVESTIGATION]: "Under Investigation",
 };
+
+const ISSUE_STATUS_TABS = [
+  AffectedStatus.NOT_AFFECTED,
+  AffectedStatus.AFFECTED,
+  AffectedStatus.FIXED,
+  AffectedStatus.UNDER_INVESTIGATION,
+] as const;
 
 interface TabulatedVulnListProps {
   assetId: string;
@@ -180,7 +192,8 @@ const TabulatedVulnList = ({ assetId }: TabulatedVulnListProps) => {
   const [currentTab, setCurrentTab] = useState(params.issueStatus);
 
   const handleUpdateTab = (newStatus: string) => {
-    const issueStatus = IssueStatus[newStatus as keyof typeof IssueStatus];
+    const issueStatus =
+      AffectedStatus[newStatus as keyof typeof AffectedStatus];
     if (issueStatus === undefined) {
       return;
     }
@@ -214,25 +227,28 @@ const TabulatedVulnList = ({ assetId }: TabulatedVulnListProps) => {
 
   const naResult = useSuspenseIssuesByAssetId({
     assetId,
-    issueStatus: IssueStatus.NOT_AFFECTED,
+    issueStatus: AffectedStatus.NOT_AFFECTED,
   });
   const aResult = useSuspenseIssuesByAssetId({
     assetId,
-    issueStatus: IssueStatus.AFFECTED,
+    issueStatus: AffectedStatus.AFFECTED,
   });
   const rResult = useSuspenseIssuesByAssetId({
     assetId,
-    issueStatus: IssueStatus.FIXED,
+    issueStatus: AffectedStatus.FIXED,
   });
   const uiResult = useSuspenseIssuesByAssetId({
     assetId,
-    issueStatus: IssueStatus.UNDER_INVESTIGATION,
+    issueStatus: AffectedStatus.UNDER_INVESTIGATION,
   });
 
   // Order must match Object.values(IssueStatus) (NOT_AFFECTED, AFFECTED,
   // FIXED, UNDER_INVESTIGATION) since results are indexed positionally below.
-  const results: PaginatedResponse<{ vulnerability: Vulnerability } & Issue>[] =
-    [];
+  const results: PaginatedResponse<
+    {
+      affected: { vulnerabilityId: string; vulnerability: Vulnerability };
+    } & Issue & { effectiveStatus: AffectedStatus; hasAssetException: boolean }
+  >[] = [];
   let showTabs = false;
   for (const res of [naResult, aResult, rResult, uiResult]) {
     results.push(res.data);
@@ -246,7 +262,7 @@ const TabulatedVulnList = ({ assetId }: TabulatedVulnListProps) => {
       {showTabs ? (
         <Tabs value={currentTab} onValueChange={(v) => handleUpdateTab(v)}>
           <TabsList>
-            {Object.values(IssueStatus).map((status, i) => (
+            {ISSUE_STATUS_TABS.map((status, i) => (
               <TabsTrigger
                 key={i}
                 className="font-bold text-base"
@@ -257,7 +273,7 @@ const TabulatedVulnList = ({ assetId }: TabulatedVulnListProps) => {
             ))}
           </TabsList>
 
-          {Object.values(IssueStatus).map((status, i) => (
+          {ISSUE_STATUS_TABS.map((status, i) => (
             <TabsContent key={i} value={status}>
               <VulnList
                 items={results[i].items}

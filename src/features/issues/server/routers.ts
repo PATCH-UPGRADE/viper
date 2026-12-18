@@ -1,11 +1,10 @@
 import "server-only";
 import { z } from "zod";
-import { assetDeviceInclude, assetInclude } from "@/features/assets/types";
 import {
   toVulnerabilityResponse,
   vulnerabilityInclude,
 } from "@/features/vulnerabilities/types";
-import { IssueStatus } from "@/generated/prisma";
+import { AffectedStatus, IssueStatus } from "@/generated/prisma";
 import prisma from "@/lib/db";
 import { deviceIdentitySelect } from "@/lib/device-matching";
 import {
@@ -19,7 +18,7 @@ import { resolveEffectiveIssuesByAsset } from "./effective-issues";
 
 const issuePaginationInput = paginationInputSchema.extend({
   assetId: z.string(),
-  issueStatus: z.enum(IssueStatus),
+  issueStatus: z.enum(AffectedStatus),
 });
 
 export const issuesRouter = createTRPCRouter({
@@ -29,18 +28,15 @@ export const issuesRouter = createTRPCRouter({
       const issue = await prisma.issue.findUnique({
         where: { id: input.id },
         include: {
-          asset: {
-            include: assetInclude,
-          },
-          vulnerability: {
-            include: vulnerabilityInclude,
+          affected: {
+            include: { vulnerability: { include: vulnerabilityInclude } },
           },
         },
       });
       const found = requireExistence(issue, "Issue");
       return {
         ...found,
-        vulnerability: toVulnerabilityResponse(found.vulnerability),
+        vulnerability: toVulnerabilityResponse(found.affected.vulnerability),
       };
     }),
 
@@ -59,26 +55,18 @@ export const issuesRouter = createTRPCRouter({
       return prisma.issue.findMany({
         where: { id: { in: ids } },
         include: {
-          ...(type === "assets" && {
-            asset: { include: assetDeviceInclude },
-          }),
-          ...(type === "vulnerabilities" && {
-            vulnerability: {
-              include: {
-                deviceGroupMatchings: true,
-              },
-            },
-          }),
+          affected: { include: { vulnerability: true } },
         },
       });
     }),
 
   updateStatus: protectedProcedure
-    .input(z.object({ id: z.string(), status: z.enum(IssueStatus) }))
+    .input(z.object({ id: z.string(), status: z.enum(IssueStatus).nullable() }))
     .mutation(({ input }) => {
       return prisma.issue.update({
         where: { id: input.id },
         data: { status: input.status },
+        include: { affected: { select: { status: true } } },
       });
     }),
 
@@ -95,10 +83,10 @@ export const issuesRouter = createTRPCRouter({
 
       const effectiveIssuesByAssetId = await resolveEffectiveIssuesByAsset(
         [found],
-        { vulnerability: true },
+        { affected: { include: { vulnerability: true } } },
       );
       const effectiveIssues = (effectiveIssuesByAssetId.get(found.id) ?? [])
-        .filter((issue) => issue.status === issueStatus)
+        .filter((issue) => issue.effectiveStatus === issueStatus)
         .sort(
           (a, b) =>
             b.createdAt.getTime() - a.createdAt.getTime() ||

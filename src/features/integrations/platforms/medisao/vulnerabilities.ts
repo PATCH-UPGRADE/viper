@@ -8,7 +8,7 @@ import { createVulnerabilityRecord } from "@/features/vulnerabilities/server/rec
 import { CVE_PATTERN } from "@/features/vulnerabilities/utils";
 import { VulnerabilitySource } from "@/generated/prisma";
 import prisma from "@/lib/db";
-import { baselineIssueStatus } from "@/lib/device-matching"; 
+import { baselineIssueStatus } from "@/lib/device-matching";
 import { isUniqueViolation } from "@/lib/router-utils";
 
 /** Trimmed, and a CVE upper-cased, so one identifier has one spelling. */
@@ -81,28 +81,28 @@ export async function resolveOrMintVulnerabilities({
   for (const [value, vulnerabilityId] of found) link(value, vulnerabilityId);
 
   let created = 0;
-  let report: ReportInput | undefined; 
+  let report: ReportInput | undefined;
   for (const [value, [name]] of wanted) {
     if (found.has(value)) continue;
-    if(!report){
-     const { version, ...matching } = 
-        await prisma.deviceGroupMatching.findUniqueOrThrow({ 
-          where: { id: deviceGroupMatchingId }, 
-          select: { 
-            manufacturerId: true, 
-            productId: true, 
-            versionId: true, 
-            versionRange: true, 
-            versionStatus: true, 
-            version: { select: { canonicalName: true } }, 
-          }, 
-        }); 
-      // No status from MedISAO, so the default applies. 
-      report = { 
-        matching: { ...matching, versionName: version?.canonicalName ?? null }, 
-        status: baselineIssueStatus(matching.versionStatus), 
-      }; 
-    } 
+    if (!report) {
+      const { version, ...matching } =
+        await prisma.deviceGroupMatching.findUniqueOrThrow({
+          where: { id: deviceGroupMatchingId },
+          select: {
+            manufacturerId: true,
+            productId: true,
+            versionId: true,
+            versionRange: true,
+            versionStatus: true,
+            version: { select: { canonicalName: true } },
+          },
+        });
+      // No status from MedISAO, so the default applies.
+      report = {
+        matching: { ...matching, versionName: version?.canonicalName ?? null },
+        status: baselineIssueStatus(matching.versionStatus),
+      };
+    }
     try {
       const { vulnerabilityId, vulnerabilityCreated } =
         await createVulnerabilityRecord({

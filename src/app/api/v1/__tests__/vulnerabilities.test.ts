@@ -188,35 +188,34 @@ describe("Vulnerability Records Endpoint (/vulnerabilityRecords)", () => {
         ta3Submission: expect.objectContaining({ recordId, vulnerabilityId }),
       }),
     ]);
-expect(res.body.affected).toEqual([ 
-      expect.objectContaining({ 
-        status: "AFFECTED", 
-        justification: null, 
-        fixedVersions: [], 
-      }), 
-    ]); 
-    expect(detailRes.body.affected).toEqual([ 
-      expect.objectContaining({ 
-        id: res.body.affected[0].affectedId, 
-        deviceGroupMatchingId: detailRes.body.deviceGroupMatchings[0].id, 
-        status: "AFFECTED", 
-        reports: [expect.objectContaining({ recordId, status: "AFFECTED" })], 
-      }), 
+    expect(res.body.affected).toEqual([
+      expect.objectContaining({
+        status: "AFFECTED",
+        justification: null,
+        fixedVersions: [],
+      }),
     ]);
-
+    expect(detailRes.body.affected).toEqual([
+      expect.objectContaining({
+        id: res.body.affected[0].affectedId,
+        deviceGroupMatchingId: detailRes.body.deviceGroupMatchings[0].id,
+        status: "AFFECTED",
+        reports: [expect.objectContaining({ recordId, status: "AFFECTED" })],
+      }),
+    ]);
 
     // One issue per affected device group, not one per asset.
     const foundIssue = await prisma.issue.findMany({
       where: { affected: { vulnerabilityId } },
-     include: { affected: true },
+      include: { affected: true },
     });
     expect(foundIssue.length).toBe(1);
     expect(foundIssue[0].status).toBeNull();
 
     expect(detailRes.body.deviceGroupMatchings.length).toBe(1);
 
-    // The single issue is on that one product's Affected row, not on the asset. 
-     expect(foundIssue[0].affected.deviceGroupMatchingId).toBe( 
+    // The single issue is on that one product's Affected row, not on the asset.
+    expect(foundIssue[0].affected.deviceGroupMatchingId).toBe(
       detailRes.body.deviceGroupMatchings[0].id,
     );
 
@@ -289,12 +288,13 @@ expect(res.body.affected).toEqual([
       .get(`/vulnerabilities/${first.body.vulnerabilityId}`)
       .set(authHeader);
     expect(detailRes.body.displayId).toBe(cve);
-    expect(detailRes.body.deviceGroupMatchings.length).toBe(2);
-      expect(detailRes.body.deviceGroupMatchings.length).toBe(1); 
-    expect(detailRes.body.deviceGroupMatchings[0].versionRange).toMatch( 
-      /^vers:generic\//, 
-    ); 
-    expect(detailRes.body.affected[0].reports).toHaveLength(2); 
+    // Both records name the same product, so their Affected row is widened to
+    // cover both versions rather than split in two.
+    expect(detailRes.body.deviceGroupMatchings.length).toBe(1);
+    expect(detailRes.body.deviceGroupMatchings[0].versionRange).toMatch(
+      /^vers:generic\//,
+    );
+    expect(detailRes.body.affected[0].reports).toHaveLength(2);
     expect(detailRes.body.identifiers).toContainEqual(
       expect.objectContaining({ value: cve }),
     );
@@ -450,11 +450,11 @@ expect(res.body.affected).toEqual([
               ta3Submission: true,
               vulnerability: {
                 include: {
-                  affected: { 
-                    include: { 
-                      deviceGroupMatching: { include: { version: true } }, 
-                    }, 
-                  }
+                  affected: {
+                    include: {
+                      deviceGroupMatching: { include: { version: true } },
+                    },
+                  },
                 },
               },
             },
@@ -601,15 +601,16 @@ describe("Vulnerability Records Endpoint version input", () => {
     // Possibly at risk, not known to be: the baseline issue opens under
     // investigation.
     expect(vuln.affected).toEqual([
-      expect.objectContaining({ status: "UNDER_INVESTIGATION" }), 
+      expect.objectContaining({ status: "UNDER_INVESTIGATION" }),
     ]);
     const issue = await prisma.issue.findFirst({
       where: { affected: { vulnerabilityId: vuln.id } },
       select: { status: true },
     });
-    expect(issue?.status).toBe("UNDER_INVESTIGATION");
+    // The claim lives on Affected; the Issue carries the hospital's decision,
+    // and nobody has made one yet.
     expect(issue).not.toBeNull();
-+    expect(issue?.status).toBeNull(); 
+    expect(issue?.status).toBeNull();
   });
 
   it.each([
@@ -623,40 +624,40 @@ describe("Vulnerability Records Endpoint version input", () => {
     expect(res.status).toBe(400);
   });
 
-  it("POST /vulnerabilityRecords - NOT_AFFECTED without a justification is a 400", async () => { 
-    const res = await create([ 
-      { ...device({ name: "8.1" }), status: "NOT_AFFECTED" }, 
-    ]); 
+  it("POST /vulnerabilityRecords - NOT_AFFECTED without a justification is a 400", async () => {
+    const res = await create([
+      { ...device({ name: "8.1" }), status: "NOT_AFFECTED" },
+    ]);
 
-    expect(res.status).toBe(400); 
-  }); 
+    expect(res.status).toBe(400);
+  });
 
-  it("PUT /vulnerabilityRecords/{id} - affected replaces the record's products", async () => { 
-    const kept = device({ name: "8.1" }); 
-    const retracted = { 
-      manufacturer: { name: "vitest" }, 
-      product: { name: `retracted_${stamp}` }, 
-      version: { name: "1.0" }, 
-    }; 
-    const res = await create([kept, retracted]); 
-    expect(res.status).toBe(200); 
-    cleanUpVulnerability(res.body.vulnerabilityId); 
-    expect(res.body.affected).toHaveLength(2); 
+  it("PUT /vulnerabilityRecords/{id} - affected replaces the record's products", async () => {
+    const kept = device({ name: "8.1" });
+    const retracted = {
+      manufacturer: { name: "vitest" },
+      product: { name: `retracted_${stamp}` },
+      version: { name: "1.0" },
+    };
+    const res = await create([kept, retracted]);
+    expect(res.status).toBe(200);
+    cleanUpVulnerability(res.body.vulnerabilityId);
+    expect(res.body.affected).toHaveLength(2);
 
-    const update = await request(BASE_URL) 
-      .put(`/vulnerabilityRecords/${res.body.id}`) 
-      .set(authHeader) 
-      .send({ data: { affected: [kept] } }); 
-    expect(update.status).toBe(200); 
-    expect(update.body.affected).toHaveLength(1); 
+    const update = await request(BASE_URL)
+      .put(`/vulnerabilityRecords/${res.body.id}`)
+      .set(authHeader)
+      .send({ data: { affected: [kept] } });
+    expect(update.status).toBe(200);
+    expect(update.body.affected).toHaveLength(1);
 
-    // The retracted product had no other report and no hospital decision, so 
-    // its row is gone. 
-    const vuln = await request(BASE_URL) 
-      .get(`/vulnerabilities/${res.body.vulnerabilityId}`) 
-      .set(authHeader); 
-    expect(vuln.body.affected).toHaveLength(1); 
-    expect(vuln.body.affected[0].id).toBe(update.body.affected[0].affectedId); 
-    expect(vuln.body.deviceGroupMatchings).toHaveLength(1); 
+    // The retracted product had no other report and no hospital decision, so
+    // its row is gone.
+    const vuln = await request(BASE_URL)
+      .get(`/vulnerabilities/${res.body.vulnerabilityId}`)
+      .set(authHeader);
+    expect(vuln.body.affected).toHaveLength(1);
+    expect(vuln.body.affected[0].id).toBe(update.body.affected[0].affectedId);
+    expect(vuln.body.deviceGroupMatchings).toHaveLength(1);
   });
 });

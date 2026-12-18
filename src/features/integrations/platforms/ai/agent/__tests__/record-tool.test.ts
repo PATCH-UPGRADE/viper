@@ -109,7 +109,7 @@ const GOLDEN: Record<CrawlerResource, unknown> = {
     identifiers: ["CVE-2024-12345"],
     summary: "Hard-coded credentials in the Sigma Spectrum web service",
     details: "Hard-coded credentials in the pump web service.",
-    devices: [
+    affected: [
       {
         manufacturer: { name: "Baxter" },
         product: { name: "Sigma Spectrum" },

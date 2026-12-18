@@ -11,7 +11,7 @@ const { mockPrisma, mockGetSession } = vi.hoisted(() => ({
       findUnique: vi.fn(),
     },
     deviceGroupMatching: { findMany: vi.fn() },
-   affected: { findMany: vi.fn() },
+    affected: { findMany: vi.fn() },
   },
   mockGetSession: vi.fn(),
 }));

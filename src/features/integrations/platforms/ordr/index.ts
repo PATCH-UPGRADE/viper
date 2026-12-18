@@ -8,6 +8,7 @@ import {
   type OrdrCreds,
 } from "./config";
 import { createOrdrSession } from "./session";
+import { utilization } from "./utilization";
 
 export const ordr: ConnectorModule<OrdrConfig, OrdrCreds> = {
   definition: {
@@ -21,4 +22,5 @@ export const ordr: ConnectorModule<OrdrConfig, OrdrCreds> = {
   },
   createSession: createOrdrSession,
   assets,
+  utilization,
 };

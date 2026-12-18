@@ -72,6 +72,7 @@ export interface ConnectorModule<TConfig = unknown, TCreds = unknown> {
   assets?: ResourceModule<unknown, unknown, TConfig, TCreds>;
   remediations?: ResourceModule<unknown, unknown, TConfig, TCreds>;
   notifications?: ResourceModule<unknown, unknown, TConfig, TCreds>;
+  utilization?: UtilizationModule;
 }
 ```
 
@@ -233,6 +234,29 @@ and on a field that is both pushed and locked.
 `PulledWorkOrder` with `toCanonical` and records it as the integration's `SNAPSHOT`, so the next
 pull doesn't count the pushed values as a change on the platform. Declare `toCanonical` with
 `update`: `registry.test.ts` fails without it.
+
+## Device utilization
+
+A platform that knows how much devices are used declares `utilization` on its `ConnectorModule`,
+in `platforms/<platform>/utilization.ts`. It is not a resource: it never syncs, and VIPER stores
+nothing. `core/utilization.ts` calls it when the chat agent or an API client asks
+(`assets.getUtilization`, `deviceTypes.getUtilization`).
+
+```ts
+interface UtilizationModule {
+  guidance: string;
+  forAsset(session: Session, device: { externalId; macAddress }, range: UtilizationRange): Promise<number>;
+  forDeviceType(session: Session, names: string[], range: UtilizationRange): Promise<UtilizationReading[]>;
+}
+```
+
+- Core parses the time range and asks every enabled integration that has the module. The platform
+  converts the asset and the range to what its API needs. ORDR needs a MAC address and milliseconds.
+- `names` holds the device type's `displayName` and `nameMappings`. If a platform uses another name
+  for a type, add that name to `nameMappings` in `src/features/device-types/device-types.ts`.
+- Throw an `Error` if the platform cannot answer. Core returns its message as that source's `error`,
+  and the other sources still answer. Never put a device detail or a credential in the message.
+- `guidance` tells the model how to read the numbers, for example what a `0` means.
 
 ## Writing what a sync returns: provenance
 

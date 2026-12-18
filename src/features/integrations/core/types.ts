@@ -302,6 +302,44 @@ export interface WorkOrderModule<
   assertSubmittable?(payload: Record<string, unknown>): void;
 }
 
+export interface UtilizationRange {
+  start: Date;
+  end: Date;
+}
+
+/** How much one device was in use, as an average over the range. */
+export interface UtilizationReading {
+  /** The platform's id for the device, as its ExternalAssetMapping has it. */
+  externalId: string;
+  /** 0 to 100. */
+  utilizationPercent: number;
+}
+
+/**
+ * How VIPER asks a platform for device utilization. Each call is live, and
+ * nothing is stored. The message of a thrown error reaches the user and the
+ * model.
+ */
+export interface UtilizationModule {
+  /** What the platform's numbers mean. The chat model reads it with each answer. */
+  guidance: string;
+  forAsset(
+    session: Session,
+    device: {
+      /** Null if the platform did not sync this asset. */
+      externalId: string | null;
+      macAddress: string | null;
+    },
+    range: UtilizationRange,
+  ): Promise<number>;
+  /** `names` are the names that the VIPER device type can have on a platform. */
+  forDeviceType(
+    session: Session,
+    names: string[],
+    range: UtilizationRange,
+  ): Promise<UtilizationReading[]>;
+}
+
 export interface ConnectorDefinition<TConfig, TCreds> {
   platform: PlatformEnum;
   displayName: string;
@@ -374,6 +412,9 @@ export interface ConnectorModule<TConfig = unknown, TCreds = unknown> {
   assets?: ResourceModule<unknown, unknown, TConfig, TCreds>;
   remediations?: ResourceModule<unknown, unknown, TConfig, TCreds>;
   notifications?: ResourceModule<unknown, unknown, TConfig, TCreds>;
+
+  /** Not a resource: core calls it on demand, and it never syncs. */
+  utilization?: UtilizationModule;
 }
 
 /**

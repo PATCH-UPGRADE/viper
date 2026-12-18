@@ -73,12 +73,7 @@ export const StatusFormBase = ({
     const updateStatus = async () => {
       lastSubmittedStatusRef.current = status;
       try {
-        const decision =
-          status === AffectedStatus.NOT_AFFECTED ||
-          status === AffectedStatus.FIXED
-            ? status
-            : null;
-        await onUpdate({ id, status: decision });
+        await onUpdate({ id, status });
       } catch {
         if (requestId !== requestIdRef.current) {
           return;

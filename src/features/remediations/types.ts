@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { externalMappingSelect } from "@/features/integrations/core/urls";
 import { PlatformEnum, type Prisma } from "@/generated/prisma";
+import type { ExtendedPrismaClient } from "@/lib/db";
 import { createPaginatedResponseSchema } from "@/lib/pagination";
 import {
   alohaResponseSchema,
@@ -149,9 +150,11 @@ export const remediationCardInclude = {
   _count: { select: { vulnerabilities: true } },
 } as const;
 
-export type RemediationCard = Prisma.RemediationGetPayload<{
-  include: typeof remediationCardInclude;
-}>;
+export type RemediationCard = Prisma.Result<
+  ExtendedPrismaClient["remediation"],
+  { include: typeof remediationCardInclude },
+  "findFirstOrThrow"
+>;
 
 export const remediationAlohaResponseSchema = z.object({
   remediation: remediationResponseSchema,

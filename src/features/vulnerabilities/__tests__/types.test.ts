@@ -15,6 +15,7 @@ const at = new Date("2026-01-01T00:00:00Z");
 const metric = (fields: Partial<Metric>): Metric => ({
   id: "metric-1",
   recordId: "record-1",
+  affectedId: null,
   type: MetricType.CVSS_V3_1,
   vector: null,
   score: null,

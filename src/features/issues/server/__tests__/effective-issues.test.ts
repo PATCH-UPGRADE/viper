@@ -12,7 +12,7 @@ const { mockPrisma } = vi.hoisted(() => ({
 
 vi.mock("@/lib/db", () => ({ default: mockPrisma }));
 
-import { AffectedStatus } from "@/generated/prisma";
+import { AffectedStatus, IssueStatus } from "@/generated/prisma";
 import { resolveEffectiveIssuesByAsset } from "../effective-issues";
 
 // Every Baxter device, and Sigma pumps on version 2 only.
@@ -75,5 +75,34 @@ describe("resolveEffectiveIssuesByAsset", () => {
     expect(
       result.get("pump-v3")?.map((issue) => [issue.id, issue.effectiveStatus]),
     ).toEqual([["issue-baxter", AffectedStatus.AFFECTED]]);
+  });
+
+  it("marks an issue whose status comes from the asset's own exception", async () => {
+    mockPrisma.affected.findMany.mockResolvedValueOnce([
+      {
+        id: "affected-baxter",
+        vulnerabilityId: "vuln-1",
+        status: AffectedStatus.AFFECTED,
+        deviceGroupMatching: BAXTER_WILDCARD,
+        issue: {
+          id: "issue-baxter",
+          status: null,
+          // Pump A has its own decision; pump B follows the group.
+          assets: [{ assetId: "pump-a", status: IssueStatus.NOT_AFFECTED }],
+        },
+      },
+    ]);
+
+    const result = await resolveEffectiveIssuesByAsset(
+      [pump("pump-a", "ver-3"), pump("pump-b", "ver-3")],
+      {},
+    );
+
+    const [a] = result.get("pump-a") ?? [];
+    const [b] = result.get("pump-b") ?? [];
+    expect(a.hasAssetException).toBe(true);
+    expect(a.effectiveStatus).toBe(AffectedStatus.NOT_AFFECTED);
+    expect(b.hasAssetException).toBe(false);
+    expect(b.effectiveStatus).toBe(AffectedStatus.AFFECTED);
   });
 });

@@ -66,6 +66,7 @@ export const issuesRouter = createTRPCRouter({
       return prisma.issue.update({
         where: { id: input.id },
         data: { status: input.status },
+        include: { affected: { select: { status: true } } },
       });
     }),
 

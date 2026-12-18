@@ -65,7 +65,10 @@ export const AssetError = () => {
 interface VulnListProps {
   items: ({
     affected: { vulnerabilityId: string; vulnerability: Vulnerability };
-  } & Issue & { effectiveStatus: AffectedStatus })[];
+  } & Issue & {
+      effectiveStatus: AffectedStatus;
+      hasAssetException: boolean;
+    })[];
   page: number;
   totalPages: number;
   paramKey: string;
@@ -244,7 +247,7 @@ const TabulatedVulnList = ({ assetId }: TabulatedVulnListProps) => {
   const results: PaginatedResponse<
     {
       affected: { vulnerabilityId: string; vulnerability: Vulnerability };
-    } & Issue & { effectiveStatus: AffectedStatus }
+    } & Issue & { effectiveStatus: AffectedStatus; hasAssetException: boolean }
   >[] = [];
   let showTabs = false;
   for (const res of [naResult, aResult, rResult, uiResult]) {

@@ -9,6 +9,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { AffectedStatus, IssueStatus } from "@/generated/prisma";
 
 export const statusDetails = {
@@ -34,14 +39,16 @@ export const StatusFormBase = ({
   initialStatus,
   onUpdate,
   className,
+  readOnly = false,
 }: {
   id: string;
   initialStatus: AffectedStatus;
   onUpdate: (input: {
     id: string;
     status: IssueStatus | null;
-  }) => Promise<unknown>;
+  }) => Promise<{ affected: { status: AffectedStatus } }>;
   className?: string;
+  readOnly?: boolean;
 }) => {
   const [status, setStatus] = useState<AffectedStatus>(initialStatus);
   const lastSubmittedStatusRef = useRef<AffectedStatus>(initialStatus);
@@ -56,16 +63,17 @@ export const StatusFormBase = ({
     if (status === initialStatus || status === lastSubmittedStatusRef.current) {
       return;
     }
+    if (
+      status !== AffectedStatus.NOT_AFFECTED &&
+      status !== AffectedStatus.FIXED
+    ) {
+      return;
+    }
     const requestId = ++requestIdRef.current;
     const updateStatus = async () => {
       lastSubmittedStatusRef.current = status;
       try {
-        const decision =
-          status === AffectedStatus.NOT_AFFECTED ||
-          status === AffectedStatus.FIXED
-            ? status
-            : null;
-        await onUpdate({ id, status: decision });
+        await onUpdate({ id, status });
       } catch {
         if (requestId !== requestIdRef.current) {
           return;
@@ -77,37 +85,75 @@ export const StatusFormBase = ({
     updateStatus();
   }, [status, id, initialStatus, onUpdate]);
 
+  const clearDecision = async () => {
+    const requestId = ++requestIdRef.current;
+    try {
+      const updated = await onUpdate({ id, status: null });
+      if (requestId !== requestIdRef.current) return;
+      lastSubmittedStatusRef.current = updated.affected.status;
+      setStatus(updated.affected.status);
+    } catch {}
+  };
+
   const statusDetail = statusDetails[status];
+  if (readOnly) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild className={className}>
+          <Badge className={statusDetail.color}>{statusDetail.name}</Badge>
+        </TooltipTrigger>
+        <TooltipContent>
+          This asset has its own status (an exception), so it can't be changed
+          here.
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        asChild
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        }}
-        className={className}
-      >
-        <Badge className={statusDetail.color}>
-          {statusDetail.name} <ChevronDown className="ml-2" />
-        </Badge>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {Object.values(AffectedStatus)
-          .filter((s) => s !== status)
-          .map((s) => (
-            <DropdownMenuItem
-              onSelect={() => setStatus(s)}
-              onClick={(e) => {
-                e.stopPropagation();
-              }}
-              key={s}
-            >
-              <IssueStatusBadge status={s} />
-            </DropdownMenuItem>
-          ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Tooltip>
+      <DropdownMenu>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger
+            asChild
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            className={className}
+          >
+            <Badge className={statusDetail.color}>
+              {statusDetail.name} <ChevronDown className="ml-2" />
+            </Badge>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <DropdownMenuContent align="end">
+          {Object.values(IssueStatus)
+            .filter((s) => s !== status)
+            .map((s) => (
+              <DropdownMenuItem
+                onSelect={() => setStatus(s)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                }}
+                key={s}
+              >
+                <IssueStatusBadge status={s} />
+              </DropdownMenuItem>
+            ))}
+          <DropdownMenuItem
+            onSelect={clearDecision}
+            onClick={(e) => {
+              e.stopPropagation();
+            }}
+          >
+            <Badge variant="outline">Clear decision</Badge>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <TooltipContent>
+        Applies to all assets in this device group
+      </TooltipContent>
+    </Tooltip>
   );
 };

@@ -46,7 +46,10 @@ type AffectedWithIssue<I extends Prisma.IssueInclude> = {
 
 /** One asset's Issue for one vulnerability, with the status the asset ends up with. */
 export type EffectiveIssue<I extends Prisma.IssueInclude> =
-  IssueRows<I>[number] & { effectiveStatus: AffectedStatus };
+  IssueRows<I>[number] & {
+    effectiveStatus: AffectedStatus;
+    hasAssetException: boolean;
+  };
 
 export async function resolveEffectiveIssuesByAsset<
   I extends Prisma.IssueInclude,
@@ -146,6 +149,7 @@ export async function resolveEffectiveIssuesByAsset<
           row.issue.status,
           exception,
         ),
+        hasAssetException: exception !== undefined,
       });
     }
     effectiveIssuesByAssetId.set(asset.id, effective);

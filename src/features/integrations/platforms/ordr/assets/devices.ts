@@ -62,6 +62,8 @@ export async function* listChanged(
     if (!res.ok) {
       throw new Error(`ORDR /Rest/Devices returned ${res.status}`);
     }
+    // TODO: one invalid device fails the whole sync. Consider a skip of that
+    // device and a sync `warning`.
     const { MetaData, Devices } = devicesResponseSchema.parse(await res.json());
     yield { items: Devices, cursor: null };
     path = Devices.length > 0 ? (MetaData?.next ?? null) : null;

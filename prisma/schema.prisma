@@ -1331,6 +1331,7 @@ enum PlatformEnum {
   CSV_UPLOAD
   FLEET
   MEDISAO
+  ORDR
   PARTNER
   SERVICENOW
 }

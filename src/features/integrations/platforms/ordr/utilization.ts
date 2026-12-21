@@ -13,7 +13,8 @@ const responseSchema = z.object({
     z.object({ MacAddress: z.string().min(1), UtilPercent: z.number() }),
   ),
 });
-const errorSchema = z.object({ error: z.string() });
+// Bounds the load of one answer on ORDR and on VIPER.
+const MAX_PAGES = 50;
 
 async function readUtilization(
   session: Session,
@@ -33,13 +34,19 @@ async function readUtilization(
     if (requested.has(path)) {
       throw new Error("ORDR returned a paging link that it already returned");
     }
+    if (requested.size === MAX_PAGES) {
+      throw new Error("ORDR has more pages than VIPER reads for one answer");
+    }
     requested.add(path);
 
     const res = await session.request(path);
     if (!res.ok) {
-      const body = errorSchema.safeParse(await res.json().catch(() => null));
-      const reason = body.success ? `: ${body.data.error}` : "";
-      throw new Error(`ORDR /Rest/DeviceUtil returned ${res.status}${reason}`);
+      // The body is not forwarded: its text can name a device.
+      throw new Error(
+        res.status === 400 && "mac" in filter
+          ? "ORDR does not know a device with the MAC address of this asset"
+          : `ORDR refused the utilization request with status ${res.status}`,
+      );
     }
     const { MetaData, DeviceUtilRecords } = responseSchema.parse(
       await res.json(),

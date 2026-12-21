@@ -70,9 +70,9 @@ describe("ORDR utilization of one asset", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("gives the reason that ORDR states", async () => {
+  it("does not forward the text that ORDR sends with an error", async () => {
     request.mockResolvedValue(
-      Response.json({ error: "unknown MAC" }, { status: 400 }),
+      Response.json({ error: `unknown MAC ${MAC}` }, { status: 400 }),
     );
 
     await expect(
@@ -81,7 +81,9 @@ describe("ORDR utilization of one asset", () => {
         { externalId: MAC, macAddress: null },
         range,
       ),
-    ).rejects.toThrow("ORDR /Rest/DeviceUtil returned 400: unknown MAC");
+    ).rejects.toThrow(
+      "ORDR does not know a device with the MAC address of this asset",
+    );
   });
 
   it("gives the status of an error that is not JSON", async () => {
@@ -93,7 +95,7 @@ describe("ORDR utilization of one asset", () => {
         { externalId: MAC, macAddress: null },
         range,
       ),
-    ).rejects.toThrow("ORDR /Rest/DeviceUtil returned 502");
+    ).rejects.toThrow("ORDR refused the utilization request with status 502");
   });
 });
 
@@ -127,5 +129,16 @@ describe("ORDR utilization of a device type", () => {
     await expect(
       utilization.forDeviceType(session, ["Ultrasound"], range),
     ).rejects.toThrow(/already returned/);
+  });
+
+  it("stops after 50 pages", async () => {
+    request.mockImplementation(async (path: string) =>
+      answer([record(MAC, 4)], `${path}x`),
+    );
+
+    await expect(
+      utilization.forDeviceType(session, ["Ultrasound"], range),
+    ).rejects.toThrow(/more pages/);
+    expect(request).toHaveBeenCalledTimes(50);
   });
 });

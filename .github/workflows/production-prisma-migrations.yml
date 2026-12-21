@@ -15,6 +15,7 @@ on:
       - 'prisma/seeds/production/**'
       - 'src/lib/manufacturer-catalog.ts'
       - 'src/lib/manufacturer-upsert.ts'
+      - 'src/features/device-types/device-types.ts'
 
 concurrency:
   group: production-prisma-migrations

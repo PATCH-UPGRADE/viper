@@ -128,6 +128,20 @@ const askPlatform = async <T>(call: () => Promise<T>): Promise<T> => {
 
 const VIPER_ERROR = "VIPER could not ask this integration";
 
+// One slow source must not hold the answers of the others.
+const SOURCE_DEADLINE_MS = 30_000;
+
+const withDeadline = <T>(work: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new PlatformError("The integration did not answer in time")),
+      SOURCE_DEADLINE_MS,
+    );
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+};
+
 /**
  * Asks each enabled integration whose platform reports utilization. One that
  * fails gives an error next to the others' answers.
@@ -163,12 +177,9 @@ async function askSources<T>(
           const { module, config, creds } =
             await loadIntegrationContext(integrationId);
           const session = openSession(module, { integrationId, config, creds });
-          const answered = await ask({
-            integrationId,
-            utilization,
-            session,
-            range,
-          });
+          const answered = await withDeadline(
+            ask({ integrationId, utilization, session, range }),
+          );
           return { ...source, error: null, ...answered };
         } catch (error) {
           if (error instanceof PlatformError) {

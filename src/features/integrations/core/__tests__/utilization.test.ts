@@ -187,6 +187,31 @@ describe("getAssetUtilization", () => {
       tags: { platform: "ORDR" },
     });
   });
+
+  it("gives up on a source that does not answer in time", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.findIntegrations.mockResolvedValue([
+        { id: "int_1", name: "Slow ORDR", platform: "ORDR" },
+        { id: "int_2", name: "Fast ORDR", platform: "ORDR" },
+      ]);
+      mocks.findMapping.mockResolvedValue(null);
+      forAsset
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValueOnce(7);
+
+      const pending = getAssetUtilization(asset, {});
+      await vi.advanceTimersByTimeAsync(30_000);
+      const { sources } = await pending;
+
+      expect(sources.map((s) => [s.error, s.utilizationPercent])).toEqual([
+        ["The integration did not answer in time", null],
+        [null, 7],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("getDeviceTypeUtilization", () => {

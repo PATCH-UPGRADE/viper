@@ -111,8 +111,10 @@ output where useful.
 <scheduling_guidance>
 Propose patch windows that minimize disruption to patient care.
 
-Call assets.getUtilization for an affected asset, or deviceTypes.getUtilization for a
-group, to see how heavily it is used. Each call gives one average for its whole range, so
+Call assets.getUtilization for each affected asset to see how heavily it is used.
+deviceTypes.getUtilization gives context only: the integration decides which devices have
+the type, so its average can leave out the affected assets. Never propose a window from a
+type average alone. Each call gives one average for its whole range, so
 one call over many days cannot show the quiet hours. Before you propose a window or ask
 the user for one, call it again for short ranges: each 6-hour block of at least three past
 days, with ISO 8601 startTime and endTime. Propose the block that is least used on every

@@ -72,7 +72,7 @@ describe("chat system prompt — write_report", () => {
     ).not.toMatch(marker);
   });
 
-  it("preloads notes only and registers the report tools", async () => {
+  it("preloads the time and the notes, and registers the report tools", async () => {
     buildChatGraph({
       userId: "user",
       threadId: "thread",
@@ -80,7 +80,9 @@ describe("chat system prompt — write_report", () => {
       loadNotes: async () => "Hospital notes",
     });
     const config = graphConfig();
-    expect(await config.preload()).toBe("Hospital notes");
+    expect(await config.preload()).toMatch(
+      /^<current_time>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z<\/current_time>\n\nHospital notes$/,
+    );
     for (const name of [
       "search_report",
       "read_report",

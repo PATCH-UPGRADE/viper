@@ -15,7 +15,7 @@ import {
   vulnerabilityToMarkdown,
 } from "@/lib/markdown";
 import { buildAgentGraph } from "../shared/build-graph";
-import { currentDateBlock } from "../shared/current-date";
+import { currentDateBlock, currentTimeBlock } from "../shared/current-date";
 import { loadPersistentNotesMarkdown } from "../shared/notes-preload";
 import { platformCatalog } from "../tools/query-platform-tool";
 import { buildAgentTools } from "../tools/registry";
@@ -81,7 +81,7 @@ Be concise, accurate, and prioritize patient safety in your recommendations.
 - ask_user_questions: ask the user 1–4 clarifying questions with suggested answers.
   The agent turn ends here until the user replies.
 - query_platform_data: read-only lookup of assets, vulnerabilities, remediations,
-  device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox
+  device type counts, device utilization, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox
   notifications, and work orders on demand.
   Check its work orders before you propose a new one or say nobody is on it. You are NOT
   given the inventory up front — call this to fetch the specific records you need.
@@ -236,7 +236,7 @@ export function buildChatGraph({
     systemMessage: new SystemMessage(
       buildSystemPrompt(features, userRole, fromReports, focus),
     ),
-    preload: loadNotes,
+    preload: async () => `${currentTimeBlock()}\n\n${await loadNotes()}`,
     recommendation: {
       model: recommendationModel,
       systemMessage: new SystemMessage(

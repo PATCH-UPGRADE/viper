@@ -5,6 +5,10 @@ import { z } from "zod";
 import type { Features } from "@/config/features";
 import { ASSET_SORT_DESCRIPTION } from "@/features/assets/server/routers";
 import { NOTIFICATION_SORT_DESCRIPTION } from "@/features/inbox/server/routers";
+import {
+  MAX_LISTED_DEVICES,
+  UTILIZATION_RANGE_DESCRIPTION,
+} from "@/features/integrations/core/utilization";
 import { VULNERABILITY_SORT_DESCRIPTION } from "@/features/vulnerabilities/server/routers";
 import { getFeatures } from "@/lib/features/server";
 import { createAgentCaller } from "@/trpc/agent-caller";
@@ -30,6 +34,7 @@ export const PLATFORM_QUERY_PROCEDURES = [
   "remediations.getMany",
   "remediations.getOne",
   "deviceTypes.getMany",
+  "deviceTypes.getUtilization",
   "manufacturers.getMany",
   "manufacturers.getOne",
   "products.getManyByManufacturer",
@@ -119,7 +124,13 @@ Available read-only procedures for query_platform_data:
   say who owns the work, and do not schedule past its "effectiveTo" date without
   saying that the contract ends first. A null contract still means a real manager.
 ${features.workflows ? ASSETS_BY_WORKFLOW_LINE : ""}- assets.getManyByVersion — assets that run one product version. input: { id, search?, page?, pageSize? } (version id)
-- assets.getUtilization — one asset's utilization schedule, as a readable summary. input: { id }
+- assets.getUtilization — how much one asset was in use, as an average percentage. input: { id, startTime?, endTime? } (asset id)
+  Here and in deviceTypes.getUtilization: ${UTILIZATION_RANGE_DESCRIPTION}
+  "range" in the result is the exact range used.
+  Each entry in "sources" is one connected integration. Read its "guidance" before you
+  interpret its numbers, and name the integration when you give one. An "error" means
+  that source has no answer: tell the user why, and do not guess a number. An empty
+  "sources" means no connected integration reports utilization.
 
 - vulnerabilities.getMany — list/search vulnerabilities (CVEs). input: { search?, page?, pageSize?, sort?, lastUpdatedStartTime?, lastUpdatedEndTime? }
   sort: ${VULNERABILITY_SORT_DESCRIPTION}
@@ -133,6 +144,10 @@ ${features.workflows ? ASSETS_BY_WORKFLOW_LINE : ""}- assets.getManyByVersion �
 - remediations.getMany — list/search remediations. input: { search?, page?, pageSize? }
 - remediations.getOne — one remediation by id. input: { id }
 - deviceTypes.getMany — every device type (id, slug, displayName${features.workflows ? "; a workflow node's deviceTypeIds are these ids" : ""}) with its assetCount, the hospital's number of assets of that type, whatever their status. untypedAssetCount is the assets with no device type; while it is above 0, a count is only a minimum. input: {}
+- deviceTypes.getUtilization — how much the devices of one type were in use: the average, and the ${MAX_LISTED_DEVICES} most used devices with their asset ids. input: { id, startTime?, endTime? } (device type id from deviceTypes.getMany)
+  Use this for a group, not assets.getUtilization for each asset. The integration
+  decides which devices have the type, so deviceCount can differ from assetCount. A
+  deviceCount of 0 means it knows no device of that type, not that the devices are idle.
 - manufacturers.getMany — list/search device manufacturers. input: { search?, page?, pageSize? } — search matches a name or an alias.
 - manufacturers.getOne — one manufacturer by id. input: { id }
 - products.getManyByManufacturer — list/search one manufacturer's products, each with its device type. input: { id, search?, page?, pageSize? } (manufacturer id)
@@ -186,8 +201,7 @@ may change your recommendation. (Hospital-wide persistent notes are provided sep
 Some returned objects include a "_links" map — each entry is a follow-up call you can make.
 To follow one, call query_platform_data again with that entry's "procedure" and "input"
 verbatim. Use only ids that appear in retrieved data (e.g. an asset's id); never
-invent them. When a patch/service window matters, follow the asset's "_links.utilization"
-to get a readable schedule summary.`;
+invent them. When a patch/service window matters, call assets.getUtilization.`;
 }
 
 const workOrdersLink = (input: Record<string, string>) => ({
@@ -214,20 +228,17 @@ function addLinks(
 }
 
 /**
- * Strip an asset's raw hourly utilization blob (high token cost, low value) and,
- * only when the asset actually has utilization data, replace it with a
- * "_links.utilization" hint the model can follow on demand to get the rendered
- * schedule summary (assets.getUtilization). Assets with no data get no link.
+ * Point the model at an asset's related records, and drop Asset.utilization: no
+ * platform fills that column, so the model must never read it as real usage.
  */
 // biome-ignore lint/suspicious/noExplicitAny: walking arbitrary tRPC result JSON
 function linkifyAsset(
   asset: Record<string, any>,
   features: CatalogFeatures,
 ): void {
+  delete asset.utilization;
   const id = asset.id;
   if (typeof id !== "string") return;
-  const hasUtilization = asset.utilization != null;
-  delete asset.utilization;
   delete asset.vulnerabilitiesUrl;
   addLinks(asset, {
     ...(features.workflows
@@ -243,14 +254,6 @@ function linkifyAsset(
       input: { id },
     },
     workOrders: workOrdersLink({ assetId: id }),
-    ...(hasUtilization
-      ? {
-          utilization: {
-            procedure: "assets.getUtilization",
-            input: { id },
-          },
-        }
-      : {}),
   });
 }
 
@@ -526,7 +529,7 @@ export function makeQueryPlatformDataTool(
     },
     {
       name: "query_platform_data",
-      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities${features.workflows ? " or workflows" : ""}).
+      description: `Read-only lookup of Viper platform data (assets, vulnerabilities, remediations, device type counts, device utilization, manufacturers, products, and versions, ${features.workflows ? "clinical workflows, " : ""}inbox notifications, work orders) on demand. Never invent data (ids, CVSS scores, versions, hostnames); if you need a value, look it up here. Returned objects may carry a "_links" map of follow-up calls — call this tool again with a link's procedure and input to navigate (e.g. from an asset to its vulnerabilities${features.workflows ? " or workflows" : ""}).
 ${platformCatalog(features)}`,
       schema: z.object({
         procedure: z

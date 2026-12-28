@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  VersionStatus,
   type AffectedStatus,
   type VulnerabilitySource,
 } from "@/generated/prisma";
@@ -20,7 +19,6 @@ import {
   replaceRecordReports,
   resolveAffectedStatus,
 } from "../affected";
-import { versions } from "process";
 
 const report = (
   source: VulnerabilitySource,

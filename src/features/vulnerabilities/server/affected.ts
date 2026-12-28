@@ -91,6 +91,14 @@ async function affectedRowFor(
     orderBy: { createdAt: "asc" },
   });
 
+  const exactRow = rows.find(
+    ({ deviceGroupMatching: m }) =>
+      m.versionId === incoming.versionId &&
+      m.versionRange === incoming.versionRange &&
+      m.versionStatus === incoming.versionStatus,
+  );
+  if (exactRow) return exactRow.id;
+
   for (const row of rows) {
     const current: MatchingIdentity = {
       ...row.deviceGroupMatching,

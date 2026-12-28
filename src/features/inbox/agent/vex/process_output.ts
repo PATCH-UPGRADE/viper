@@ -2,42 +2,54 @@
 // applies them to the database.
 
 import "server-only";
-import type { ConfidenceLevel, IssueStatus } from "@/generated/prisma";
+import { refreshAffected } from "@/features/vulnerabilities/server/affected"; 
+import { upsertSourceRecord } from "@/features/vulnerabilities/server/records"; 
+import { 
+  type AffectedStatus, 
+  type ConfidenceLevel, 
+  type IssueJustification, 
+  type IssueStatus, 
+  VulnerabilitySource, 
+} from "@/generated/prisma"; 
 import prisma from "@/lib/db";
 import type { VexContext } from "./context";
 import type {
-  StatusValue,
-  VexNotAffectedJustification,
-  VexResult,
+  VexNotAffectedJustification, VexResult
 } from "./tools";
 
 export type VexApplySummary = { updated: number; created: number };
 
-type IssueUpdateOp = {
-  issueId: string;
-  status: IssueStatus;
+type ProductReportOp = {
+  affectedId: string;
+  vulnerabilityId: string;
+  status: AffectedStatus;
   justification: VexNotAffectedJustification | null;
   confidence: ConfidenceLevel;
   notes: string;
 };
-type AssetOverrideOp = {
-  assetId: string;
-  vulnerabilityId: string;
+type IssueUpdateOp = { 
+  issueId: string;
   status: IssueStatus;
-  justification: VexNotAffectedJustification | null;
+  justification: IssueJustification | null;
   confidence: ConfidenceLevel;
+  notes: string;
+}
+type AssetOverrideOp = {
+  issueId: string;
+  assetId: string;
+  status: IssueStatus | null;
+  justification: IssueJustification | null;
   notes: string;
 };
 
 /** Normalize a status value, dropping NOT_AFFECTED without a justification. */
-function normalizeStatus(status: StatusValue | undefined): {
-  status: IssueStatus;
-  justification: VexNotAffectedJustification | null;
-} | null {
+function normalizeStatus<S extends string, J extends string>( 
+  status: { status: S; justification?: J | null } | null | undefined, 
+): { status: S; justification: J | null } | null { 
   if (!status?.status) return null;
   if (status.status === "NOT_AFFECTED") {
     if (!status.justification) return null;
-    return { status: "NOT_AFFECTED", justification: status.justification };
+    return { status: status.status, justification: status.justification };
   }
   return { status: status.status, justification: null };
 }
@@ -51,13 +63,17 @@ function normalizeStatus(status: StatusValue | undefined): {
 export function planVexWrites(
   context: VexContext,
   result: VexResult,
-): { issueUpdates: IssueUpdateOp[]; assetOverrides: AssetOverrideOp[] } {
-  const issuesById = new Map(context.issues.map((i) => [i.issueId, i]));
+): {
+  productReports: ProductReportOp[]; 
+  issueUpdates: IssueUpdateOp[]; 
+  assetOverrides: AssetOverrideOp[];  } {
+  const issuesById = new Map(context.issues.map((i) => [i.affectedId, i]));
+  const productReports: ProductReportOp[] = []; 
   const issueUpdates: IssueUpdateOp[] = [];
   const assetOverrides: AssetOverrideOp[] = [];
 
-  for (const [issueId, value] of Object.entries(result)) {
-    const ctx = issuesById.get(issueId);
+  for (const [affectedId, value] of Object.entries(result)) {
+    const ctx = issuesById.get(affectedId);
     if (!ctx || !value) continue; // hallucinated id or no-change
 
     const confidence: ConfidenceLevel =
@@ -67,10 +83,24 @@ export function planVexWrites(
     // carry only asset overrides, leaving the device-group issue untouched.
     const norm = normalizeStatus(value.status);
     if (norm) {
+        productReports.push({ 
+        affectedId, 
+        vulnerabilityId: ctx.vulnerabilityId, 
+        status: norm.status, 
+        justification: norm.justification, 
+        confidence, 
+        notes: value.reasonWhy ?? "", 
+      }); 
+    }
+
+    const issueId = ctx.issueId;
+    if (issueId === null) continue;
+    const decision = normalizeStatus(value.hospitalDecision);
+    if (decision) { 
       issueUpdates.push({
         issueId,
-        status: norm.status,
-        justification: norm.justification,
+        status: decision.status, 
+        justification: decision.justification, 
         confidence,
         notes: value.reasonWhy ?? "",
       });
@@ -79,19 +109,18 @@ export function planVexWrites(
     for (const override of value.assets ?? []) {
       if (!ctx.assetIds.includes(override.id)) continue; // out-of-scope asset
       const aNorm = normalizeStatus(override.status);
-      if (!aNorm) continue;
+      if (override.status !== null && !aNorm) continue;
       assetOverrides.push({
+        issueId,
         assetId: override.id,
-        vulnerabilityId: ctx.vulnerabilityId,
-        status: aNorm.status,
-        justification: aNorm.justification,
-        confidence,
+        status: aNorm?.status ?? null, 
+        justification: aNorm?.justification ?? null, 
         notes: override.reasonWhy ?? "",
       });
     }
   }
 
-  return { issueUpdates, assetOverrides };
+  return { productReports, issueUpdates, assetOverrides  };
 }
 
 /** Apply planned VEX writes to the database in a single transaction. */
@@ -99,15 +128,43 @@ export async function applyVexDeterminations(
   context: VexContext,
   result: VexResult,
 ): Promise<VexApplySummary> {
-  const { issueUpdates, assetOverrides } = planVexWrites(context, result);
-
+  const { productReports, issueUpdates, assetOverrides } = planVexWrites(context, result);
+const recordIds = new Map<string, string>(); // vulnerabilityId → INBOX record id 
+  for (const { vulnerabilityId } of productReports) { 
+    if (recordIds.has(vulnerabilityId)) continue; 
+    const { recordId } = await upsertSourceRecord(vulnerabilityId, { 
+      source: VulnerabilitySource.INBOX, 
+      sourceId: context.sourceRecordId, 
+    }); 
+    recordIds.set(vulnerabilityId, recordId); 
+  }
   await prisma.$transaction(async (tx) => {
+    for (const op of productReports) { 
+      const recordId = recordIds.get(op.vulnerabilityId); 
+      if (!recordId) continue; // set above for every op 
+      const fields = { 
+        status: op.status, 
+        justification: op.justification, 
+        statusConfidence: op.confidence, 
+        impactStatement: op.notes, // the question and answer prompts read the reason here 
+      }; 
+      await tx.affectedReport.upsert({ 
+        where: { affectedId_recordId: { affectedId: op.affectedId, recordId } }, 
+        create: { affectedId: op.affectedId, recordId, ...fields }, 
+        update: fields, 
+      }); 
+    } 
+    // Recompute each row's product status; opens the Issue of a row that stopped being NOT_AFFECTED. 
+    await refreshAffected( 
+      tx, 
+      productReports.map((op) => op.affectedId), 
+    ); 
     for (const op of issueUpdates) {
       await tx.issue.update({
         where: { id: op.issueId },
         data: {
           status: op.status,
-          notAffectedJustification: op.justification,
+          justification: op.justification,
           statusConfidence: op.confidence,
           statusNotes: op.notes,
         },
@@ -115,30 +172,17 @@ export async function applyVexDeterminations(
     }
 
     for (const op of assetOverrides) {
-      await tx.issue.upsert({
-        where: {
-          assetId_vulnerabilityId: {
-            assetId: op.assetId,
-            vulnerabilityId: op.vulnerabilityId,
-          },
-        },
-        create: {
-          assetId: op.assetId,
-          vulnerabilityId: op.vulnerabilityId,
-          status: op.status,
-          notAffectedJustification: op.justification,
-          statusConfidence: op.confidence,
-          statusNotes: op.notes,
-        },
-        update: {
-          status: op.status,
-          notAffectedJustification: op.justification,
-          statusConfidence: op.confidence,
-          statusNotes: op.notes,
-        },
-      });
+       const fields = { 
+        status: op.status, 
+        justification: op.justification, 
+        statusNotes: op.notes, 
+      }; 
+      await tx.issueAsset.upsert({ 
+        where: { issueId_assetId: { issueId: op.issueId, assetId: op.assetId } }, 
+        create: { issueId: op.issueId, assetId: op.assetId, ...fields }, 
+        update: fields, 
     }
   });
 
-  return { updated: issueUpdates.length, created: assetOverrides.length };
+  return { updated: productReports.length + issueUpdates.length, created: assetOverrides.length };
 }

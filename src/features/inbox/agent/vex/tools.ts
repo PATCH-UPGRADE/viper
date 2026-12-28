@@ -25,16 +25,24 @@
 
 import "server-only";
 import { z } from "zod";
-import type { IssueStatus, NotAffectedJustification } from "@/generated/prisma";
-
-/** Subset of NotAffectedJustification the agent is allowed to emit. */
+import type {
+  AffectedStatus,
+  IssueJustification,
+  IssueStatus,
+  VexJustification,
+} from "@/generated/prisma";
+/** Subset of VexJustification the agent is allowed to emit. */
 const VEX_JUSTIFICATIONS = [
   "COMPONENT_NOT_PRESENT",
   "VULNERABLE_CODE_CANNOT_BE_CONTROLLED_BY_ADVERSARY",
+] as const satisfies readonly VexJustification[];
+
+export type VexNotAffectedJustification = (typeof VEX_JUSTIFICATIONS)[number];
+
+const HOSPITAL_JUSTIFICATIONS = [
   "HOSPITAL_COMPENSATING_CONTROL",
   "HOSPITAL_ACCEPTS_RISK",
-] as const satisfies readonly NotAffectedJustification[];
-export type VexNotAffectedJustification = (typeof VEX_JUSTIFICATIONS)[number];
+] as const satisfies readonly IssueJustification[];
 
 const statusSchema = z
   .discriminatedUnion("status", [
@@ -53,13 +61,24 @@ const statusSchema = z
     "The determination. AFFECTED = at risk, UNDER_INVESTIGATION = possibly at risk (insufficient detail), NOT_AFFECTED = unaffected (must carry a justification).",
   );
 
+const hospitalDecisionSchema = z.object({
+  status: z.literal("NOT_AFFECTED"),
+  justification: z
+    .enum(HOSPITAL_JUSTIFICATIONS)
+    .describe("Why the hospital is not affected"),
+});
+
 const assetOverrideSchema = z.object({
   id: z
     .string()
     .describe(
       "Asset id — must be one of the asset ids listed under this issue. Only emit an override when this single asset differs from the rest of its device group.",
     ),
-  status: statusSchema,
+  status: hospitalDecisionSchema
+    .nullable()
+    .describe(
+      "The hospital's decision for this asset. null: this asset follows the product status, whatever the group decision says.",
+    ),
   reasonWhy: z
     .string()
     .describe(
@@ -71,7 +90,12 @@ const issueValueSchema = z.object({
   status: statusSchema
     .nullish()
     .describe(
-      "The device-group-level determination. Omit to leave the group issue unchanged while still flagging an asset exception below.",
+      "What the notification says about this product as its vendor ships it. Omit if it says nothing new.",
+    ),
+  hospitalDecision: hospitalDecisionSchema
+    .nullish()
+    .describe(
+      "A measure this hospital has taken for the whole device group. Omit to leave the group decision unchanged while still flagging an asset exception below.",
     ),
   reasonWhy: z
     .string()
@@ -103,18 +127,27 @@ export function buildVexSchema(issueIds: string[]) {
 // Loose types (independent of the dynamic zod schema) used by the deterministic
 // planner so it can be unit-tested without constructing the schema.
 export type StatusValue = {
-  status: IssueStatus;
+  status: AffectedStatus;
   justification?: VexNotAffectedJustification | null;
 };
+
+export type HospitalDecisionValue = {
+  status: IssueStatus;
+  justification?: IssueJustification | null;
+};
+
 export type AssetOverrideValue = {
   id: string;
-  status: StatusValue;
+  status: HospitalDecisionValue | null;
   reasonWhy: string;
 };
+
 export type IssueValue = {
   status?: StatusValue;
+  hospitalDecision?: HospitalDecisionValue;
   reasonWhy?: string;
   confidence?: "NeedsReview" | "Matched";
   assets?: AssetOverrideValue[] | null;
 };
+
 export type VexResult = Record<string, IssueValue | undefined>;

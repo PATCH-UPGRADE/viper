@@ -40,10 +40,16 @@ export const reevaluateIssueOnAnswer = inngest.createFunction(
     });
 
     const updatedIssue = await step.run("read-updated-issue", () =>
-      prisma.issue.findUniqueOrThrow({ where: { id: issueId } }),
+      prisma.issue.findUniqueOrThrow({
+        where: { id: issueId },
+        include: { affected: { select: { status: true } } },
+      }),
     );
 
-    if (updatedIssue.status !== "UNDER_INVESTIGATION") {
+    if (
+      (updatedIssue.status ?? updatedIssue.affected.status) !==
+      "UNDER_INVESTIGATION"
+    ) {
       await step.run("retriage-notification", async () => {
         if (!isEnabled("inbox.triage"))
           return { skipped: "feature-disabled" as const };

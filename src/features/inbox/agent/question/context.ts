@@ -1,5 +1,6 @@
 import "server-only";
 import { getRelevantNotes } from "@/features/notes/server/get-relevant-notes";
+import { winningReport } from "@/features/vulnerabilities/server/affected";
 import prisma from "@/lib/db";
 import type { MatchingLike } from "@/lib/device-matching";
 import {
@@ -175,12 +176,21 @@ export async function gatherQuestionContext(
         affected: {
           where: {
             status: "UNDER_INVESTIGATION",
-            issue: { is: { questions: { none: { status: "PENDING" } } } },
+            issue: {
+              is: { status: null, questions: { none: { status: "PENDING" } } },
+            },
           },
           include: {
             deviceGroupMatching: matchingLabelsInclude,
             issue: true,
-            reports: { select: { status: true, impactStatement: true } },
+            reports: {
+              select: {
+                status: true,
+                impactStatement: true,
+                updatedAt: true,
+                record: { select: { source: true } },
+              },
+            },
           },
         },
       },
@@ -247,7 +257,9 @@ export async function gatherQuestionContext(
         ),
         statusNotes:
           issue.statusNotes ??
-          row.reports.find((r) => r.status === row.status)?.impactStatement ??
+          winningReport(
+            row.reports.map((r) => ({ ...r, source: r.record.source })),
+          )?.impactStatement ??
           null,
         managingVendors,
       });
@@ -307,7 +319,14 @@ export async function gatherQuestionContextForIssue(
             },
           },
           // the reason fallback
-          reports: { select: { status: true, impactStatement: true } },
+          reports: {
+            select: {
+              status: true,
+              impactStatement: true,
+              updatedAt: true,
+              record: { select: { source: true } },
+            },
+          },
         },
       },
     },
@@ -353,8 +372,11 @@ export async function gatherQuestionContextForIssue(
           assetCount: groups.reduce((n, g) => n + g.assets.length, 0),
           statusNotes:
             issue.statusNotes ??
-            issue.affected.reports.find(
-              (r) => r.status === issue.affected.status,
+            winningReport(
+              issue.affected.reports.map((r) => ({
+                ...r,
+                source: r.record.source,
+              })),
             )?.impactStatement ??
             null,
           managingVendors,

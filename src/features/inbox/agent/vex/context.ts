@@ -5,6 +5,7 @@
 
 import "server-only";
 import { getRelevantNotes } from "@/features/notes/server/get-relevant-notes";
+import { winningReport } from "@/features/vulnerabilities/server/affected";
 import { summarizeRecordMetrics } from "@/features/vulnerabilities/utils";
 import type { Metric } from "@/generated/prisma";
 import prisma from "@/lib/db";
@@ -387,7 +388,14 @@ export async function gatherVexContextForIssue(
               version: { select: { canonicalDisplayName: true } },
             },
           },
-          reports: { select: { status: true, impactStatement: true } },
+          reports: {
+            select: {
+              status: true,
+              impactStatement: true,
+              updatedAt: true,
+              record: { select: { source: true } },
+            },
+          },
         },
       },
     },
@@ -453,8 +461,12 @@ export async function gatherVexContextForIssue(
       renderAnswerContext({
         statusNotes:
           issue.statusNotes ??
-          issue.affected.reports.find((r) => r.status === issue.affected.status)
-            ?.impactStatement ??
+          winningReport(
+            issue.affected.reports.map((r) => ({
+              ...r,
+              source: r.record.source,
+            })),
+          )?.impactStatement ??
           null,
         title: answeredQuestion.title,
         reasonWhy: answeredQuestion.reasonWhy,

@@ -89,6 +89,7 @@ describe("planVexWrites", () => {
     expect(assetOverrides).toEqual([
       {
         issueId: "issue_a",
+        assetId: "asset_unreachable",
         status: "NOT_AFFECTED",
         justification: "HOSPITAL_COMPENSATING_CONTROL",
         notes: "Asset is not reachable over the network.",
@@ -174,7 +175,7 @@ describe("planVexWrites", () => {
         confidence: "Matched",
       },
     } as unknown as VexResult;
-    expect(planVexWrites(context, result).issueUpdates).toEqual([]);
+    expect(planVexWrites(context, result).productReports).toEqual([]);
   });
 
   it("skips asset overrides for assets not reachable through the issue", () => {

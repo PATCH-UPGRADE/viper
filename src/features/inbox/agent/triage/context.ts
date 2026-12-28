@@ -1,5 +1,6 @@
 import "server-only";
 import { getRelevantNotes } from "@/features/notes/server/get-relevant-notes";
+import { winningReport } from "@/features/vulnerabilities/server/affected";
 import { summarizeRecordMetrics } from "@/features/vulnerabilities/utils";
 import {
   workflowSerializeInclude,
@@ -78,7 +79,14 @@ export async function gatherTriageContext(
             affected: {
               include: {
                 deviceGroupMatching: matchingLabelsInclude,
-                reports: { select: { status: true, justification: true } },
+                reports: {
+                  select: {
+                    status: true,
+                    justification: true,
+                    updatedAt: true,
+                    record: { select: { source: true } },
+                  },
+                },
                 issue: {
                   select: {
                     status: true,
@@ -195,8 +203,10 @@ export async function gatherTriageContext(
     a: (typeof vulnerabilities)[number]["affected"][number],
   ): VexIssue[] => {
     // The product's own justification: the one on the report that claims its status.
-    const productJustification =
-      a.reports.find((r) => r.status === a.status)?.justification ?? null;
+    const winner = winningReport(
+      a.reports.map((r) => ({ ...r, source: r.record.source })),
+    );
+    const productJustification = winner?.justification ?? null;
 
     const productLine: VexIssue = {
       cve,

@@ -24,17 +24,23 @@ type ResolvableReport = {
   updatedAt: Date;
 };
 
-/** The winning report's status, or null when there are no reports. */
-export function resolveAffectedStatus(
-  reports: ResolvableReport[],
-): AffectedStatus | null {
-  let winner: ResolvableReport | null = null;
+export function winningReport<T extends ResolvableReport>(
+  reports: T[],
+): T | null {
+  let winner: T | null = null;
   for (const report of reports) {
     if (winner === null || outranks(report, winner)) {
       winner = report;
     }
   }
-  return winner?.status ?? null;
+  return winner;
+}
+
+/** The winning report's status, or null when there are no reports. */
+export function resolveAffectedStatus(
+  reports: ResolvableReport[],
+): AffectedStatus | null {
+  return winningReport(reports)?.status ?? null;
 }
 
 function outranks(candidate: ResolvableReport, current: ResolvableReport) {

@@ -18,6 +18,7 @@ import {
   refreshAffected,
   replaceRecordReports,
   resolveAffectedStatus,
+  winningReport,
 } from "../affected";
 
 const report = (
@@ -61,6 +62,21 @@ describe("resolveAffectedStatus", () => {
 
   it("is null with no reports", () => {
     expect(resolveAffectedStatus([])).toBeNull();
+  });
+});
+
+describe("winningReport", () => {
+  it("picks the vendor's report among same-status reports, in either order", () => {
+    const vendor = {
+      ...report("VENDOR_ADVISORY", "NOT_AFFECTED", 1),
+      justification: "COMPONENT_NOT_PRESENT",
+    };
+    const inbox = {
+      ...report("INBOX", "NOT_AFFECTED", 2),
+      justification: "INLINE_MITIGATIONS_ALREADY_EXIST",
+    };
+    expect(winningReport([vendor, inbox])).toBe(vendor);
+    expect(winningReport([inbox, vendor])).toBe(vendor);
   });
 });
 

@@ -1,6 +1,5 @@
 import type { inferOutput } from "@trpc/tanstack-react-query";
 import { z } from "zod";
-
 import { externalMappingSelect } from "@/features/integrations/core/urls";
 import {
   AffectedStatus,

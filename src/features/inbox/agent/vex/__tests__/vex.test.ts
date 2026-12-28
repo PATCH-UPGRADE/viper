@@ -285,15 +285,15 @@ describe("renderVexPrompt products section", () => {
     expect(prompt).toContain(
       "## Products to sort\n\n" +
         "Return a determination keyed by these exact product ids. Omit an id (or return `{}`) to leave it unchanged.\n\n" +
-        "- Product `affected_a` — product status AFFECTED, hospital decision NOT_AFFECTED (HOSPITAL_ACCEPTS_RISK)\n" +
+        "- Product `affected_a` — current status AFFECTED, hospital decision NOT_AFFECTED (HOSPITAL_ACCEPTS_RISK)\n" +
         "  - Vulnerability: CVE-2024-0001\n" +
         "  - Device: BD Alaris 12.3\n" +
         "  - Assets (2): PUMP-001 (id: asset_1), PUMP-002 (id: asset_2)\n\n" +
-        "- Product `affected_b` — product status UNDER_INVESTIGATION, hospital decision none\n" +
+        "- Product `affected_b` — current status UNDER_INVESTIGATION, hospital decision none\n" +
         "  - Vulnerability: CVE-2024-0001\n" +
         "  - Device: BD Alaris 12.3\n" +
         "  - Assets (0): none\n\n" +
-        "- Product `affected_c` — product status NOT_AFFECTED, hospital decision none possible (the product is not affected)\n" +
+        "- Product `affected_c` — current status NOT_AFFECTED, hospital decision none possible (the product is not affected)\n" +
         "  - Vulnerability: CVE-2024-0001\n" +
         "  - Device: BD Alaris 12.3\n" +
         "  - Assets (0): none",

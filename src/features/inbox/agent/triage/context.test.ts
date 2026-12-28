@@ -258,7 +258,14 @@ describe("gatherTriageContext — device exposure", () => {
               id: "m1",
               ...label("Baxter", "Sigma Spectrum", null),
             },
-            reports: [{ status: "AFFECTED", justification: null }],
+            reports: [
+              {
+                status: "AFFECTED",
+                justification: null,
+                updatedAt: new Date("2026-01-01T00:00:00Z"),
+                record: { source: "VENDOR_ADVISORY" },
+              },
+            ],
             issue: {
               status: "NOT_AFFECTED",
               justification: "HOSPITAL_COMPENSATING_CONTROL",
@@ -277,6 +284,8 @@ describe("gatherTriageContext — device exposure", () => {
               {
                 status: "NOT_AFFECTED",
                 justification: "COMPONENT_NOT_PRESENT",
+                updatedAt: new Date("2026-01-01T00:00:00Z"),
+                record: { source: "VENDOR_ADVISORY" },
               },
             ],
             issue: null,

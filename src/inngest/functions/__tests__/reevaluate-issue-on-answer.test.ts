@@ -104,6 +104,7 @@ beforeEach(() => {
   mockPrisma.issue.findUniqueOrThrow.mockResolvedValue({
     id: "issue-1",
     status: "NOT_AFFECTED",
+    affected: { status: "UNDER_INVESTIGATION" },
   });
   mockPrisma.sourceRecord.findFirst.mockResolvedValue({ id: "src-1" });
   mockGatherVexContext.mockResolvedValue(vexContext);
@@ -145,7 +146,8 @@ describe("an answer that leaves the issue under investigation", () => {
   beforeEach(() => {
     mockPrisma.issue.findUniqueOrThrow.mockResolvedValue({
       id: "issue-1",
-      status: "UNDER_INVESTIGATION",
+      status: null,
+      affected: { status: "UNDER_INVESTIGATION" },
     });
   });
 

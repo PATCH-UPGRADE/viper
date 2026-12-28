@@ -11,6 +11,7 @@ const {
 } = vi.hoisted(() => ({
   mockPrisma: {
     deviceGroupMatching: { findMany: vi.fn() },
+    vulnerability: { findMany: vi.fn() },
     workflow: { findMany: vi.fn() },
   },
   mockIsEnabled: vi.fn<(key: string) => boolean>(),
@@ -191,5 +192,107 @@ describe("gatherTriageContext — workflows flag", () => {
     expect(context.markdown).not.toContain("## Clinical workflows");
     // The rest of the context is still there
     expect(context.markdown).toContain("## Care areas");
+  });
+});
+
+describe("gatherTriageContext — device exposure", () => {
+  it("shows each product's status for its group, then each asset exception, with the decider's justification", async () => {
+    vi.clearAllMocks();
+    mockIsEnabled.mockReturnValue(false);
+    mockLinkedIds.mockResolvedValue({
+      vulnerabilityIds: ["vuln-1"],
+      remediationIds: [],
+      deviceGroupMatchingIds: [],
+    });
+    mockGroups.mockResolvedValue([
+      {
+        id: "g1",
+        matchingIds: ["m1"],
+        manufacturer: { canonicalDisplayName: "Baxter" },
+        product: {
+          canonicalDisplayName: "Sigma Spectrum",
+          deviceTypeId: null,
+          deviceType: null,
+        },
+        version: null,
+        assets: [
+          {
+            id: "asset-1",
+            hostname: "PUMP-SIGMA-001",
+            ip: null,
+            role: null,
+            location: null,
+            utilization: null,
+          },
+        ],
+      },
+    ]);
+    const label = (
+      manufacturer: string,
+      product: string,
+      version: string | null,
+    ) => ({
+      manufacturer: { canonicalDisplayName: manufacturer },
+      product: { canonicalDisplayName: product },
+      version: version ? { canonicalDisplayName: version } : null,
+      versionRange: null,
+      versionStatus: "KNOWN",
+    });
+    mockPrisma.vulnerability.findMany.mockResolvedValue([
+      {
+        id: "vuln-1",
+        displayId: "CVE-2024-0001",
+        severity: "HIGH",
+        description: null,
+        narrative: null,
+        impact: null,
+        records: [],
+        remediations: [],
+        affected: [
+          // the vendor says affected; the hospital decided for the group, and one asset
+          // follows the product status instead
+          {
+            status: "AFFECTED",
+            deviceGroupMatchingId: "m1",
+            deviceGroupMatching: {
+              id: "m1",
+              ...label("Baxter", "Sigma Spectrum", null),
+            },
+            reports: [{ status: "AFFECTED", justification: null }],
+            issue: {
+              status: "NOT_AFFECTED",
+              justification: "HOSPITAL_COMPENSATING_CONTROL",
+              statusConfidence: "Matched",
+              assets: [
+                { assetId: "asset-1", status: null, justification: null },
+              ],
+            },
+          },
+          // the vendor says not affected; a NOT_AFFECTED product has no Issue
+          {
+            status: "NOT_AFFECTED",
+            deviceGroupMatchingId: "m2",
+            deviceGroupMatching: { id: "m2", ...label("BD", "Alaris", "12.3") },
+            reports: [
+              {
+                status: "NOT_AFFECTED",
+                justification: "COMPONENT_NOT_PRESENT",
+              },
+            ],
+            issue: null,
+          },
+        ],
+      },
+    ]);
+
+    const context = await gatherTriageContext("notification-1");
+
+    expect(context.markdown).toContain(
+      "<issues>\n## Device exposure review (already sorted for this notification)\n\n" +
+        "- CVE-2024-0001 — **confirmed unaffected** (a compensating control is in place) [confidence: Matched] — device group Baxter Sigma Spectrum\n" +
+        "- CVE-2024-0001 — **still affected** — asset PUMP-SIGMA-001\n" +
+        "- CVE-2024-0001 — **confirmed unaffected** (the affected component is not present) — device group BD Alaris 12.3\n" +
+        "</issues>",
+    );
   });
 });

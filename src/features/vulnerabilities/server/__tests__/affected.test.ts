@@ -6,12 +6,12 @@ import {
 } from "@/generated/prisma";
 
 const mocks = vi.hoisted(() => ({
-  findOrCreateMatching: vi.fn(async () => "m-wide"),
+  findOrCreateMatchingInTx: vi.fn(async () => "m-wide"),
 }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/router-utils", () => ({
-  findOrCreateMatching: mocks.findOrCreateMatching,
+  findOrCreateMatchingInTx: mocks.findOrCreateMatchingInTx,
 }));
 
 import {
@@ -156,7 +156,7 @@ describe("replaceRecordReports", () => {
       ]),
     );
 
-    expect(mocks.findOrCreateMatching).toHaveBeenCalledWith({
+    expect(mocks.findOrCreateMatchingInTx).toHaveBeenCalledWith(tx, {
       ...product,
       versionId: null,
       versionRange: "vers:generic/9.33|12.1",
@@ -235,6 +235,46 @@ describe("replaceRecordReports", () => {
       expect.objectContaining({
         where: {
           affectedId_recordId: { affectedId: "a-new", recordId: "rec-2" },
+        },
+      }),
+    );
+  });
+
+  it("reuses the row when a report repeats a VERS range", async () => {
+    const range = {
+      ...product,
+      versionId: null,
+      versionRange: "vers:semver/>=2.1.2|<=2.1.4",
+      versionStatus: "KNOWN" as const,
+    };
+    productRows = [
+      {
+        id: "a-1",
+        deviceGroupMatching: { id: "m-1", ...range, version: null },
+        reports: [
+          {
+            status: "AFFECTED",
+            justification: null,
+          },
+        ],
+      },
+    ];
+    refreshRows = [
+      refreshRow("a-1", [
+        { status: "AFFECTED", source: "VENDOR_ADVISORY", day: 2 },
+      ]),
+    ];
+    await run((t) =>
+      replaceRecordReports(t, "rec-1", "v-1", [
+        { matching: { ...range, versionName: null }, status: "AFFECTED" },
+      ]),
+    );
+    expect(mocks.findOrCreateMatchingInTx).not.toHaveBeenCalled();
+    expect(tx.affected.create).not.toHaveBeenCalled();
+    expect(tx.affectedReport.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          affectedId_recordId: { affectedId: "a-1", recordId: "rec-1" },
         },
       }),
     );

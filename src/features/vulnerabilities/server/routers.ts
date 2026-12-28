@@ -5,7 +5,6 @@ import {
 } from "@/features/notes/server/get-relevant-notes";
 import {
   MetricType,
-  Priority,
   type Prisma,
   ResourceType,
   Severity,
@@ -39,6 +38,8 @@ import { requireExistence } from "@/trpc/middleware";
 import {
   integrationVulnerabilityInputSchema,
   paginatedVulnerabilityResponseSchema,
+  SEVERITY_TABS,
+  type SeverityTab,
   toPrioritizedVulnerability,
   toVulnerabilityResponse,
   vulnerabilitiesByPriorityInputSchema,
@@ -66,7 +67,6 @@ const createSearchFilter = (search: string): Prisma.VulnerabilityWhereInput => {
 export const VULNERABILITY_SORT_FIELDS = new Set([
   "createdAt",
   "updatedAt",
-  "priority",
   "severity",
   "description",
   "epss",
@@ -138,7 +138,6 @@ const metricSortSelect = {
   id: true,
   createdAt: true,
   updatedAt: true,
-  priority: true,
   severity: true,
   description: true,
   records: {
@@ -161,8 +160,6 @@ function metricSortValue(
       return row.epss;
     case "inKEV":
       return row.inKev;
-    case "priority":
-      return enumRank(Object.values(Priority), row.priority);
     case "severity":
       return enumRank(Object.values(Severity), row.severity);
     case "description":
@@ -401,7 +398,7 @@ export const vulnerabilitiesRouter = createTRPCRouter({
 
       const insensitive = { contains: search, mode: "insensitive" as const };
       const where = {
-        priority: priority as Priority,
+        severity: priority === "Unsorted" ? null : priority,
         ...(search && {
           OR: [
             { identifiers: { some: { value: insensitive } } },
@@ -423,30 +420,33 @@ export const vulnerabilitiesRouter = createTRPCRouter({
   getPriorityMetricsInternal: protectedProcedure.query(async () => {
     const [totalCounts, withRemediationCounts] = await Promise.all([
       prisma.vulnerability.groupBy({
-        by: ["priority"],
-        _count: { priority: true },
+        by: ["severity"],
+        _count: { _all: true },
       }),
       prisma.vulnerability.groupBy({
-        by: ["priority"],
+        by: ["severity"],
         where: {
           remediations: { some: {} },
         },
-        _count: { priority: true },
+        _count: { _all: true },
       }),
     ]);
 
     const totals = Object.fromEntries(
-      totalCounts.map((item) => [item.priority, item._count.priority]),
+      totalCounts.map((item) => [
+        item.severity ?? "Unsorted",
+        item._count._all,
+      ]),
     );
 
     const withRemediations = Object.fromEntries(
       withRemediationCounts.map((item) => [
-        item.priority,
-        item._count.priority,
+        item.severity ?? "Unsorted",
+        item._count._all,
       ]),
     );
 
-    return Object.values(Priority).reduce(
+    return SEVERITY_TABS.reduce(
       (acc, priority) => {
         const key = priority;
         acc[key] = {
@@ -455,7 +455,7 @@ export const vulnerabilitiesRouter = createTRPCRouter({
         };
         return acc;
       },
-      {} as Record<Priority, { total: number; withRemediations: number }>,
+      {} as Record<SeverityTab, { total: number; withRemediations: number }>,
     );
   }),
 });

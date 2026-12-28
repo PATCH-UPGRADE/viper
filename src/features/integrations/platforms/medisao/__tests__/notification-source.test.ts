@@ -10,6 +10,7 @@ const prismaMock = {
     updateMany: vi.fn(),
   },
   vulnerabilityIdentifier: { findMany: vi.fn() },
+  deviceGroupMatching: { findUniqueOrThrow: vi.fn() },
 };
 vi.mock("@/lib/db", () => ({ default: prismaMock }));
 
@@ -24,6 +25,16 @@ const heldRow = (value: string, vulnerabilityId: string) => ({
   value,
   vulnerabilityId,
 });
+
+/** The channel's matching, as a mint reads it to build its report. */
+const MATCHING_ROW = {
+  manufacturerId: "mfr-1",
+  productId: "prod-1",
+  versionId: null,
+  versionRange: "vers:semver/<=6.0.2",
+  versionStatus: "KNOWN",
+  version: null,
+};
 
 const resolveMatchingId = vi.fn();
 vi.mock("@/lib/router-utils", () => ({
@@ -60,6 +71,9 @@ const link = (raw: unknown) => {
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.vulnerabilityIdentifier.findMany.mockResolvedValue([]);
+  prismaMock.deviceGroupMatching.findUniqueOrThrow.mockResolvedValue(
+    MATCHING_ROW,
+  );
   createVulnerabilityRecord.mockImplementation(({ sourceId }) =>
     Promise.resolve({
       record: { id: `record-${sourceId}` },
@@ -136,7 +150,20 @@ describe("the advisory linker", () => {
       expect.objectContaining({
         source: "OTHER",
         sourceId: "CVE-2026-0002",
-        deviceGroupMatchingIds: ["matching-1"],
+        // The stub reports the channel's own devices as affected.
+        reports: [
+          {
+            matching: {
+              manufacturerId: "mfr-1",
+              productId: "prod-1",
+              versionId: null,
+              versionRange: "vers:semver/<=6.0.2",
+              versionStatus: "KNOWN",
+              versionName: null,
+            },
+            status: "AFFECTED",
+          },
+        ],
       }),
     );
     const [[{ data: links, skipDuplicates }]] =

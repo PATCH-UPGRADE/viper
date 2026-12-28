@@ -188,7 +188,6 @@ export async function createVulnerabilityRecord(data: VulnerabilityRecordData) {
       record.ta3Submission.createdAt,
     );
   }
-
   await refreshVulnerability(vulnerabilityId);
   // Sent here, after the record and its metrics commit, because enrichment reads the CVSS metric.
   if (created) {

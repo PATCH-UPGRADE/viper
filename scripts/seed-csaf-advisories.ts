@@ -549,7 +549,7 @@ const seedAdvisory = async (
     where: { identifiers: { some: { value: fixture.cve } } },
     select: {
       id: true,
-      deviceGroupMatchings: { select: { id: true } },
+      affected: { select: { deviceGroupMatchingId: true } },
     },
   });
   if (!vulnerability) {
@@ -614,8 +614,8 @@ const seedAdvisory = async (
                 },
               },
               deviceGroupMatchings: {
-                create: vulnerability.deviceGroupMatchings.map((matching) => ({
-                  deviceGroupMatchingId: matching.id,
+                create: vulnerability.affected.map((affected) => ({
+                  deviceGroupMatchingId: affected.deviceGroupMatchingId,
                   confidence: ConfidenceLevel.Matched,
                   reasonWhy:
                     "The advisory's product tree names this make and model.",
@@ -629,9 +629,9 @@ const seedAdvisory = async (
   });
 
   console.log(
-    `  ✅ ${trackingId} → ${fixture.cve}, ${vulnerability.deviceGroupMatchings.length} device group matching(s)`,
+    `  ✅ ${trackingId} → ${fixture.cve}, ${vulnerability.affected.length} device group matching(s)`,
   );
-  return vulnerability.deviceGroupMatchings.length;
+  return vulnerability.affected.length;
 };
 
 async function main() {

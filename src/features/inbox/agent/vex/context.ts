@@ -50,16 +50,16 @@ type MatchingWithRefs = MatchingLike & {
   version?: { canonicalDisplayName: string } | null;
 };
 
-// The newest source record on the notification, the same pick as 
-// reevaluate-issue-on-answer.ts. 
-async function newestSourceRecordId(notificationId: string) { 
-  const source = await prisma.sourceRecord.findFirst({ 
-    where: { links: { some: { notificationId } } }, 
-    orderBy: { observedAt: "desc" }, 
-    select: { id: true }, 
-  }); 
-  return source?.id ?? null; 
-} 
+// The newest source record on the notification, the same pick as
+// reevaluate-issue-on-answer.ts.
+async function newestSourceRecordId(notificationId: string) {
+  const source = await prisma.sourceRecord.findFirst({
+    where: { links: { some: { notificationId } } },
+    orderBy: { observedAt: "desc" },
+    select: { id: true },
+  });
+  return source?.id ?? null;
+}
 
 /**
  * Gather everything the VEX agent needs for a notification and render it to a
@@ -95,9 +95,11 @@ export async function gatherVexContext(
         where,
         include: {
           affected: {
-            include: { 
-              deviceGroupMatching: matchingLabelsInclude, 
-              issue: { select: { id: true, status: true, justification: true } }, 
+            include: {
+              deviceGroupMatching: matchingLabelsInclude,
+              issue: {
+                select: { id: true, status: true, justification: true },
+              },
             },
           },
           records: { select: { metrics: true } },
@@ -114,14 +116,16 @@ export async function gatherVexContext(
     ),
     newestSourceRecordId(notificationId),
   ]);
-if (!sourceRecordId) return null; 
+  if (!sourceRecordId) return null;
   // All matchings referenced by the linked vulnerabilities.
   // NOTE: An Issue relates a device group matching to a vuln. We only grab
   // DGM's related to vulns (not DGM's related to the notification) since this
   // agent only cares about Issue's, not the entire notification
   const matchingsById = new Map<string, MatchingWithRefs>();
   for (const v of vulnerabilities) {
-    for (const { deviceGroupMatching: dgm } of v.affected){ matchingsById.set(dgm.id, dgm);}
+    for (const { deviceGroupMatching: dgm } of v.affected) {
+      matchingsById.set(dgm.id, dgm);
+    }
   }
   const matchings = [...matchingsById.values()];
 
@@ -148,7 +152,7 @@ if (!sourceRecordId) return null;
     groups: typeof candidateGroups;
     assetIds: string[];
     status: string;
-    issue: { status: string | null; justification: string | null} | null;
+    issue: { status: string | null; justification: string | null } | null;
   };
   const issueRenders: IssueRender[] = [];
 
@@ -160,7 +164,12 @@ if (!sourceRecordId) return null;
       const assetIds = [
         ...new Set(groups.flatMap((g) => g.assets.map((a) => a.id))),
       ];
-      issues.push({ affectedId: row.id, issueId: row.issue?.id, vulnerabilityId: v.id, assetIds });
+      issues.push({
+        affectedId: row.id,
+        issueId: row.issue?.id ?? null,
+        vulnerabilityId: v.id,
+        assetIds,
+      });
       issueRenders.push({
         affectedId: row.id,
         cve: v.displayId,
@@ -168,7 +177,7 @@ if (!sourceRecordId) return null;
         groups,
         assetIds,
         status: row.status,
-        issue: row.issue
+        issue: row.issue,
       });
     }
   }
@@ -245,7 +254,7 @@ export function renderVexPrompt(args: {
     groups: Array<{ id: string }>;
     assetIds: string[];
     status: string;
-    issue: { status: string | null; justification: string | null} | null;
+    issue: { status: string | null; justification: string | null } | null;
   }>;
   notes: NoteRow[];
   labels: {
@@ -340,9 +349,10 @@ export function renderVexPrompt(args: {
                   .join(", ")
               : "none";
           let decision = "none possible (the product is not affected)";
-          if(r.issue){
-            decision = r.issue.status ?? "none"; 
-            if (r.issue.justification) decision += ` (${r.issue.justification})`; 
+          if (r.issue) {
+            decision = r.issue.status ?? "none";
+            if (r.issue.justification)
+              decision += ` (${r.issue.justification})`;
           }
           return [
             `- Product \`${r.affectedId}\` — current status ${r.status}, hospital decision ${decision}`,
@@ -367,25 +377,24 @@ export async function gatherVexContextForIssue(
     include: {
       affected: {
         include: {
-vulnerability: { include: { records: { select: { metrics: true } } } },
-deviceGroupMatching: {
-  include: {
-     manufacturer: { select: { canonicalDisplayName: true } }, 
-              product: { select: { canonicalDisplayName: true } }, 
-              version: { select: { canonicalDisplayName: true } }, 
-  }
-}
-reports: { select : { status: true, impactStatement: true}}
-      }
-        }
-        
+          vulnerability: {
+            include: { records: { select: { metrics: true } } },
+          },
+          deviceGroupMatching: {
+            include: {
+              manufacturer: { select: { canonicalDisplayName: true } },
+              product: { select: { canonicalDisplayName: true } },
+              version: { select: { canonicalDisplayName: true } },
+            },
+          },
+          reports: { select: { status: true, impactStatement: true } },
+        },
+      },
     },
   });
-const sourceRecordId = await newestSourceRecordId(notificationId); 
-if (!issue || !sourceRecordId) return null; 
-  const { vulnerability, deviceGroupMatching: matching } = issue.affected; 
-
-
+  const sourceRecordId = await newestSourceRecordId(notificationId);
+  if (!issue || !sourceRecordId) return null;
+  const { vulnerability, deviceGroupMatching: matching } = issue.affected;
 
   const groups = await deviceAssetGroupsForMatchings([matching]);
   const assetIds = [
@@ -416,9 +425,7 @@ if (!issue || !sourceRecordId) return null;
   const matchingLabel = new Map<string, string>();
   matchingLabel.set(matching.id, deviceGroupMatchingLabel(matching));
 
-  const displayIdById = new Map([
-    [vulnerability.id, vulnerability.displayId],
-  ]);
+  const displayIdById = new Map([[vulnerability.id, vulnerability.displayId]]);
 
   let markdown = renderVexPrompt({
     sources,
@@ -433,7 +440,7 @@ if (!issue || !sourceRecordId) return null;
         groups,
         assetIds,
         status: issue.affected.status,
-        issue: {status: issue.status, justification: issue.justification}
+        issue: { status: issue.status, justification: issue.justification },
       },
     ],
     notes,
@@ -444,7 +451,11 @@ if (!issue || !sourceRecordId) return null;
     markdown +=
       "\n\n" +
       renderAnswerContext({
-        statusNotes: issue.statusNotes ?? issue.affected.reports.find((r) => r.status === issue.affected.status)?.impactStatement ?? null,
+        statusNotes:
+          issue.statusNotes ??
+          issue.affected.reports.find((r) => r.status === issue.affected.status)
+            ?.impactStatement ??
+          null,
         title: answeredQuestion.title,
         reasonWhy: answeredQuestion.reasonWhy,
         answer: answeredQuestion.answer,
@@ -456,7 +467,12 @@ if (!issue || !sourceRecordId) return null;
     sourceRecordId,
     markdown,
     issues: [
-      { affectedId: issue.affected, issueId: issue.id, vulnerabilityId: vulnerability.id, assetIds },
+      {
+        affectedId: issue.affectedId,
+        issueId: issue.id,
+        vulnerabilityId: vulnerability.id,
+        assetIds,
+      },
     ],
   };
 }

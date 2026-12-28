@@ -174,24 +174,24 @@ export async function gatherQuestionContext(
       include: {
         affected: {
           where: {
-             status: "UNDER_INVESTIGATION",
-             issue: { is: { questions: { none: { status: "PENDING"}}}}
+            status: "UNDER_INVESTIGATION",
+            issue: { is: { questions: { none: { status: "PENDING" } } } },
           },
           include: {
-  deviceGroupMatchings: matchingLabelsInclude,
-  issue: true,
-   reports: { select: { status: true, impactStatement: true } },
-          }
-
-        }
-
+            deviceGroupMatching: matchingLabelsInclude,
+            issue: true,
+            reports: { select: { status: true, impactStatement: true } },
+          },
+        },
       },
     }),
   );
 
   const matchingsById = new Map<string, MatchingWithRefs>();
   for (const v of vulnerabilities) {
-    for (onst { deviceGroupMatching: dgm } of v.affected){} matchingsById.set(dgm.id, dgm);}
+    for (const { deviceGroupMatching: dgm } of v.affected) {
+      matchingsById.set(dgm.id, dgm);
+    }
   }
   const matchings = [...matchingsById.values()];
 
@@ -224,10 +224,11 @@ export async function gatherQuestionContext(
   };
   const issueRenders: IssueRender[] = [];
 
-  for (const row of v.affected) {
-    const { issue } = row; 
-    if (!issue) continue;
-     const matching = matchingsById.get(row.deviceGroupMatchingId);
+  for (const v of vulnerabilities) {
+    for (const row of v.affected) {
+      const { issue } = row;
+      if (!issue) continue;
+      const matching = matchingsById.get(row.deviceGroupMatchingId);
 
       if (!matching) continue;
       const groups = groupsByMatching.get(matching.id) ?? [];
@@ -244,7 +245,8 @@ export async function gatherQuestionContext(
           (num, groups) => num + groups.assets.length,
           0,
         ),
-        statusNotes: issue.statusNotes ?? 
+        statusNotes:
+          issue.statusNotes ??
           row.reports.find((r) => r.status === row.status)?.impactStatement ??
           null,
         managingVendors,
@@ -294,25 +296,25 @@ export async function gatherQuestionContextForIssue(
   const issue = await prisma.issue.findUnique({
     where: { id: issueId },
     include: {
-      affected: { 
-        include: { 
-          vulnerability: true, 
-          deviceGroupMatching: { 
-            include: { 
-              manufacturer: { select: { canonicalDisplayName: true } }, 
-              product: { select: { canonicalDisplayName: true } }, 
-              version: { select: { canonicalDisplayName: true } }, 
-            }, 
-          }, 
-          // the reason fallback 
-          reports: { select: { status: true, impactStatement: true } }, 
-        }, 
+      affected: {
+        include: {
+          vulnerability: true,
+          deviceGroupMatching: {
+            include: {
+              manufacturer: { select: { canonicalDisplayName: true } },
+              product: { select: { canonicalDisplayName: true } },
+              version: { select: { canonicalDisplayName: true } },
+            },
+          },
+          // the reason fallback
+          reports: { select: { status: true, impactStatement: true } },
+        },
       },
     },
   });
 
   if (!issue) return null;
-  const { vulnerability, deviceGroupMatching: matching } = issue.affected; 
+  const { vulnerability, deviceGroupMatching: matching } = issue.affected;
 
   const groups = await deviceAssetGroupsForMatchings([matching]);
   const assetIds = [
@@ -349,9 +351,11 @@ export async function gatherQuestionContextForIssue(
           cve: vulnerability.displayId,
           matching,
           assetCount: groups.reduce((n, g) => n + g.assets.length, 0),
-          statusNotes: issue.statusNotes ??  
-            issue.affected.reports.find((r) => r.status === issue.affected.status)
-              ?.impactStatement ??
+          statusNotes:
+            issue.statusNotes ??
+            issue.affected.reports.find(
+              (r) => r.status === issue.affected.status,
+            )?.impactStatement ??
             null,
           managingVendors,
         },

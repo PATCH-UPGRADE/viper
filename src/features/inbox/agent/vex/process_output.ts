@@ -131,9 +131,7 @@ export async function applyVexDeterminations(
     context,
     result,
   );
-
   const recordIds = new Map<string, string>(); // vulnerabilityId → INBOX record id
-
   for (const { vulnerabilityId } of productReports) {
     if (recordIds.has(vulnerabilityId)) continue;
     const { recordId } = await upsertSourceRecord(vulnerabilityId, {

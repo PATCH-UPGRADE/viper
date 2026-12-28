@@ -72,7 +72,7 @@ export const vulnerabilityRecordsRouter = createTRPCRouter({
         tags: ["Vulnerabilities"],
         summary: "Create Vulnerability Record",
         description:
-          "Record one source's statement about a vulnerability. The record joins the vulnerability that any of its identifiers already belongs to, or creates one. Its devices are added to that vulnerability. The authenticated user owns the record.",
+          "Record one source's statement about a vulnerability. The record joins the vulnerability that any of its identifiers already belongs to, or creates one. Each entry in affected is the record's report on one product. The authenticated user owns the record.",
       },
     })
     .output(vulnerabilityRecordResponseSchema)

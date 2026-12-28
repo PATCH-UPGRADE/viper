@@ -31,7 +31,7 @@ import type {
   IssueStatus,
   VexJustification,
 } from "@/generated/prisma";
-/** Subset of VexJustification the agent is allowed to emit. */
+
 const VEX_JUSTIFICATIONS = [
   "COMPONENT_NOT_PRESENT",
   "VULNERABLE_CODE_CANNOT_BE_CONTROLLED_BY_ADVERSARY",

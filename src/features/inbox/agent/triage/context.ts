@@ -1,5 +1,6 @@
 import "server-only";
 import { getRelevantNotes } from "@/features/notes/server/get-relevant-notes";
+import { winningReport } from "@/features/vulnerabilities/server/affected";
 import { summarizeRecordMetrics } from "@/features/vulnerabilities/utils";
 import {
   workflowSerializeInclude,
@@ -7,6 +8,7 @@ import {
 } from "@/features/workflows/utils";
 import prisma from "@/lib/db";
 import { isEnabled } from "@/lib/features/server";
+import { effectiveStatus } from "@/lib/issue-resolution";
 import {
   deviceGroupMatchingLabel,
   deviceLabel,
@@ -74,17 +76,34 @@ export async function gatherTriageContext(
         prisma.vulnerability.findMany({
           where,
           include: {
-            deviceGroupMatchings: matchingLabelsInclude,
-            remediations: { include: remediationInclude },
-            issues: {
-              select: {
-                status: true,
-                notAffectedJustification: true,
-                statusConfidence: true,
-                deviceGroupMatchingId: true,
-                assetId: true,
+            affected: {
+              include: {
+                deviceGroupMatching: matchingLabelsInclude,
+                reports: {
+                  select: {
+                    status: true,
+                    justification: true,
+                    updatedAt: true,
+                    record: { select: { source: true } },
+                  },
+                },
+                issue: {
+                  select: {
+                    status: true,
+                    justification: true,
+                    statusConfidence: true,
+                    assets: {
+                      select: {
+                        assetId: true,
+                        status: true,
+                        justification: true,
+                      },
+                    },
+                  },
+                },
               },
             },
+            remediations: { include: remediationInclude },
             records: { select: { metrics: true } },
           },
         }),
@@ -108,7 +127,9 @@ export async function gatherTriageContext(
 
   const matchingsById = new Map(linkedMatchings.map((m) => [m.id, m]));
   for (const v of vulnerabilities) {
-    for (const dgm of v.deviceGroupMatchings) matchingsById.set(dgm.id, dgm);
+    for (const { deviceGroupMatching: dgm } of v.affected) {
+      matchingsById.set(dgm.id, dgm);
+    }
   }
   const matchings = [...matchingsById.values()];
 
@@ -169,23 +190,52 @@ export async function gatherTriageContext(
     id: v.id,
     displayId: v.displayId,
     severity: v.severity,
-    priority: v.priority,
     metrics: summarizeRecordMetrics(v.records),
     description: v.description,
     narrative: v.narrative,
     impact: v.impact,
-    deviceGroupMatchings: v.deviceGroupMatchings,
+    deviceGroupMatchings: v.affected.map((a) => a.deviceGroupMatching),
   }));
 
+  // One line per product (its status for the group), then one per asset exception on its Issue.
+  const linesForProduct = (
+    cve: string,
+    a: (typeof vulnerabilities)[number]["affected"][number],
+  ): VexIssue[] => {
+    // The product's own justification: the one on the report that claims its status.
+    const winner = winningReport(
+      a.reports.map((r) => ({ ...r, source: r.record.source })),
+    );
+    const productJustification = winner?.justification ?? null;
+
+    const productLine: VexIssue = {
+      cve,
+      status: effectiveStatus(a.status, a.issue?.status ?? null, undefined),
+      // the hospital's justification when the hospital decided, else the product's
+      notAffectedJustification: a.issue?.status
+        ? a.issue.justification
+        : productJustification,
+      statusConfidence: a.issue?.statusConfidence ?? null,
+      deviceGroupMatchingId: a.deviceGroupMatchingId,
+      assetId: null,
+    };
+    const exceptionLines: VexIssue[] = (a.issue?.assets ?? []).map(
+      (exception) => ({
+        cve,
+        status: effectiveStatus(a.status, a.issue?.status ?? null, exception),
+        notAffectedJustification: exception.status
+          ? exception.justification
+          : productJustification,
+        statusConfidence: null, // IssueAsset has no confidence
+        deviceGroupMatchingId: a.deviceGroupMatchingId,
+        assetId: exception.assetId,
+      }),
+    );
+    return [productLine, ...exceptionLines];
+  };
+
   const vexIssues: VexIssue[] = vulnerabilities.flatMap((v) =>
-    v.issues.map((i) => ({
-      cve: v.displayId,
-      status: i.status,
-      notAffectedJustification: i.notAffectedJustification,
-      statusConfidence: i.statusConfidence,
-      deviceGroupMatchingId: i.deviceGroupMatchingId,
-      assetId: i.assetId,
-    })),
+    v.affected.flatMap((a) => linesForProduct(v.displayId, a)),
   );
 
   // One line per matching (the entity an agent links against), with the device

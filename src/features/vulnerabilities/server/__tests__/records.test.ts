@@ -531,4 +531,15 @@ describe("upsertSourceRecord", () => {
       }),
     );
   });
+
+  it("leaves the record's metrics alone when none are given", async () => {
+    await upsertSourceRecord("vuln-1", {
+      source: "INBOX",
+      sourceId: "notif-1",
+    });
+
+    expect(db.vulnerabilityRecord.upsert).toHaveBeenCalledOnce();
+    expect(db.metric.deleteMany).not.toHaveBeenCalled();
+    expect(db.metric.createMany).not.toHaveBeenCalled();
+  });
 });

@@ -40,7 +40,7 @@ describe("Remediations Endpoint (/remediations)", () => {
   };
 
   const vulnerabilityPayload = {
-    devices: [generateDevice("rem_vuln_v1")],
+    affected: [generateDevice("rem_vuln_v1")],
     details: "Mock -- Critical vulnerability requiring remediation",
     ta3Submission: {
       sarif: { tool: { driver: { name: "TestScanner" } } },
@@ -276,7 +276,7 @@ describe("Remediations Endpoint (/remediations)", () => {
         .set(authHeader)
         .send({
           ...vulnerabilityPayload,
-          devices: [newDevice],
+          affected: [newDevice],
         });
       expect(vulnRes.status).toBe(200);
       vulnerabilityIds.push(vulnRes.body.vulnerabilityId);

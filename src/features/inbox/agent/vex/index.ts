@@ -19,13 +19,13 @@ import { buildVexSchema, type VexResult } from "./tools";
 export async function sortVulnerabilities(
   context: VexContext,
 ): Promise<VexResult> {
-  const issueIds = context.issues.map((i) => i.issueId);
+  const issueIds = context.issues.map((i) => i.affectedId);
   const schema = buildVexSchema(issueIds);
 
   const recordTool = tool(async () => "ok", {
     name: VEX_TOOL_NAME,
     description:
-      "Record the issue status determination for each issue, keyed by id. Omit issues that are unchanged.",
+      "Record the determination for each product, keyed by id. Omit products that are unchanged.",
     schema,
   });
 

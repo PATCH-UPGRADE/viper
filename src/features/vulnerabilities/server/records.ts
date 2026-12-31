@@ -188,7 +188,6 @@ export async function createVulnerabilityRecord(data: VulnerabilityRecordData) {
       record.ta3Submission.createdAt,
     );
   }
-
   await refreshVulnerability(vulnerabilityId);
   // Sent here, after the record and its metrics commit, because enrichment reads the CVSS metric.
   if (created) {
@@ -311,7 +310,7 @@ export async function upsertSourceRecord(
     source: VulnerabilitySource;
     sourceId: string;
     summary?: string | null;
-    metrics: MetricInput[];
+    metrics?: MetricInput[];
   },
 ) {
   const { source, sourceId } = data;
@@ -329,13 +328,15 @@ export async function upsertSourceRecord(
       update: { summary: data.summary },
       select: { id: true },
     });
-    await tx.metric.deleteMany({ where: { recordId: record.id } });
-    await tx.metric.createMany({
-      data: data.metrics.map((metric) => ({
-        ...toMetricCreate(metric),
-        recordId: record.id,
-      })),
-    });
+    if (data.metrics) {
+      await tx.metric.deleteMany({ where: { recordId: record.id } });
+      await tx.metric.createMany({
+        data: data.metrics.map((metric) => ({
+          ...toMetricCreate(metric),
+          recordId: record.id,
+        })),
+      });
+    }
     return record;
   });
 

@@ -17,10 +17,10 @@ describe("mappingPaths", () => {
   });
 
   it("follows a nested relation, which renames the resource", () => {
-    // The walk starts at Issue, which owns no mappings; the DMMF is what says
-    // the `asset` hop lands on ExternalAssetMapping.
+    // The walk starts at IssueAsset, which owns no mappings; the DMMF is what
+    // says the `asset` hop lands on ExternalAssetMapping.
     expect(
-      mappingPaths("Issue", {
+      mappingPaths("IssueAsset", {
         include: { asset: { include: { externalMappings: true } } },
       }),
     ).toEqual([
@@ -40,8 +40,8 @@ describe("mappingPaths", () => {
   });
 
   it("resolves each hop by model, not by relation name", () => {
-    // `assets` is Asset[] on Issue but AssetTicket[] here, and only the second
-    // hop reaches a real Asset. Name-matching would mislabel the first.
+    // `assets` is AssetTicket[] here, so only the second hop reaches a real
+    // Asset. Name-matching would mislabel the first.
     expect(
       mappingPaths("WorkOrderTicket", {
         include: {

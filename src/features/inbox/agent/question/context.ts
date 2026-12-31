@@ -1,5 +1,6 @@
 import "server-only";
 import { getRelevantNotes } from "@/features/notes/server/get-relevant-notes";
+import { winningReport } from "@/features/vulnerabilities/server/affected";
 import prisma from "@/lib/db";
 import type { MatchingLike } from "@/lib/device-matching";
 import {
@@ -172,12 +173,24 @@ export async function gatherQuestionContext(
     prisma.vulnerability.findMany({
       where,
       include: {
-        deviceGroupMatchings: matchingLabelsInclude,
-        issues: {
+        affected: {
           where: {
-            deviceGroupMatchingId: { not: null },
             status: "UNDER_INVESTIGATION",
-            questions: { none: { status: "PENDING" } },
+            issue: {
+              is: { status: null, questions: { none: { status: "PENDING" } } },
+            },
+          },
+          include: {
+            deviceGroupMatching: matchingLabelsInclude,
+            issue: true,
+            reports: {
+              select: {
+                status: true,
+                impactStatement: true,
+                updatedAt: true,
+                record: { select: { source: true } },
+              },
+            },
           },
         },
       },
@@ -186,7 +199,9 @@ export async function gatherQuestionContext(
 
   const matchingsById = new Map<string, MatchingWithRefs>();
   for (const v of vulnerabilities) {
-    for (const dgm of v.deviceGroupMatchings) matchingsById.set(dgm.id, dgm);
+    for (const { deviceGroupMatching: dgm } of v.affected) {
+      matchingsById.set(dgm.id, dgm);
+    }
   }
   const matchings = [...matchingsById.values()];
 
@@ -220,9 +235,10 @@ export async function gatherQuestionContext(
   const issueRenders: IssueRender[] = [];
 
   for (const v of vulnerabilities) {
-    for (const issue of v.issues) {
-      if (!issue.deviceGroupMatchingId) continue;
-      const matching = matchingsById.get(issue.deviceGroupMatchingId);
+    for (const row of v.affected) {
+      const { issue } = row;
+      if (!issue) continue;
+      const matching = matchingsById.get(row.deviceGroupMatchingId);
 
       if (!matching) continue;
       const groups = groupsByMatching.get(matching.id) ?? [];
@@ -239,7 +255,12 @@ export async function gatherQuestionContext(
           (num, groups) => num + groups.assets.length,
           0,
         ),
-        statusNotes: issue.statusNotes,
+        statusNotes:
+          issue.statusNotes ??
+          winningReport(
+            row.reports.map((r) => ({ ...r, source: r.record.source })),
+          )?.impactStatement ??
+          null,
         managingVendors,
       });
     }
@@ -286,21 +307,33 @@ export async function gatherQuestionContextForIssue(
 ): Promise<QuestionContext | null> {
   const issue = await prisma.issue.findUnique({
     where: { id: issueId },
-    include: { vulnerability: true },
-  });
-
-  if (!issue || !issue.deviceGroupMatchingId) return null;
-
-  const matching = await prisma.deviceGroupMatching.findUnique({
-    where: { id: issue.deviceGroupMatchingId },
     include: {
-      manufacturer: { select: { canonicalDisplayName: true } },
-      product: { select: { canonicalDisplayName: true } },
-      version: { select: { canonicalDisplayName: true } },
+      affected: {
+        include: {
+          vulnerability: true,
+          deviceGroupMatching: {
+            include: {
+              manufacturer: { select: { canonicalDisplayName: true } },
+              product: { select: { canonicalDisplayName: true } },
+              version: { select: { canonicalDisplayName: true } },
+            },
+          },
+          // the reason fallback
+          reports: {
+            select: {
+              status: true,
+              impactStatement: true,
+              updatedAt: true,
+              record: { select: { source: true } },
+            },
+          },
+        },
+      },
     },
   });
 
-  if (!matching) return null;
+  if (!issue) return null;
+  const { vulnerability, deviceGroupMatching: matching } = issue.affected;
 
   const groups = await deviceAssetGroupsForMatchings([matching]);
   const assetIds = [
@@ -313,7 +346,7 @@ export async function gatherQuestionContextForIssue(
   const managingVendors: string[] = vendorsByMatching.get(matching.id) ?? [];
 
   const notes = await getRelevantNotes({
-    vulnerabilityIds: [issue.vulnerabilityId],
+    vulnerabilityIds: [vulnerability.id],
     deviceGroupMatchingIds: [matching.id],
     assetIds,
   });
@@ -321,7 +354,7 @@ export async function gatherQuestionContextForIssue(
   const labels: NoteTargetLabels = buildNoteLabels({
     groups,
     matchings: [matching],
-    vulnerabilities: [issue.vulnerability],
+    vulnerabilities: [vulnerability],
   });
 
   const priorQnAText = priorQnA
@@ -330,14 +363,22 @@ export async function gatherQuestionContextForIssue(
 
   const markdown =
     renderQuestionPrompt({
-      vulnerabilities: [issue.vulnerability],
+      vulnerabilities: [vulnerability],
       issueRenders: [
         {
           issueId: issue.id,
-          cve: issue.vulnerability.displayId,
+          cve: vulnerability.displayId,
           matching,
           assetCount: groups.reduce((n, g) => n + g.assets.length, 0),
-          statusNotes: issue.statusNotes,
+          statusNotes:
+            issue.statusNotes ??
+            winningReport(
+              issue.affected.reports.map((r) => ({
+                ...r,
+                source: r.record.source,
+              })),
+            )?.impactStatement ??
+            null,
           managingVendors,
         },
       ],
@@ -350,6 +391,6 @@ export async function gatherQuestionContextForIssue(
   return {
     notificationId,
     markdown,
-    issues: [{ issueId: issue.id, vulnerabilityId: issue.vulnerability.id }],
+    issues: [{ issueId: issue.id, vulnerabilityId: vulnerability.id }],
   };
 }

@@ -72,7 +72,7 @@ export const vulnerabilityRecordsRouter = createTRPCRouter({
         tags: ["Vulnerabilities"],
         summary: "Create Vulnerability Record",
         description:
-          "Record one source's statement about a vulnerability. The record joins the vulnerability that any of its identifiers already belongs to, or creates one. Its devices are added to that vulnerability. The authenticated user owns the record.",
+          "Record one source's statement about a vulnerability. The record joins the vulnerability that any of its identifiers already belongs to, or creates one. Each entry in affected is the record's report on one product. The authenticated user owns the record.",
       },
     })
     .output(vulnerabilityRecordResponseSchema)
@@ -115,7 +115,7 @@ export const vulnerabilityRecordsRouter = createTRPCRouter({
         tags: ["Vulnerabilities"],
         summary: "Update Vulnerability Record",
         description:
-          "Update a record. Fields left out are unchanged; metrics replace the record's metrics, and devices are added to the vulnerability. A record can only be updated by the user who created it; records an integration synced belong to that integration.",
+          "Update a record. Fields left out are unchanged; metrics replace the record's metrics, and affected lists the record's devices. A record can only be updated by the user who created it; records an integration synced belong to that integration.",
       },
     })
     .output(vulnerabilityRecordResponseSchema)

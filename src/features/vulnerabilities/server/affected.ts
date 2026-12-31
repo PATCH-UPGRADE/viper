@@ -7,7 +7,7 @@ import {
 } from "@/generated/prisma";
 import type { TransactionClient } from "@/lib/db";
 import { type MatchingIdentity, unionMatching } from "@/lib/device-matching";
-import { findOrCreateMatching } from "@/lib/router-utils";
+import { findOrCreateMatchingInTx } from "@/lib/router-utils";
 
 /**
  * Which source wins when records disagree about one product: vendor > TA3 > manual
@@ -24,17 +24,23 @@ type ResolvableReport = {
   updatedAt: Date;
 };
 
-/** The winning report's status, or null when there are no reports. */
-export function resolveAffectedStatus(
-  reports: ResolvableReport[],
-): AffectedStatus | null {
-  let winner: ResolvableReport | null = null;
+export function winningReport<T extends ResolvableReport>(
+  reports: T[],
+): T | null {
+  let winner: T | null = null;
   for (const report of reports) {
     if (winner === null || outranks(report, winner)) {
       winner = report;
     }
   }
-  return winner?.status ?? null;
+  return winner;
+}
+
+/** The winning report's status, or null when there are no reports. */
+export function resolveAffectedStatus(
+  reports: ResolvableReport[],
+): AffectedStatus | null {
+  return winningReport(reports)?.status ?? null;
 }
 
 function outranks(candidate: ResolvableReport, current: ResolvableReport) {
@@ -91,6 +97,14 @@ async function affectedRowFor(
     orderBy: { createdAt: "asc" },
   });
 
+  const exactRow = rows.find(
+    ({ deviceGroupMatching: m }) =>
+      m.versionId === incoming.versionId &&
+      m.versionRange === incoming.versionRange &&
+      m.versionStatus === incoming.versionStatus,
+  );
+  if (exactRow) return exactRow.id;
+
   for (const row of rows) {
     const current: MatchingIdentity = {
       ...row.deviceGroupMatching,
@@ -109,7 +123,7 @@ async function affectedRowFor(
     );
     if (!sameClaim) continue;
 
-    const widenedId = await findOrCreateMatching(union);
+    const widenedId = await findOrCreateMatchingInTx(tx, union);
     const clash = await tx.affected.findUnique({
       where: {
         vulnerabilityId_deviceGroupMatchingId: {
@@ -127,7 +141,7 @@ async function affectedRowFor(
     return row.id;
   }
 
-  const deviceGroupMatchingId = await findOrCreateMatching({
+  const deviceGroupMatchingId = await findOrCreateMatchingInTx(tx, {
     manufacturerId: incoming.manufacturerId,
     productId: incoming.productId,
     versionId: incoming.versionId,
@@ -151,6 +165,7 @@ export async function replaceRecordReports(
 
   for (const report of reports) {
     const affectedId = await affectedRowFor(tx, vulnerabilityId, report);
+
     touched.add(affectedId);
 
     const fields = {

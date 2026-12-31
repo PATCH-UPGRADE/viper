@@ -304,7 +304,9 @@ export const VulnerabilityItem = ({
       </div>
       <div className="flex-1 min-w-0">
         <VulnerabilityDrawer vulnerability={data}>
-          {deviceGroupMatchingsSummary(data.deviceGroupMatchings)}
+          <span className="whitespace-normal break-words">
+            {deviceGroupMatchingsSummary(data.deviceGroupMatchings)}
+          </span>
         </VulnerabilityDrawer>
         <div className="text-xs text-muted-foreground mt-1">
           {(data.description ?? "").substring(0, 100)}

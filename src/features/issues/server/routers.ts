@@ -34,8 +34,10 @@ export const issuesRouter = createTRPCRouter({
         },
       });
       const found = requireExistence(issue, "Issue");
+      const { vulnerability, ...affected } = found.affected;
       return {
         ...found,
+        affected,
         vulnerability: toVulnerabilityResponse(found.affected.vulnerability),
       };
     }),
